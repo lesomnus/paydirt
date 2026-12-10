@@ -34,24 +34,40 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 - **Schema and storage.** CI compares all 44 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
-- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium. The browser persistence test closes and recreates both Rust Workers, then reads the saved data by ID. [SDK runner](scripts/test-sdk.sh) · [Worker persistence test](web/generated-browser.mjs)
+- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. [SDK runner](scripts/test-sdk.sh) · [Browser contract test](web/generated-browser.mjs)
 
 The root `robot/` crate is the original compatibility fixture for Go's `internal/apptest`. It has its own handwritten handlers and smaller API. The CLI scaffold and generated Fleet tests above demonstrate the application development workflow.
 
 ## Browser sandbox
 
-The page creates two dedicated Workers and transfers the ends of a private `MessageChannel` to them.
+The page side is Payday's. A page starts the sandbox with `start()` from `@lesomnus/payday/sandbox` (0.1.10 or later), which loads the app's module, keeps it in the Cache API, starts the server Worker and answers with a Connect `Transport`. Paydirt supplies the server half, and it follows the same contract as Payday's Go server.
 
 ```text
 Payday TypeScript Connect client
-  → SandboxLink → createDrpcTransport → MessagePort
+  → @lesomnus/payday/sandbox (createDrpcTransport) → MessagePort, one per tab
   → Rust app Worker (drpc-rs + Connect)
-  → MessagePort → Rust storage Worker (Diesel + SQLite) → OPFS
+  → MessagePort → Rust storage Worker (Diesel + SQLite) → memory, or OPFS
 ```
 
-Inside an app, run `paydirt sandbox init`, then `npm ci`, `npm run build:wasm` and `npm run dev` in `sandbox/`. Building requires the `wasm32-unknown-unknown` Rust target, Clang, an LLVM archiver and `wasm-bindgen-cli` 0.2.130. A web client can pass the transport from `openSandbox(principals)` to its generated Connect client and close the link on shutdown.
+Inside an app, run `paydirt sandbox init`, then `npm ci`, `npm run build:wasm` and `npm run dev` in `sandbox/`. Building requires the `wasm32-unknown-unknown` Rust target, Clang, an LLVM archiver and `wasm-bindgen-cli` 0.2.130. `sandbox/sandbox.js` is the app's own file: it calls Payday's `start` with the app's module and worker, and the server's start values as `env`. A web client passes `box.transport` to its generated Connect client and calls `box.close()` on shutdown.
 
-The database Worker owns the SQLite connection and transaction boundaries. It uses OPFS sync access handles in a secure browser context with one active database Worker per origin for this fixture. The browser interop test imports Payday's upstream generated TypeScript service and `SandboxLink` at commit `53acc135` and the published `@lesomnus/grpc-dgram@0.1.0`. The Rust Worker uses its own startup code and `dialWorker`. Both test clients send binary protobuf.
+The server Worker speaks the page protocol of `@lesomnus/grpc-dgram`'s wasm worker: a `start` carrying the compiled module and the environment, then a `serve` with a `MessagePort` for every connection. It starts the storage Worker itself and answers `ready` once both are up. Every port it is handed reaches the same router, watch broker and database.
+
+In `tab` mode, Payday's default, the database is in memory and a reload is a fresh one. A sandbox started without `PAYDAY_SANDBOX_DIR` no longer remembers rows across reloads. In `shared` mode (`VITE_PAYDAY_SANDBOX=shared` for `npm run dev`), one tab runs the server for every tab of the origin, and Payday hands it `PAYDAY_SANDBOX_DIR`. The storage Worker then keeps the database in an OPFS sync-access-handle pool in that directory. It puts the seed rows only into a database with no tables. A pool's handles are held for its Worker's life, so a server that starts while the Worker of a closed tab still holds them asks again for up to five seconds, then fails with a message that says so. Neither Worker needs cross-origin isolation.
+
+The server reads its start values from `env`, by the names in `paydirt::environment`:
+
+| Variable | Meaning |
+| --- | --- |
+| `PAYDIRT_PRINCIPALS` | Bearer tokens to principals, as for the native server. Each caller's tenant row is created if missing. |
+| `PAYDIRT_ACCOUNT_HEADER` | The account membership header, as for the native server. |
+| `PAYDIRT_SERVICE_NAME` | The public service Setting. Defaults to the crate name, as `service_name` in app.json does. |
+| `PAYDIRT_ALLOW_GENERAL_WRITES` | `true` serves general Patch and Apply, as `allow_general_writes` in app.json does. |
+| `PAYDIRT_POLICY` | A role policy document (JSON), as in the file `PAYDIRT_POLICY_FILE` names. |
+| `PAYDIRT_SEEDS` | Rows for an empty database: a JSON array of `{"entity": ..., "row": ...}`. |
+| `PAYDAY_SANDBOX_DIR` | Payday's. Absent or empty keeps the database in memory. |
+
+The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `53acc135`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
 
 ## Run the original Robot fixture
 
@@ -70,7 +86,7 @@ npx playwright install chromium
 npm test
 ```
 
-The fixture runs the same suite against native HTTP and the browser MessagePort. It covers cross-tenant access, duplicate-key rollback, a subscription that follows a renamed robot through erasure, cancellation, and cursor pagination. For SQLite it also reloads the page, recreates both Workers, and reads the same row by ID. The native executable accepts `PAYDIRT_LISTEN`, `DATABASE_URL` and `PAYDIRT_PRINCIPALS` (a JSON map of bearer tokens to hex tenant IDs).
+The fixture runs the same suite against native HTTP and the browser MessagePort. It covers cross-tenant access, duplicate-key rollback, a subscription that follows a renamed robot through erasure, cancellation, and cursor pagination. For SQLite it runs the sandbox in `shared` mode, reloads the page and reads the same row by ID from the kept database. A `tab` sandbox started after the reload does not find it. The native executable accepts `PAYDIRT_LISTEN`, `DATABASE_URL` and `PAYDIRT_PRINCIPALS` (a JSON map of bearer tokens to hex tenant IDs).
 
 To regenerate this repository's fixture, run `paydirt gen` at the root. The TypeScript fixture and upstream contract inputs can also be extracted from a local Payday checkout with `PAYDAY_CHECKOUT=/path/to/payday scripts/upstream.sh`.
 

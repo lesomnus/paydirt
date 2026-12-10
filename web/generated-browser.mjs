@@ -18,21 +18,79 @@ await cp(resolve("generated-pair.js"),join(root,"pair.js"));
 await cp(resolve("generated-query.js"),join(root,"query.js"));
 await cp(resolve("generated-move.js"),join(root,"moves.js"));
 await writeFile(join(root,"harness.js"),`
-import { openSandbox,resourceHeaders } from "./client.js";
+import { start } from "./sandbox.js";
 import { fromBinary, createFileRegistry } from "@bufbuild/protobuf";
 import {FileDescriptorSetSchema} from "@bufbuild/protobuf/wkt";
 import { CellService, RobotService } from "./test-client/app/robot_svc_pb.ts";
-import {createClient} from "@connectrpc/connect";
+import {createClient,createContextKey,createContextValues} from "@connectrpc/connect";
+import {createDrpcTransport} from "@lesomnus/grpc-dgram/transport/connect";
 import {accounts} from "./account.js";
+// A resource watch says it is subscribed with a response header before any event. grpc-dgram's
+// Connect transport resolves a server stream with its first message, so Connect's onHeader
+// does not fire until then; this test reads the header off the drpc stream itself, on a
+// connection of its own to the server this page runs, for the ResourceService client only
+// (lesomnus/grpc-dgram#49).
+const streamHeader=createContextKey(undefined);
+const resourceHeaders=notify=>({contextValues:createContextValues().set(streamHeader,notify)});
+function observed(conn){
+  const ordinary=createDrpcTransport(conn);
+  return {...ordinary,stream(method,signal,timeout,headers,input,context){
+    const notify=context?.get(streamHeader);
+    if(!notify)return ordinary.stream(method,signal,timeout,headers,input,context);
+    return createDrpcTransport({newStream(desc,options){
+      const stream=conn.newStream(desc,options);
+      stream.header().then(md=>{if(md?.["paydirt-watch-ready"]?.includes("1"))notify();}).catch(()=>{});
+      return stream;
+    }}).stream(method,signal,timeout,headers,input,context);
+  }};
+}
 export async function open(principals,withAccounts=false,restricted=false){
   const membership=accounts(Object.values(principals).slice(0,2));
-  const sandbox=await openSandbox(withAccounts?{...principals,...membership.principals}:principals,"paydirt",{allowGeneralWrites:true,seeds:withAccounts?[...membership.seeds,membership.grant]:[],policy:restricted?membership.policy:undefined});
+  const env={PAYDIRT_PRINCIPALS:JSON.stringify(withAccounts?{...principals,...membership.principals}:principals),PAYDIRT_SERVICE_NAME:"paydirt",PAYDIRT_ALLOW_GENERAL_WRITES:"true"};
+  if(withAccounts)env.PAYDIRT_SEEDS=JSON.stringify([...membership.seeds,membership.grant]);
+  if(restricted)env.PAYDIRT_POLICY=JSON.stringify(membership.policy);
+  // Shared, so the database is kept: the page reloads below and reads the row back.
+  const sandbox=await start({mode:"shared",env});
+  const conn=sandbox.sock.dial();
   const bytes=new Uint8Array(await (await fetch("./pkg/descriptors.binpb")).arrayBuffer());
   const registry=createFileRegistry(fromBinary(FileDescriptorSetSchema,bytes));const robot=registry.getService("app.RobotService");const holder=registry.getService("app.HolderService");
-  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.link.transport)};return {registry,resourceHeaders,resources:createClient(registry.getService("payday.ResourceService"),sandbox.link.transport),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.link.transport),typed:robot && createClient(robot,sandbox.link.transport),robots:createClient(RobotService,sandbox.link.transport),client:createClient(CellService,sandbox.link.transport),close:()=>sandbox.close()};
+  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.transport)};return {registry,resourceHeaders,resources:createClient(registry.getService("payday.ResourceService"),observed(conn)),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.transport),typed:robot && createClient(robot,sandbox.transport),robots:createClient(RobotService,sandbox.transport),client:createClient(CellService,sandbox.transport),close:()=>{conn.close();sandbox.close()}};
 }
 `);
-const server=await createServer({root,optimizeDeps:{entries:["index.html","harness.js","request-streams.js"],exclude:["@lesomnus/grpc-dgram"]},server:{hmr:false,host:"127.0.0.1",port:0},logLevel:"error"});
+// What a page of the sandbox's contract is asked, from Playwright: one sandbox per page.
+await writeFile(join(root,"pages.js"),`
+import { start } from "./sandbox.js";
+import { createClient } from "@connectrpc/connect";
+import { CellService, RobotService } from "./test-client/app/robot_svc_pb.ts";
+const key=id=>({key:{case:"id",value:Uint8Array.from(id)}});
+const bytes=hex=>Uint8Array.from(hex.match(/../g),v=>parseInt(v,16));
+const as=token=>({headers:{authorization:"Bearer "+token}});
+const code=async call=>{try{return await call()}catch(e){return "code:"+e.code}};
+let box,robots,cells,watching;
+export async function boot(mode,env){
+  box=await start({mode,env,name:"contract"});
+  robots=createClient(RobotService,box.transport);cells=createClient(CellService,box.transport);
+  return state();
+}
+export const state=()=>({role:box.state.role,connected:box.state.connected,generation:box.state.generation});
+export const add=async(token,tenant,alias)=>Array.from((await robots.add({tenant:{key:{case:"id",value:bytes(tenant)}},alias},as(token))).id);
+export const get=(token,id)=>code(async()=>(await robots.get({ref:key(id)},as(token))).alias);
+export const cell=(token,id)=>code(async()=>(await cells.get({ref:key(id)},as(token))).alias);
+export async function rename(token,id,alias){const row=await robots.get({ref:key(id)},as(token));await robots.patch({ref:key(id),alias,dateUpdated:row.dateUpdated},as(token))}
+export async function watch(token,id){watching=robots.watch({filters:[{ref:key(id)}]},as(token))[Symbol.asyncIterator]();return (await watching.next()).value.items.map(v=>v.value?.alias)}
+export const heard=async()=>(await watching.next()).value.items.map(v=>v.value?.alias);
+export const reset=()=>box.reset();
+export const close=()=>box.close();
+export async function opfs(){const names=[];for await(const [name] of (await navigator.storage.getDirectory()).entries())names.push(name);return names.sort()}
+// A worker that holds a file of the kept database's pool, as the server of a tab that just went can.
+// It waits for the last server of this page to let go of it first.
+export function hold(path,ms){
+  const src="onmessage=async({data:[path,ms]})=>{let d=await navigator.storage.getDirectory();const parts=path.split('/').filter(Boolean),file=parts.pop();for(const p of parts)d=await d.getDirectoryHandle(p);const f=await d.getFileHandle(file);let h;for(let i=0;!h;i++){try{h=await f.createSyncAccessHandle()}catch(e){if(i>100)throw e;await new Promise(r=>setTimeout(r,50))}}postMessage('held');setTimeout(()=>h.close(),ms)}";
+  const w=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+  return new Promise((resolve,reject)=>{w.onerror=e=>reject(Error(e.message));w.onmessage=()=>resolve();w.postMessage([path,ms])});
+}
+`);
+const server=await createServer({root,optimizeDeps:{entries:["index.html","harness.js","pages.js","request-streams.js"],exclude:["@lesomnus/grpc-dgram"]},server:{hmr:false,host:"127.0.0.1",port:0},logLevel:"error"});
 let browser;
 try{
   await server.listen();
@@ -44,7 +102,7 @@ try{
   }));
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator("#read").click();
-  await page.waitForFunction(()=>document.querySelector("#result")?.textContent==="paydirt",{},{timeout:20000});
+  await page.waitForFunction(()=>document.querySelector("#result")?.textContent==="fleet",{},{timeout:20000});
   await page.reload();
   const [[first,tenant],[second]]=Object.entries(tenants);
   const actor=Buffer.from(tenant,"hex");actor[9]=2;
@@ -112,4 +170,100 @@ try{
   await page.reload();
   assert.equal(await page.evaluate(check,{tenants,id}),"persisted");
   console.log("Generated app served upstream CellService on dRPC and reloaded its SQLite row after both Workers restarted.");
+  await contract(browser,server.resolvedUrls.local[0],Object.values(tenants).slice(0,2));
 }finally{await browser?.close();await server.close()}
+
+// The sandbox's contract (@lesomnus/payday/sandbox), against the generated Rust workers.
+async function contract(browser,url,[tenant,other]){
+  const principals={a:tenant,"a-too":tenant,b:other};
+  // A Cell an empty database starts with, and one the same database is not given later.
+  const seedId=(tag)=>{const b=Buffer.from(tenant,"hex");b[9]=10;b[15]=tag;return Array.from(b)};
+  const seed=(tag,alias)=>({entity:"app.Cell",row:{id:Buffer.from(seedId(tag)).toString("base64"),tenant:{id:Buffer.from(tenant,"hex").toString("base64")},alias}});
+  const env={PAYDIRT_PRINCIPALS:JSON.stringify(principals),PAYDIRT_ALLOW_GENERAL_WRITES:"true",PAYDIRT_SEEDS:JSON.stringify([seed(1,"seeded")])};
+  const later={...env,PAYDIRT_SEEDS:JSON.stringify([seed(1,"seeded"),seed(2,"later")])};
+  const open=async(ctx)=>{const page=await ctx.newPage();page.on("pageerror",e=>console.error(e));await page.goto(url);return page};
+  const call=(page,name,...args)=>page.evaluate(async([name,args])=>(await import("/pages.js"))[name](...args),[name,args]);
+  const until=async(page,f,what)=>{for(let i=0;i<200;i++){if(f(await call(page,"state")))return;await new Promise(r=>setTimeout(r,50))}throw Error(what)};
+
+  // (1) tab: a reload is a fresh database, and nothing is written to the origin's private file system.
+  {
+    const ctx=await browser.newContext();const page=await open(ctx);
+    assert.equal((await call(page,"boot","tab",env)).role,"solo");
+    const id=await call(page,"add","a",tenant,"tab-row");
+    assert.equal(await call(page,"get","a",id),"tab-row");
+    await page.reload();await call(page,"boot","tab",env);
+    assert.equal(await call(page,"get","a",id),"code:5","a reload in tab mode kept the database");
+    assert.equal(await call(page,"cell","a",seedId(1)),"seeded");
+    assert.deepEqual(await call(page,"opfs"),[],"tab mode wrote to OPFS");
+    await ctx.close();
+  }
+  console.log("tab: a reload is a fresh, seeded database in memory");
+
+  const ctx=await browser.newContext();
+  let fetched=0;
+  ctx.on("request",r=>{if(r.method()==="GET"&&new URL(r.url()).pathname==="/pkg/app_bg.wasm")fetched++});
+  // (2) shared: two pages, one server; a write in one is read in the other, each as its own caller.
+  const a=await open(ctx),b=await open(ctx);
+  assert.equal((await call(a,"boot","shared",env)).role,"leader");
+  assert.equal((await call(b,"boot","shared",env)).role,"follower");
+  assert.equal(fetched,1,"a follower fetched the module");
+  assert.equal(b.workers().length,0,"a follower started a worker");
+  const id=await call(a,"add","a",tenant,"shared-row");
+  assert.deepEqual(await call(a,"watch","a",id),["shared-row"]);
+  assert.equal(await call(b,"get","a-too",id),"shared-row");
+  assert.equal(await call(b,"get","b",id),"code:5","the follower's caller was not its own");
+  await call(b,"rename","a-too",id,"renamed");
+  assert.deepEqual(await call(a,"heard"),["renamed"],"the leader's watch did not hear the follower's write");
+  assert.equal(await call(a,"get","a",id),"renamed","the leader's connection ended when the follower's began");
+  console.log("shared: one server worker for two pages, each calling as its own caller");
+
+  // (3) shared: every page closed, then one opened again finds the row, and an
+  // environment with more seeds does not seed a database that has tables.
+  await a.close();await b.close();
+  const c=await open(ctx);
+  assert.equal((await call(c,"boot","shared",later)).role,"leader");
+  assert.equal(await call(c,"get","a",id),"renamed","the kept database lost the row");
+  assert.equal(await call(c,"cell","a",seedId(1)),"seeded");
+  assert.equal(await call(c,"cell","a",seedId(2)),"code:5","a kept database was seeded again");
+  console.log("shared: the database outlived every page, and was not seeded again");
+
+  // (4) shared: the leader goes, the follower takes over on the same data.
+  const d=await open(ctx);
+  assert.equal((await call(d,"boot","shared",env)).role,"follower");
+  await c.close();
+  await until(d,s=>s.role==="leader"&&s.connected,"the follower did not take over");
+  assert.equal(await call(d,"get","a",id),"renamed","the new leader did not read the row");
+  console.log("shared: a follower took over from a closed leader and read the row");
+
+  // (5) reset() from a follower: both pages start again, on first-state data.
+  const e=await open(ctx);
+  const was=(await call(e,"boot","shared",env)).generation;
+  const reloads=[d,e].map(p=>p.waitForEvent("load"));
+  await call(e,"reset").catch(()=>{});
+  await Promise.all(reloads);
+  const states=[await call(d,"boot","shared",env),await call(e,"boot","shared",env)];
+  assert.notEqual(states[0].generation,was);assert.equal(states[0].generation,states[1].generation);
+  for(const p of [d,e]){
+    assert.equal(await call(p,"get","a",id),"code:5","reset kept a row");
+    assert.equal(await call(p,"cell","a",seedId(1)),"seeded","reset did not seed the new generation");
+  }
+  console.log("shared: reset() gave both pages first-state data");
+  await ctx.close();
+
+  // A kept database another worker still holds is asked for again, for a bounded time.
+  {
+    const ctx=await browser.newContext();const page=await open(ctx);
+    const {generation}=await call(page,"boot","shared",env);
+    await call(page,"close");
+    const lock="/payday-sandbox/contract/"+generation+"/.lock";
+    await call(page,"hold",lock,1500);
+    assert.equal((await call(page,"boot","shared",env)).role,"leader");
+    assert.equal(await call(page,"cell","a",seedId(1)),"seeded");
+    await call(page,"close");
+    await call(page,"hold",lock,9000);
+    const refused=await page.evaluate(async env=>{try{await (await import("/pages.js")).boot("shared",env);return "started"}catch(e){return String(e)}},env);
+    assert.match(refused,/held by another worker/,"a database held for good did not fail with what held it");
+    await ctx.close();
+  }
+  console.log("shared: a held database was waited for, and one held too long failed saying so");
+}

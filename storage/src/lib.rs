@@ -241,24 +241,76 @@ fn execute(db: &mut Db, req: Request) -> QueryResult<Batch> {
 #[cfg(target_arch = "wasm32")]
 mod worker {
     use super::*;
-    use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
-    use wasm_bindgen::prelude::*;
+    use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
+    use wasm_bindgen::{JsCast, prelude::*};
+
+    // How long a kept database may stay held by another worker before opening it fails.
+    const HELD_MS: f64 = 5_000.0;
 
     #[wasm_bindgen]
     pub struct Database(Store);
     #[wasm_bindgen]
     impl Database {
-        pub async fn open() -> Result<Database, JsError> {
-            install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
-                .await
-                .map_err(|e| JsError::new(&e.to_string()))?;
-            Store::open("paydirt.sqlite3")
-                .map(Database)
-                .map_err(|e| JsError::new(&e))
+        /// `config` is `{"dir": ...}`: the OPFS directory the database is kept
+        /// under (`PAYDAY_SANDBOX_DIR`), or null for a database in memory.
+        pub async fn open(config: &str) -> Result<Database, JsError> {
+            let config: serde_json::Value = serde_json::from_str(config)?;
+            let url = match config["dir"].as_str().filter(|d| !d.is_empty()) {
+                None => ":memory:",
+                Some(dir) => {
+                    pool(dir).await?;
+                    "paydirt.sqlite3"
+                }
+            };
+            Store::open(url).map(Database).map_err(|e| JsError::new(&e))
         }
         pub fn execute(&mut self, request: &str) -> Result<String, JsError> {
             let req = serde_json::from_str(request)?;
             Ok(serde_json::to_string(&self.0.execute(req))?)
         }
+    }
+
+    /// pool makes `dir` the default VFS's home. A pool holds its files for as
+    /// long as its worker lives, and the worker of a server another tab ran
+    /// can outlive that tab for a moment, so a held pool is asked for again
+    /// until `HELD_MS`.
+    async fn pool(dir: &str) -> Result<(), JsError> {
+        let cfg = OpfsSAHPoolCfgBuilder::new().directory(dir).build();
+        let since = js_sys::Date::now();
+        let mut wait = 50;
+        loop {
+            match install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true).await {
+                Ok(_) => return Ok(()),
+                Err(OpfsSAHError::Opfs {
+                    operation: "acquire sync access handle",
+                    ..
+                }) if js_sys::Date::now() - since < HELD_MS => {
+                    sleep(wait).await;
+                    wait = (wait * 2).min(500);
+                }
+                Err(OpfsSAHError::Opfs {
+                    operation: "acquire sync access handle",
+                    message,
+                    ..
+                }) => {
+                    return Err(JsError::new(&format!(
+                        "the sandbox database in {dir} is held by another worker -- the server of a tab that closed, or of one still running -- and was not let go within {HELD_MS} ms: {message}"
+                    )));
+                }
+                Err(e) => {
+                    return Err(JsError::new(&format!(
+                        "open the sandbox database in {dir}: {e}"
+                    )));
+                }
+            }
+        }
+    }
+
+    async fn sleep(ms: i32) {
+        let wait = js_sys::Promise::new(&mut |resolve, _| {
+            let scope: web_sys::WorkerGlobalScope = js_sys::global().unchecked_into();
+            let _ = scope.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
     }
 }

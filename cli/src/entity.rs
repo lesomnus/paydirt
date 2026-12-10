@@ -153,6 +153,7 @@ pub fn doctor(root: &Path) -> Result<()> {
     if root.join("sandbox/.paydirt-sandbox").is_file() {
         for path in [
             "sandbox/database/Cargo.toml",
+            "sandbox/sandbox.js",
             "sandbox/public/server.js",
             "sandbox/public/database.js",
             "sandbox/build.sh",

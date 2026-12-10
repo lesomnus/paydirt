@@ -62,8 +62,11 @@ if [[ "${PAYDIRT_TEST_WASM:-0}" == 1 ]]; then
     mkdir -p "$suite/public"
     (cd "$suite" && npm run wasm && PDTEST_SANDBOX=1 ./node_modules/.bin/vitest run src/sandbox.browser.test.ts)
   fi
+  # The app's sandbox file imports @lesomnus/payday/sandbox, resolved from the app's own
+  # sandbox/node_modules: this tree links the pinned Payday checkout for everything else.
   mkdir -p "$work/rust"
-  cp "$app/sandbox"/{client.js,link.ts,modules.js} "$work/rust/"
+  cp "$app/sandbox/sandbox.js" "$work/rust/"
+  ln -s "$app/sandbox/node_modules" "$work/rust/node_modules"
   cp -a "$app/sandbox/public" "$work/public"
   cp "$repo/tests/fleet/sdk-sandbox.ts" "$work/src/sandbox.ts"
   (cd "$work" && PDTEST_SANDBOX=1 "$suite/node_modules/.bin/vitest" run src/sandbox.browser.test.ts)

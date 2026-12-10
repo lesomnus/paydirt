@@ -482,26 +482,57 @@ fn watch_item(id: Vec<u8>, row: Option<Row>, action: String, tenant: &[u8]) -> R
 #[cfg(target_arch = "wasm32")]
 mod worker {
     use super::*;
+    use paydirt::environment as env;
     use std::num::NonZeroU32;
     use wasm_bindgen::prelude::*;
 
+    /// The fixture's sandbox server, started by `@lesomnus/payday/sandbox` with
+    /// `PAYDIRT_PRINCIPALS` and Payday's `PAYDAY_SANDBOX_DIR` in its environment.
+    /// It serves every connection it is handed. Unlike a generated app it builds
+    /// a router per connection: the robot service keeps nothing between calls but
+    /// the database, and watches by reading the database's change log.
     #[wasm_bindgen]
-    pub struct RobotPort {
-        _server: drpc_rs::PortServer,
+    pub struct RobotServer {
+        principals: String,
+        epoch: NonZeroU32,
+        storage: String,
+        next: u32,
+        ports: HashMap<u32, drpc_rs::PortServer>,
     }
     #[wasm_bindgen]
-    impl RobotPort {
+    impl RobotServer {
+        /// `vars` is the start message's environment, as a JSON object of strings.
         #[wasm_bindgen(constructor)]
-        pub fn new(
-            port: web_sys::MessagePort,
-            epoch: u32,
-            config: &str,
-        ) -> Result<RobotPort, JsError> {
+        pub fn new(vars: &str, epoch: u32) -> Result<RobotServer, JsError> {
             let epoch = NonZeroU32::new(epoch).ok_or_else(|| JsError::new("zero epoch"))?;
-            let routes = router(Backend, config).map_err(|e| JsError::new(&e))?;
+            let vars: HashMap<String, String> = serde_json::from_str(vars)?;
+            let var = |name: &str| vars.get(name).filter(|v| !v.is_empty()).cloned();
+            let principals = var(env::PAYDIRT_PRINCIPALS).unwrap_or_else(|| "{}".into());
+            router(Backend, &principals)
+                .map_err(|e| JsError::new(&format!("{}: {e}", env::PAYDIRT_PRINCIPALS)))?;
+            let storage = serde_json::json!({"dir": var(env::PAYDAY_SANDBOX_DIR)}).to_string();
             Ok(Self {
-                _server: drpc_rs::PortServer::bind(port, epoch, routes),
+                principals,
+                epoch,
+                storage,
+                next: 0,
+                ports: HashMap::new(),
             })
+        }
+        pub fn storage(&self) -> String {
+            self.storage.clone()
+        }
+        pub fn serve(&mut self, port: web_sys::MessagePort) -> Result<u32, JsError> {
+            let routes = router(Backend, &self.principals).map_err(|e| JsError::new(&e))?;
+            self.next += 1;
+            self.ports.insert(
+                self.next,
+                drpc_rs::PortServer::bind(port, self.epoch, routes),
+            );
+            Ok(self.next)
+        }
+        pub fn forget(&mut self, id: u32) {
+            self.ports.remove(&id);
         }
     }
 }
