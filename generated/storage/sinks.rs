@@ -4436,15 +4436,18 @@ impl<N: server::Server, L: Layers> server::Layer<N> for Application<'_, L> {
 }
 /// The database-backed default stack. Use server::Server::layer to choose
 /// the base and layers explicitly, including a stack without a DB Sink.
+/// It mounts the cross-entity ResourceService too, whose search reads each
+/// type through this stack.
 pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {
     use server::Server;
+    let search = None;
     let stack = server::Unimplemented
         .layer(Sink(db.clone()))
         .layer(Application(layers))
         .layer(layers.interceptors().public())
         .layer(Audit(db.clone()))
-        .layer(Gate::new(db, layers.public_methods()));
-    server::mount_if(
+        .layer(Gate::new(db.clone(), layers.public_methods()));
+    let router = server::mount_if(
         router,
         &stack,
         |service| match service {
@@ -4456,5 +4459,6 @@ pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {
             "app.TenantService" => true,
             _ => false,
         },
-    )
+    );
+    crate::resource::mount(router, db, layers.public_methods(), search)
 }

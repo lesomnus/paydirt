@@ -20,6 +20,9 @@ entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group
 robot.write_text(header + "option (payday.app) = {accounts: {field: {name: \"account\", number: 12}} past: {event:17, fact:18} entitlements:{domain:43} meters:[{key:\"apptest.robots\" unit:\"{robot}\" count:{of:\"Robot\"}},{key:\"apptest.seats\" unit:\"{seat}\" count:{of:\"Holder\"}},{key:\"apptest.robots.attested\" unit:\"{robot}\" count:{of:\"Robot\" where:[{field:{name:\"date_attested\" number:31} set:true}]}}] notify:{notification:40 receipt:41 accounts:{} keep:{days:90 retry_days:1}}};\n" + "\n\n".join(entities) + "\n")
 with robot.open("a") as source:
     source.write("\nmessage StreamNumber { int32 value = 1; }\n")
+# payday's tenant is found by what the reference's overlay names (payday#376); the rest of
+# that overlay is files and a stamped region, which the Rust store does not serve yet.
+(app / "proto/ext/payday/tenant.ext.proto").write_text('message Tenant {\n  option (payday.entity) = {\n    search: {fields: ["alias", "name", "desc", "labels"]}\n  };\n}\n')
 for rel in ["ext/app/payday/holder_svc.ext.proto", "ext/payday/holder.ext.proto","app/profile.proto"]:
     dest=app / "proto" / rel
     dest.parent.mkdir(exist_ok=True,parents=True)
@@ -51,6 +54,11 @@ overlay = app / "proto/ext/app/robot_svc.ext.proto"
 overlay.write_text(overlay.read_text().replace("service RobotService {", "service RobotService {\n  rpc Journal(RobotJournalRequest) returns (RobotJournalReply);\n  rpc Describe(RobotJournalRequest) returns (RobotJournalReply);\n  rpc ExportRobot(RobotGetRequest) returns (Robot);\n  rpc Recent(StreamNumber) returns (StreamNumber);\n  rpc PresenceWait(StreamNumber) returns (stream StreamNumber);\n  rpc Who(StreamNumber) returns (StreamNumber);\n  rpc Login(StreamNumber) returns (StreamNumber);\n  rpc Logout(StreamNumber) returns (StreamNumber);\n  rpc Reveal(StreamNumber) returns (Robot);\n  rpc RevealStream(StreamNumber) returns (stream Robot);\n  rpc InFlight(StreamNumber) returns (StreamNumber);\n  rpc Pause(StreamNumber) returns (StreamNumber);\n  rpc Collect(stream StreamNumber) returns (StreamNumber);\n  rpc Converse(stream StreamNumber) returns (stream StreamNumber);\n  rpc RenamePair(RobotRenamePairRequest) returns (Robot);\n  rpc Invited(RobotAllowanceRequest) returns (InvitationCount) { option (payday.method) = {account:{}}; }\n  rpc Allowance(RobotAllowanceRequest) returns (RobotAllowanceResponse);") + "\n" + (repo / "tests/fleet/pair.proto").read_text())
 source = "mod pair;\n" + source.replace("services::app::RobotServiceOverlay { next, layer: robot::Fleet(self.1.clone()) }", """let core=services::app::RobotServiceOverlay { next, layer: robot::Fleet(self.1.clone()) };
             services::app::RobotServiceOverlay { next:core, layer:pair::Pair(self.1.clone()) }""")
+# A deployment that serves Search to callers with no credential, as payday's search
+# cases ask of one: each type is still held to its own List.
+public = '&["/app.SettingService/Get"]'
+assert public in source
+source = source.replace(public, '&["/app.SettingService/Get", "/payday.ResourceService/Search"]')
 lib.write_text(source)
 
 # The upstream test page authenticates with Plain @acme/admin. Only this reference fixture trusts it.

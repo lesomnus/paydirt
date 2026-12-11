@@ -32,9 +32,7 @@ pub fn router(database: transport::Database, name: String) -> connectrpc::Router
             }
         }
     }
-    let subscription = database.clone();
-    let router=storage::mount(connectrpc::Router::new(), database, &App(name));
-    resource::mount(router,subscription)
+    storage::mount(connectrpc::Router::new(), database, &App(name))
 }
 
 #[cfg(target_arch = "wasm32")]
