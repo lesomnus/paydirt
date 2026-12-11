@@ -189,6 +189,12 @@ framework-managed Cargo and page dependencies. Preview manifest changes with
 and the page package manager to refresh their locks after a manifest upgrade.
 `paydirt doctor` checks generated outputs, source declarations, app wiring and
 buildable entry points. It also reports unresolved personal-field decisions.
+In an app with a sandbox, it checks the sandbox's files and that its
+`@lesomnus/payday` (0.1.10) and `@lesomnus/grpc-dgram` (0.1.1), declared and
+installed, are what `sandbox/sandbox.js` needs; `paydirt upgrade` raises the
+declared ones. A sandbox from before `@lesomnus/payday/sandbox` (with
+`client.js`, `modules.js` or `link.ts`) is named, not changed: remove it and run
+`paydirt sandbox init` again.
 
 ### TypeScript clients and application metadata
 

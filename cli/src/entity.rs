@@ -151,7 +151,11 @@ pub fn doctor(root: &Path) -> Result<()> {
         }
     }
     if root.join("sandbox/.paydirt-sandbox").is_file() {
+        if let Some(legacy) = crate::sandbox::legacy(root) {
+            return Err(legacy.into());
+        }
         for path in [
+            "sandbox/package.json",
             "sandbox/database/Cargo.toml",
             "sandbox/sandbox.js",
             "sandbox/public/server.js",
@@ -162,6 +166,7 @@ pub fn doctor(root: &Path) -> Result<()> {
                 return Err(format!("missing {path}").into());
             }
         }
+        crate::project::sandbox_floors(root)?;
     }
     let status = std::process::Command::new("cargo")
         .args(["check", "--quiet", "--all-targets"])
