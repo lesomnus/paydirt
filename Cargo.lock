@@ -2277,12 +2277,14 @@ name = "paydirt-storage"
 version = "0.1.0"
 dependencies = [
  "diesel",
+ "js-sys",
  "paydirt-robot-protocol",
  "serde_json",
  "sqlite-wasm-rs",
  "sqlite-wasm-vfs",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -1,9 +1,13 @@
+// The sandbox's database: SQLite in a worker the server worker (`server.js`)
+// starts. It opens the database the server's configuration names -- in memory,
+// or kept under the directory the page gave it -- and answers its queries.
 import init, { AppDatabase } from "./pkg/storage.js";
 
-self.onmessage = async ({ data, ports: [service] }) => {
+self.addEventListener("message", async ({ data, ports: [service] }) => {
+  if (data?.paydirt !== "open" || !service) return;
   try {
-    await init({module_or_path:data.module});
-    const db = await AppDatabase.open(JSON.stringify(data.tenants), JSON.stringify(data.seeds ?? []));
+    await init();
+    const db = await AppDatabase.open(data.config);
     service.onmessage = ({ data: { payload }, ports: [reply] }) => {
       try {
         reply.postMessage({ value: db.execute(payload) });
@@ -13,8 +17,8 @@ self.onmessage = async ({ data, ports: [service] }) => {
         reply.close();
       }
     };
-    self.postMessage({ ready: true });
+    self.postMessage({ paydirt: "ready" });
   } catch (err) {
-    self.postMessage({ error: String(err) });
+    self.postMessage({ paydirt: "error", message: err instanceof Error && err.message ? err.message : String(err) });
   }
-};
+});

@@ -28,8 +28,8 @@ window.exercise = async (mode, principals) => {
   const tenant = byId(bytes(a)), foreign = byId(bytes(b));
   let sandbox;
   try {
-    if (mode === "sqlite") sandbox = await openSandbox(principals);
-    const transport = sandbox?.link.transport ?? createConnectTransport({
+    if (mode === "sqlite") sandbox = await openSandbox(principals, "shared");
+    const transport = sandbox?.transport ?? createConnectTransport({
       baseUrl: location.origin, useBinaryFormat: true,
     });
     const client = createClient(RobotService, transport);
@@ -90,9 +90,9 @@ window.exercise = async (mode, principals) => {
     } while (after && pages.length <= 3);
     assert(!after && pages.length === 3 && new Set(pages).size === 3, "keyset pages");
     if (sandbox) {
-      sandbox.link.reachable = false;
+      sandbox.reachable = false;
       await rejects(() => get(replacement.id), Code.Unavailable);
-      sandbox.link.reachable = true;
+      sandbox.reachable = true;
       assert((await get(replacement.id)).alias === "ranger", "SandboxLink reconnect");
     }
     return Array.from(replacement.id);
@@ -101,13 +101,18 @@ window.exercise = async (mode, principals) => {
   }
 };
 
+// `shared` keeps the database in the origin's private file system, so the row
+// is there after the page and both workers went; `tab` is a fresh one.
 window.afterReload = async (principals, id) => {
-  const session = await openSandbox(principals);
-  try {
-    const client = createClient(RobotService, session.link.transport);
-    const row = await client.get({ ref: byId(Uint8Array.from(id)) }, options(Object.keys(principals)[0]));
-    assert(row.alias === "ranger", "row persisted across page and worker restart");
-  } finally {
-    session.close();
-  }
+  const read = async mode => {
+    const session = await openSandbox(principals, mode);
+    try {
+      const client = createClient(RobotService, session.transport);
+      return await client.get({ ref: byId(Uint8Array.from(id)) }, options(Object.keys(principals)[0]));
+    } finally {
+      session.close();
+    }
+  };
+  assert((await read("shared")).alias === "ranger", "row persisted across page and worker restart");
+  await rejects(() => read("tab"), Code.NotFound);
 };

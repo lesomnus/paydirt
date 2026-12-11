@@ -47,7 +47,7 @@ try {
       await page.reload();
       await page.waitForFunction(() => typeof window.afterReload === "function");
       await page.evaluate(({principals,id}) => window.afterReload(principals,id), {principals,id});
-      console.log("SQLite OPFS persisted after a page reload and two new Workers");
+      console.log("shared: SQLite in OPFS persisted after a page reload and two new Workers; tab: a fresh database");
     }
   }
 } finally {
