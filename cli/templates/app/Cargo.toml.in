@@ -30,7 +30,7 @@ paydirt = {git="https://github.com/lesomnus/paydirt",rev="3c4103ab3b69df86318cc9
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 paydirt-server = {git="https://github.com/lesomnus/paydirt",rev="3c4103ab3b69df86318cc9d967dda1b83187c68c"}
-paydirt = {git="https://github.com/lesomnus/paydirt",rev="3c4103ab3b69df86318cc9d967dda1b83187c68c",features=["watch-postgres","watch-nats","search-index"]}
+paydirt = {git="https://github.com/lesomnus/paydirt",rev="3c4103ab3b69df86318cc9d967dda1b83187c68c",features=["watch-postgres","watch-nats","search-index","search-opensearch"]}
 paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="3c4103ab3b69df86318cc9d967dda1b83187c68c",features=["postgres","sqlite","workers"]}
 connectrpc = {version="=0.8.2",default-features=false,features=["server","client-tls"]}
 buffa-reflect = {version="0.9.2", default-features=false, features=["serde","text-format"]}
