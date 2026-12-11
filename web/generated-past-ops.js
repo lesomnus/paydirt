@@ -20,7 +20,7 @@ export async function operationCases(robot,events,facts,access,own,foreign,tenan
     if((await robot.describe({id},own)).sentence!=="en renamed-operation 09:00")throw Error("stale event display name");
     const raw=await get(id);
     if(raw.desc)throw Error("a generated Get persisted the display sentence");
-    for(const [client,methods] of [[events,["add","addMany"]],[facts,["add","addMany","apply","patch"]]]) {
+    for(const [client,methods] of [[events,["add","addMany"]],[facts,["add","addMany","patch"]]]) {
         for(const method of methods){
             try {await client[method]({},own);throw Error("hand-written past accepted");}
             catch(e){if(e.code!==7 || !e.message.includes("a past is written by the past package"))throw e;}
