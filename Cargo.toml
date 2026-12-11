@@ -14,6 +14,7 @@ repository = "https://github.com/lesomnus/paydirt"
 watch-postgres = ["dep:tokio-postgres", "dep:tokio"]
 watch-nats = ["dep:bytes", "dep:async-nats", "dep:tokio"]
 search-index = ["dep:tokio"]
+search-opensearch = ["dep:reqwest", "dep:tokio"]
 
 [dependencies]
 futures-util = "0.3"
@@ -34,6 +35,7 @@ tokio-postgres = { version = "0.7", optional = true }
 bytes = { version = "1", optional = true }
 async-nats = { version = "0.46", optional = true }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time", "macros"] }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls"] }
 
 [profile.release]
 opt-level = "s"

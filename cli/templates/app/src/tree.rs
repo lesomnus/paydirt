@@ -17,12 +17,21 @@ pub type Handler = for<'a> fn(
 pub enum Command {
     Rpc { entity: String, rpc: String },
     Custom(Handler),
+    /// `payday.ResourceService/Search`: the `search` command, at the top of
+    /// the tree when an entity of it declares a search. Mounted under another
+    /// word with `add`, where an entity of the app's own keeps `search`.
+    Search,
 }
 pub struct Tree {
     routes: BTreeMap<String, Command>,
     aliases: BTreeMap<String, String>,
     hidden: BTreeSet<String>,
     qualified: BTreeMap<String, String>,
+    /// Each entity of the tree by the word of its group, which `search --type`
+    /// names it by.
+    entities: BTreeMap<String, String>,
+    /// The entities of the app that declare a search (`(payday.entity).search`).
+    searched: BTreeSet<String>,
     pub formats: BTreeMap<String, fn(&Value) -> Result<String>>,
     pub renderers: BTreeMap<String, fn(&Value) -> Result<String>>,
     pub columns: BTreeMap<String, Vec<(&'static str, &'static str)>>,
@@ -56,6 +65,14 @@ impl Tree {
             aliases: Default::default(),
             hidden: Default::default(),
             qualified: Default::default(),
+            entities: Default::default(),
+            searched: __APP_CRATE__::storage::SEARCH_TABLE
+                .map(serde_json::from_str::<Vec<Value>>)
+                .transpose()?
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|n| n["entity"].as_str().map(str::to_owned))
+                .collect(),
             formats: Default::default(),
             renderers: Default::default(),
             columns: Default::default(),
@@ -101,9 +118,30 @@ impl Tree {
             if qualified != path && tree.exists(&path) {
                 tree.alias(&qualified, &path)?;
             }
+            tree.entities.insert(path.clone(), n.clone());
             tree.qualified.insert(qualified, path);
         }
+        // `search` exactly when an entity of the tree declares one, the way an
+        // entity has `list` exactly when it declared one; an entity called
+        // `search` keeps the word.
+        if tree.entities.values().any(|e| tree.searched.contains(e)) && !tree.exists("search") {
+            tree.add("search", Command::Search)?;
+        }
         Ok(tree)
+    }
+    /// The entity the group `word` -- or an alias of it -- is the commands of.
+    pub fn entity(&self, word: &str) -> Option<&str> {
+        self.entities
+            .get(&self.canonical(&word.to_lowercase()))
+            .map(String::as_str)
+    }
+    /// The word of each entity of the tree that declares a search.
+    pub fn searched_words(&self) -> Vec<&str> {
+        self.entities
+            .iter()
+            .filter(|(_, e)| self.searched.contains(*e))
+            .map(|(w, _)| w.as_str())
+            .collect()
     }
     fn canonical(&self, path: &str) -> String {
         let mut path = path.to_owned();
@@ -269,12 +307,16 @@ impl Tree {
         let key = self.canonical(path);
         if let Some(cmd) = self.routes.get(&key) {
             let mut flags = vec!["--help", "--in", "--out", "--tz", "-o"];
-            if let Command::Rpc { rpc, .. } = cmd {
-                match rpc.as_str() {
+            match cmd {
+                Command::Rpc { rpc, .. } => match rpc.as_str() {
                     "List" => flags.extend(["--next", "--order", "--reverse", "--size"]),
                     "Watch" => flags.push("--retry"),
                     _ => {}
-                }
+                },
+                Command::Search => flags.extend([
+                    "--field", "--label-key", "--limit", "--match", "--type", "-f", "-n", "-t",
+                ]),
+                Command::Custom(_) => {}
             }
             flags.sort_unstable();
             return flags.into_iter().map(str::to_owned).collect();

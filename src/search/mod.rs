@@ -4,8 +4,12 @@
 //! read off it by the table `paydirt gen` writes for the entities that declare
 //! `(payday.entity).search`; what an engine is handed and answers (§5), the
 //! queue its index is kept from (§12), and, with the `search-index` feature,
-//! the loop that keeps it (§13–§14) and an engine in memory for tests.
+//! the loop that keeps it (§13–§14), an engine in memory for tests, and the
+//! cases any engine is put through; with `search-opensearch`, the engine on an
+//! OpenSearch cluster (§15).
 use base64::Engine as _;
+#[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
+pub mod contract;
 mod engine;
 pub use engine::*;
 #[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
@@ -14,6 +18,8 @@ mod index;
 pub use index::*;
 #[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
 pub mod memory;
+#[cfg(all(feature = "search-opensearch", not(target_arch = "wasm32")))]
+pub mod opensearch;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

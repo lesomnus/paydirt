@@ -32,6 +32,7 @@ copyfile(repo / "tests/fleet/commands.rs", app / "src/commands.rs")
 copyfile(repo / "tests/fleet/routes.rs", app / "src/routes.rs")
 copyfile(repo / "tests/fleet/pages.rs", app / "tests/pages.rs")
 copyfile(repo / "tests/fleet/search.rs", app / "tests/search.rs")
+copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
 lib = app / "src/lib.rs"
 source = lib.read_text()
