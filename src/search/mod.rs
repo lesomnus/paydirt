@@ -2,8 +2,18 @@
 //! (docs/guide/search.md §1–§4): text folded the same way on both sides, a
 //! query matched by its mode to a degree, and the lines a row is found by,
 //! read off it by the table `paydirt gen` writes for the entities that declare
-//! `(payday.entity).search`.
-use base64::Engine;
+//! `(payday.entity).search`; what an engine is handed and answers (§5), the
+//! queue its index is kept from (§12), and, with the `search-index` feature,
+//! the loop that keeps it (§13–§14) and an engine in memory for tests.
+use base64::Engine as _;
+mod engine;
+pub use engine::*;
+#[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
+mod index;
+#[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
+pub use index::*;
+#[cfg(all(feature = "search-index", not(target_arch = "wasm32")))]
+pub mod memory;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;

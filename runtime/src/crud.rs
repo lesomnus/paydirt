@@ -142,13 +142,25 @@ impl Transaction<'_> {
         let Some(ids) = self.scope.tenants() else {
             return Ok(parts);
         };
+        parts.extend(self.tenant_clause(e, ids, q, alias)?);
+        Ok(parts)
+    }
+    /// The rows of `e` in one of `ids`, by its tenant path; none for an
+    /// entity in no tenant.
+    pub(crate) fn tenant_clause(
+        &self,
+        e: &Entity,
+        ids: &[Vec<u8>],
+        q: &mut Query,
+        alias: &str,
+    ) -> Result<Option<String>> {
         let p = &self
             .policies
             .get(&e.name)
             .ok_or_else(|| Fault::denied("entity has no scope declaration"))?
             .entity;
         if p.get("global").is_some() {
-            return Ok(parts);
+            return Ok(None);
         }
         let paths: Vec<&str> = if p.get("tenant").is_some() {
             vec![&e.key]
@@ -174,8 +186,7 @@ impl Transaction<'_> {
         }
         let mut any = Vec::new();
         if ids.is_empty() {
-            parts.push("1=0".into());
-            return Ok(parts);
+            return Ok(Some("1=0".into()));
         }
         for path in paths {
             let name = self.tenant_path(e, path, alias, 0)?;
@@ -185,8 +196,7 @@ impl Transaction<'_> {
                 .collect();
             any.push(format!("{name} IN ({})", vs.join(",")));
         }
-        parts.push(format!("({})", any.join(" OR ")));
-        Ok(parts)
+        Ok(Some(format!("({})", any.join(" OR "))))
     }
     pub(crate) fn resolved(&mut self, f: &Field, input: &Value) -> Result<Bind> {
         if f.target.is_empty() {

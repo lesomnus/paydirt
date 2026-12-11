@@ -43,6 +43,7 @@ tokio = {version="1",features=["macros","time"],optional=true}
 tempfile = {version="3",optional=true}
 
 [dev-dependencies]
+paydirt = { path = "..", features = ["search-index"] }
 tempfile = "3"
 futures-util = "0.3"
-tokio = { version="1", features=["macros","rt"] }
+tokio = { version="1", features=["macros","rt","rt-multi-thread","time"] }
