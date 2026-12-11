@@ -34,6 +34,18 @@ jobs:
           NATS_URL: nats://127.0.0.1:4222
       - run: cargo test --locked -p paydirt-store --features sqlite,postgres,workers
       - run: cargo fmt --all --check && cargo test --locked --workspace
+      # payday's own wrapper and image at the pinned commit: OpenSearch with nori and
+      # the security plugin, an account narrowed to its prefix, removed when it ends.
+      - uses: actions/checkout@v4
+        with:
+          repository: lesomnus/payday
+          ref: 4092fb99c0a65c8b77612dfeb6d3d4a279856070
+          path: upstream-go
+          sparse-checkout: |
+            scripts
+            deploy/opensearch
+      - name: Hold the engine in memory and the OpenSearch adapter to the search contract
+        run: upstream-go/scripts/with-opensearch.sh cargo test --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p paydirt --features search-index,search-opensearch --lib search::
       - run: cargo build --locked -p paydirt-robot --features native-server --bin robot-server
       - name: Build service and storage workers
         run: |
