@@ -162,38 +162,69 @@ fn cargo(report: &mut Report, path: PathBuf, template: &str) -> Result<()> {
     }
     Ok(())
 }
-fn page(report: &mut Report, path: PathBuf) -> Result<()> {
+// The sandbox's page starts the server through `@lesomnus/payday/sandbox`
+// (`sandbox/sandbox.js`), which asks more of both packages than the app's `ts/`
+// page does. Each floor is also its target, and says why.
+const SANDBOX_PAGE: &[(&str, &str, &str)] = &[
+    (
+        "@lesomnus/payday",
+        "0.1.10",
+        "sandbox/sandbox.js starts the server with its mode, env and reset",
+    ),
+    (
+        "@lesomnus/grpc-dgram",
+        "0.1.1",
+        "an older one starts the server without its env",
+    ),
+];
+fn sandbox_page() -> Vec<(&'static str, &'static str, &'static str)> {
+    PAGE.iter()
+        .filter(|(name, ..)| SANDBOX_PAGE.iter().all(|(s, ..)| s != name))
+        .copied()
+        .chain(
+            SANDBOX_PAGE
+                .iter()
+                .map(|&(name, floor, _)| (name, floor, floor)),
+        )
+        .collect()
+}
+const PAGE_GROUPS: [&str; 3] = ["dependencies", "devDependencies", "peerDependencies"];
+// A declared range or an installed version below the floor. A range that is not
+// a plain version (a tag, a path) is the app's own and is left alone.
+fn below(version: &str, floor: &str) -> Result<bool> {
+    let floor = semver::Version::parse(floor)?;
+    let numeric = version.trim_start_matches(['^', '~', '=']);
+    Ok(semver::Version::parse(numeric).is_ok_and(|v| v < floor))
+}
+fn installed(dir: &Path, name: &str) -> Result<Option<String>> {
+    let manifest = dir.join("node_modules").join(name).join("package.json");
+    if !manifest.is_file() {
+        return Ok(None);
+    }
+    let v: Value = serde_json::from_slice(&fs::read(manifest)?)?;
+    Ok(v["version"].as_str().map(str::to_owned))
+}
+fn page(report: &mut Report, path: PathBuf, floors: &[(&str, &str, &str)]) -> Result<()> {
     let before = fs::read_to_string(&path)?;
     let mut manifest: Value = serde_json::from_str(&before)?;
     let mut changed = false;
-    for &(name, floor, target) in PAGE {
-        for group in ["dependencies", "devDependencies", "peerDependencies"] {
+    for &(name, floor, target) in floors {
+        for group in PAGE_GROUPS {
             let Some(declared) = manifest[group][name].as_str() else {
                 continue;
             };
-            let installed = path
-                .parent()
-                .unwrap()
-                .join("node_modules")
-                .join(name)
-                .join("package.json");
-            let actual = installed
-                .is_file()
-                .then(|| fs::read(installed))
-                .transpose()?
-                .map(|v| serde_json::from_slice::<Value>(&v))
-                .transpose()?;
-            let observed = actual.as_ref().and_then(|v| v["version"].as_str());
+            let observed = installed(path.parent().unwrap(), name)?;
             let mut row = Version {
                 change: None,
                 name: format!("{} {name}", path.display()),
-                current: format!("{declared} (installed {})", observed.unwrap_or("unknown")),
+                current: format!(
+                    "{declared} (installed {})",
+                    observed.as_deref().unwrap_or("unknown")
+                ),
                 target: format!(">={floor}"),
             };
-            let numeric = declared.trim_start_matches(['^', '~', '=']);
-            if let Ok(v) = semver::Version::parse(numeric)
-                && v < semver::Version::parse(floor)?
-            {
+            if below(declared, floor)? {
+                let numeric = declared.trim_start_matches(['^', '~', '=']);
                 let prefix = &declared[..declared.len() - numeric.len()];
                 row.change = Some(format!("{prefix}{target}"));
                 manifest[group][name] = Value::String(format!("{prefix}{target}"));
@@ -208,6 +239,33 @@ fn page(report: &mut Report, path: PathBuf) -> Result<()> {
             before,
             after: format!("{}\n", serde_json::to_string_pretty(&manifest)?),
         });
+    }
+    Ok(())
+}
+/// The sandbox's page packages, declared and installed, against what the
+/// template's `sandbox.js` needs.
+pub fn sandbox_floors(root: &Path) -> Result<()> {
+    let dir = root.join("sandbox");
+    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("package.json"))?)?;
+    for &(name, floor, why) in SANDBOX_PAGE {
+        for group in PAGE_GROUPS {
+            if let Some(declared) = manifest[group][name].as_str()
+                && below(declared, floor)?
+            {
+                return Err(format!(
+                    "sandbox/package.json asks for {name} {declared}, below {floor}: {why}. Run `paydirt upgrade`, then `npm install` in sandbox/"
+                )
+                .into());
+            }
+        }
+        if let Some(version) = installed(&dir, name)?
+            && below(&version, floor)?
+        {
+            return Err(format!(
+                "sandbox/node_modules has {name} {version}, below {floor}: {why}. Run `npm install` in sandbox/"
+            )
+            .into());
+        }
     }
     Ok(())
 }
@@ -230,11 +288,21 @@ fn inspect(root: &Path) -> Result<Report> {
     if worker.is_file() {
         cargo(&mut report, worker, WORKER)?;
     }
-    for dir in ["", "ts", "sandbox"] {
+    for dir in ["", "ts"] {
         let p = root.join(dir).join("package.json");
         if p.is_file() {
-            page(&mut report, p)?;
+            page(&mut report, p, PAGE)?;
         }
+    }
+    let p = root.join("sandbox/package.json");
+    if p.is_file() {
+        // An old layout is not brought up to the new page's floors: its own page
+        // files do not use them. It is told to start again instead.
+        let floors = match crate::sandbox::legacy(root) {
+            Some(_) => PAGE.to_vec(),
+            None => sandbox_page(),
+        };
+        page(&mut report, p, &floors)?;
     }
     Ok(report)
 }
@@ -272,6 +340,9 @@ pub fn upgrade(root: &Path, dry: bool) -> Result<()> {
     let lock = fs::File::open(root.join("buf.yaml"))?;
     lock.lock()?;
     let report = inspect(root)?;
+    if let Some(legacy) = crate::sandbox::legacy(root) {
+        println!("{legacy}");
+    }
     if report.edits.is_empty() {
         println!("Dependencies are current.");
         return Ok(());
@@ -465,4 +536,81 @@ fn account_advice(root: &Path, policies: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The template's own sandbox is what the floors are for.
+    #[test]
+    fn the_sandbox_template_meets_its_floors() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../templates/sandbox/package.json")).unwrap();
+        for &(name, floor, _) in SANDBOX_PAGE {
+            let declared = manifest["dependencies"][name].as_str().unwrap();
+            assert!(!below(declared, floor).unwrap(), "{name} {declared}");
+        }
+    }
+
+    #[test]
+    fn a_sandbox_below_its_floors_is_told() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sandbox");
+        fs::create_dir_all(dir.join("node_modules/@lesomnus/grpc-dgram")).unwrap();
+        let write = |payday: &str| {
+            let deps = serde_json::json!({"dependencies": {
+                "@lesomnus/payday": payday, "@lesomnus/grpc-dgram": "^0.1.1"}});
+            fs::write(dir.join("package.json"), deps.to_string()).unwrap();
+        };
+        write("^0.1.2");
+        let err = sandbox_floors(root.path()).unwrap_err().to_string();
+        assert!(
+            err.starts_with(
+                "sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.10: "
+            ),
+            "{err}"
+        );
+        assert!(err.ends_with("Run `paydirt upgrade`, then `npm install` in sandbox/"));
+
+        write("^0.1.10");
+        let installed = dir.join("node_modules/@lesomnus/grpc-dgram/package.json");
+        fs::write(&installed, r#"{"version":"0.1.0"}"#).unwrap();
+        let err = sandbox_floors(root.path()).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.1: an older one starts the server without its env. Run `npm install` in sandbox/"
+        );
+
+        fs::write(&installed, r#"{"version":"0.1.1"}"#).unwrap();
+        sandbox_floors(root.path()).unwrap();
+        // A range that is not a plain version is the app's own.
+        write("file:../payday/ts");
+        sandbox_floors(root.path()).unwrap();
+    }
+
+    // The app's `ts/` page keeps the general floor; only the sandbox's page asks
+    // for the release its sandbox.js starts with.
+    #[test]
+    fn only_the_sandbox_page_has_the_sandbox_floors() {
+        let root = tempfile::tempdir().unwrap();
+        let deps =
+            r#"{"dependencies":{"@lesomnus/payday":"^0.1.2","@lesomnus/grpc-dgram":"0.1.0"}}"#;
+        for dir in ["ts", "sandbox"] {
+            fs::create_dir_all(root.path().join(dir)).unwrap();
+            fs::write(root.path().join(dir).join("package.json"), deps).unwrap();
+        }
+        let mut report = Report::default();
+        page(&mut report, root.path().join("ts/package.json"), PAGE).unwrap();
+        assert!(report.edits.is_empty());
+        page(
+            &mut report,
+            root.path().join("sandbox/package.json"),
+            &sandbox_page(),
+        )
+        .unwrap();
+        let after: Value = serde_json::from_str(&report.edits[0].after).unwrap();
+        assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.1.10");
+        assert_eq!(after["dependencies"]["@lesomnus/grpc-dgram"], "0.1.1");
+    }
 }

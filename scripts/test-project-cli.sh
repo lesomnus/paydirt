@@ -36,6 +36,33 @@ assert v=={'@bufbuild/protobuf':'^2.16.0','special':'1.2.3'}, v
 PY
 sha256sum -c "$work/sources"
 "$bin" upgrade --dry-run | grep -E 'current'
+# The sandbox's page is held to what its sandbox.js needs; an old layout is named, never rewritten.
+"$bin" sandbox init
+"$bin" upgrade --dry-run | grep -E 'current'
+sed -i 's|"@lesomnus/payday": "^0.1.10"|"@lesomnus/payday": "^0.1.2"|' sandbox/package.json
+"$bin" versions | grep -E 'sandbox/package.json @lesomnus/payday[[:space:]]+\^0\.1\.2 .*>=0\.1\.10'
+"$bin" upgrade --dry-run | grep -E 'sandbox/package.json @lesomnus/payday .*-> \^0\.1\.10'
+if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
+grep -Fq 'sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.10' "$work/diag"
+"$bin" upgrade
+grep -Fq '"@lesomnus/payday": "^0.1.10"' sandbox/package.json
+mkdir -p sandbox/node_modules/@lesomnus/grpc-dgram
+echo '{"version":"0.1.0"}' >sandbox/node_modules/@lesomnus/grpc-dgram/package.json
+if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
+grep -Fq 'sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.1' "$work/diag"
+rm -rf sandbox/node_modules sandbox/sandbox.js
+touch sandbox/client.js sandbox/modules.js sandbox/link.ts
+sed -i 's|"@lesomnus/grpc-dgram": "^0.1.1"|"@lesomnus/grpc-dgram": "0.1.0"|' sandbox/package.json
+grep -Fq '"@lesomnus/grpc-dgram": "0.1.0"' sandbox/package.json
+(cd sandbox && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$work/sandbox"
+if "$bin" sandbox init 2>"$work/diag"; then exit 1; fi
+grep -Fq '(client.js, modules.js, link.ts). Keep a copy of your own changes, remove sandbox/ and run `paydirt sandbox init` again.' "$work/diag"
+if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
+grep -Fq 'only with VITE_PAYDAY_SANDBOX=shared' "$work/diag"
+"$bin" upgrade | grep -F 'remove sandbox/ and run `paydirt sandbox init` again'
+(cd sandbox && sha256sum --quiet -c "$work/sandbox")
+test ! -e sandbox/sandbox.js
+rm -rf sandbox
 # A removed option and an unwired drainer are distinct from ordinary generation drift.
 echo 'message Old { string note = 1 [(payday.field) = {impersonal: true}]; }' >>proto/app/invoice.proto
 if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
