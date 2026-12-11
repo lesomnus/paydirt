@@ -13,6 +13,7 @@ repository = "https://github.com/lesomnus/paydirt"
 [features]
 watch-postgres = ["dep:tokio-postgres", "dep:tokio"]
 watch-nats = ["dep:bytes", "dep:async-nats", "dep:tokio"]
+search-index = ["dep:tokio"]
 
 [dependencies]
 futures-util = "0.3"

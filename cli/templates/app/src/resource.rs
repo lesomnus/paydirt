@@ -157,59 +157,116 @@ impl ResourceService for Resources {
                 cost.max(1),
             )
             .await?;
-        let mut left = ROWS_PER_CALL;
-        let mut matched = Vec::new();
-        let mut skipped = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(s) = self.db.searched() {
+            return self.engine(ctx, x, &q, s).await;
+        }
+        let mut l = Listing::new(q.named);
         for k in &q.kinds {
             let Some(read) = self.allow(ctx.clone(), k.name, q.named).await? else {
                 continue;
             };
-            if k.name.list.is_empty() {
-                skipped.push(incomplete(k.name, Reason::REASON_NO_LIST));
-                continue;
-            }
-            let (found, n, finished) = match x.scan(read, k, &q, ROWS_PER_TYPE.min(left)).await {
-                Ok(v) => v,
-                Err((n, e)) => {
-                    left -= n;
-                    match e.code {
-                        ErrorCode::PermissionDenied | ErrorCode::Unauthenticated if q.named => {
-                            return Err(e);
-                        }
-                        ErrorCode::PermissionDenied | ErrorCode::Unauthenticated => {}
-                        ErrorCode::Unimplemented if !q.named => {
-                            skipped.push(incomplete(k.name, Reason::REASON_UNLISTABLE))
-                        }
-                        ErrorCode::ResourceExhausted if !q.named => {
-                            skipped.push(incomplete(k.name, Reason::REASON_TOO_MANY))
-                        }
-                        _ => return Err(e),
-                    }
-                    continue;
-                }
-            };
-            left -= n;
-            if !finished {
-                skipped.push(incomplete(k.name, Reason::REASON_UNFINISHED));
-            }
-            matched.extend(found);
+            l.search(x, read, k, &q).await?;
         }
-        // Better first; then in the order of the types, and of each List.
-        matched.sort_by(|a: &(Degree, Any), b| b.0.cmp(&a.0));
-        let more = matched.len() > q.limit;
-        matched.truncate(q.limit);
-        Response::ok(SearchResponse {
-            hits: matched
+        Response::ok(l.answer(Vec::new(), q.limit, false))
+    }
+}
+
+/// The types a search reads by their Lists -- every type with no engine, and
+/// with one the types it is not asked about -- and what was matched and said
+/// of them, in the order they were searched.
+struct Listing {
+    named: bool,
+    left: usize,
+    matched: Vec<(Degree, Any)>,
+    skipped: Vec<SearchIncomplete>,
+}
+
+impl Listing {
+    fn new(named: bool) -> Self {
+        Self {
+            named,
+            left: ROWS_PER_CALL,
+            matched: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+
+    /// Reads `k` by its List as `read`, to its cap and the call's, and keeps
+    /// what matched -- or says why it could not. An error it answers fails
+    /// the search.
+    async fn search(
+        &mut self,
+        x: &Searching,
+        read: RequestContext,
+        k: &Kind<'_>,
+        q: &Asked<'_>,
+    ) -> Result<(), ConnectError> {
+        if k.name.list.is_empty() {
+            // Its rows are read one at a time by key, and a search that reads
+            // a type by its List has no keys to read.
+            self.skipped.push(incomplete(k.name, Reason::REASON_NO_LIST));
+            return Ok(());
+        }
+        let (found, n, finished) = match x.scan(read, k, q, ROWS_PER_TYPE.min(self.left)).await {
+            Ok(v) => v,
+            Err((n, e)) => {
+                self.left -= n;
+                return self.failed(k.name, e);
+            }
+        };
+        self.left -= n;
+        if !finished {
+            self.skipped.push(incomplete(k.name, Reason::REASON_UNFINISHED));
+        }
+        // What was matched of a type that failed is not answered: a type is
+        // searched or reported, never half of each.
+        self.matched.extend(found);
+        Ok(())
+    }
+
+    /// What a read of `n` that answered `e` comes to: the type's refusal, left
+    /// out of a search of every type; the type said, for the two errors such
+    /// a search says; and the error otherwise.
+    fn failed(&mut self, n: &Name, e: ConnectError) -> Result<(), ConnectError> {
+        match e.code {
+            ErrorCode::PermissionDenied | ErrorCode::Unauthenticated if self.named => Err(e),
+            ErrorCode::PermissionDenied | ErrorCode::Unauthenticated => Ok(()),
+            ErrorCode::Unimplemented if !self.named => {
+                self.skipped.push(incomplete(n, Reason::REASON_UNLISTABLE));
+                Ok(())
+            }
+            ErrorCode::ResourceExhausted if !self.named => {
+                self.skipped.push(incomplete(n, Reason::REASON_TOO_MANY));
+                Ok(())
+            }
+            _ => Err(e),
+        }
+    }
+
+    /// `first`, then every row the Lists matched -- better first; then in the
+    /// order of the types, and of each List -- to `limit`; `more` when
+    /// anything was left out by it.
+    fn answer(mut self, first: Vec<Any>, limit: usize, more: bool) -> SearchResponse {
+        self.matched.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut rows: Vec<Any> = first
+            .into_iter()
+            .chain(self.matched.into_iter().map(|(_, v)| v))
+            .collect();
+        let more = more || rows.len() > limit;
+        rows.truncate(limit);
+        SearchResponse {
+            hits: rows
                 .into_iter()
-                .map(|(_, value)| SearchHit {
+                .map(|value| SearchHit {
                     value: value.into(),
                     ..Default::default()
                 })
                 .collect(),
             more,
-            incomplete: skipped,
+            incomplete: self.skipped,
             ..Default::default()
-        })
+        }
     }
 }
 
@@ -254,6 +311,270 @@ impl Resources {
     }
 }
 
+/// The search with an engine (payday's docs/guide/search.md §7): the engine
+/// asked for candidates in the tenants each type is narrowed to, and each read
+/// back as the caller -- a type a read of which is narrowed by more than that
+/// is searched by its List, as with no engine.
+#[cfg(not(target_arch = "wasm32"))]
+mod engine {
+    use super::*;
+    use crate::transport::Searched;
+    use paydirt::search::{Candidate, Level, Query, Set};
+    use std::collections::{HashMap, HashSet};
+    use tokio::time::Instant;
+
+    impl Resources {
+        pub(super) async fn engine(
+            &self,
+            ctx: RequestContext,
+            x: &Searching,
+            q: &Asked<'_>,
+            s: &Searched,
+        ) -> ServiceResult<SearchResponse> {
+            let mut l = Listing::new(q.named);
+            let mut query = Query {
+                text: q.text.clone(),
+                mode: q.mode,
+                kinds: Vec::new(),
+                limit: 0,
+            };
+            let mut by = Vec::new();
+            for k in &q.kinds {
+                let Some(read) = self.allow(ctx.clone(), k.name, q.named).await? else {
+                    continue;
+                };
+                let tenants = match self.narrowing(&read, k.name).await {
+                    Ok(Some(v)) => v,
+                    Ok(None) => {
+                        l.search(x, read, k, q).await?;
+                        continue;
+                    }
+                    Err(e) => {
+                        l.failed(k.name, e)?;
+                        continue;
+                    }
+                };
+                if !tenants.all && tenants.ids.is_empty() {
+                    continue;
+                }
+                query.kinds.push(paydirt::search::Kind {
+                    kind: k.name.kind.clone(),
+                    tenants,
+                    // No relationship engine decides which rows of a type a
+                    // caller reads: its tenants do.
+                    readable: Set::every(),
+                    fields: k.fields.clone(),
+                    keys: k.keys.clone(),
+                });
+                by.push((k, read));
+            }
+            let (rows, more) = if query.kinds.is_empty() {
+                (Vec::new(), false)
+            } else {
+                candidates(x, s, q, query, &by).await?
+            };
+            Response::ok(l.answer(rows, q.limit, more))
+        }
+
+        /// The tenants an engine is asked about `n` in for the caller of
+        /// `read`; none where a read of it is narrowed by more than its tenants
+        /// -- a caller with no tenant, its sets, a host's scope rule -- and
+        /// it is searched by its List.
+        async fn narrowing(
+            &self,
+            read: &RequestContext,
+            n: &Name,
+        ) -> Result<Option<Set>, ConnectError> {
+            match read.extensions().get::<paydirt_store::Frame>() {
+                Some(f) if !f.tenant.is_empty() => {}
+                _ => return Ok(None),
+            }
+            let mut probe = read.clone();
+            let Some(guard) = self.db.begin(&mut probe).await? else {
+                return Ok(None);
+            };
+            let said: Result<serde_json::Value, _> = self
+                .db
+                .rpc(&probe, &n.entity, "$search_narrowing", &serde_json::Value::Null)
+                .await;
+            guard.finish(said.is_ok()).await?;
+            let said = said?;
+            if said["narrowed"] != false {
+                return Ok(None);
+            }
+            Ok(Some(match said["tenants"].as_array() {
+                None => Set::every(),
+                Some(vs) => Set::only(vs.iter().filter_map(|v| paydirt::parse_id(v.as_str()?))),
+            }))
+        }
+    }
+
+    /// Asks the engine `query` and reads back what it answers: the rows that
+    /// survived, in its order -- the limit and one when there were that many
+    /// -- and whether there may be more.
+    ///
+    /// The engine is asked for the limit, one and the slack more; when fewer
+    /// than the limit and one survive and it answered as many as it was asked
+    /// for, it is asked again from the top for four times as many, up to the
+    /// most candidates a search reads, and only what was not read already is
+    /// read. Whether it may have more is read from how many it answered, never
+    /// from its own `more`.
+    async fn candidates(
+        x: &Searching,
+        s: &Searched,
+        q: &Asked<'_>,
+        mut query: Query,
+        by: &[(&Kind<'_>, RequestContext)],
+    ) -> Result<(Vec<Any>, bool), ConnectError> {
+        let want = q.limit + 1;
+        let most = s.limits.candidates.max(want);
+        let mut ask = (want + s.limits.slack).min(most);
+        let until = Instant::now() + s.limits.engine_timeout;
+        // Every candidate read back so far: the row as read, or none for one
+        // dropped. Asked again, the engine answers what it answered before
+        // first, and none of it is read twice.
+        let mut read: HashMap<(String, [u8; 16]), Option<Any>> = HashMap::new();
+        loop {
+            query.limit = ask;
+            let mut cs = find(s, until, &query).await?;
+            let full = cs.len() >= ask;
+            cs.truncate(ask);
+
+            // Only those the query could have let through, and of those no
+            // more than the cap, over every time it was asked.
+            let mut capped = false;
+            let mut kept = Vec::new();
+            let mut seen = HashSet::new();
+            let mut ids: HashMap<&str, Vec<[u8; 16]>> = HashMap::new();
+            for Candidate { kind, id } in cs {
+                let Some((k, _)) = by.iter().find(|(k, _)| k.name.kind == kind) else {
+                    continue;
+                };
+                if !paydirt::has_domain(&id, k.name.domain) {
+                    continue;
+                }
+                let key = (kind, id);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                if !read.contains_key(&key) {
+                    if read.len() >= most {
+                        capped = true;
+                        break;
+                    }
+                    read.insert(key.clone(), None);
+                    ids.entry(k.name.kind.as_str()).or_default().push(id);
+                }
+                kept.push(key);
+            }
+
+            for (k, ctx) in by {
+                let Some(ids) = ids.get(k.name.kind.as_str()) else {
+                    continue;
+                };
+                let rows = read_back(x, ctx, k, ids).await?;
+                for id in ids {
+                    let Some((row, any)) = rows.get(id) else {
+                        continue;
+                    };
+                    // An index is a copy and may be late, and an engine's
+                    // analyzer is not this one: a literal mode is matched
+                    // again, as the row was read.
+                    if q.mode != Mode::Unspecified && k.degree(row, q.mode, &q.text)? == Degree::Missed {
+                        continue;
+                    }
+                    read.insert((k.name.kind.clone(), *id), Some(any.clone()));
+                }
+            }
+
+            let out: Vec<Any> = kept
+                .iter()
+                .filter_map(|k| read.get(k).cloned().flatten())
+                .collect();
+            if out.len() >= want {
+                return Ok((out, true));
+            }
+            if !full && !capped {
+                return Ok((out, false));
+            }
+            if capped || ask >= most {
+                // At the cap, the search did not see everything: "there may
+                // be more", and never "there is no more".
+                return Ok((out, true));
+            }
+            ask = (ask * 4).min(most);
+        }
+    }
+
+    /// The rows `ids` names read as the caller of `ctx`: by the type's List
+    /// filtered by reference where it can be, as many at once as it takes
+    /// filters, and by its Get each otherwise. A row neither answers is one
+    /// the caller may not read, or one there is not.
+    async fn read_back(
+        x: &Searching,
+        ctx: &RequestContext,
+        k: &Kind<'_>,
+        ids: &[[u8; 16]],
+    ) -> Result<HashMap<[u8; 16], (serde_json::Value, Any)>, ConnectError> {
+        let mut out = HashMap::new();
+        let chunk = if k.name.list_by_ref {
+            (k.name.list_filters as usize).max(1)
+        } else {
+            ids.len().max(1)
+        };
+        for part in ids.chunks(chunk) {
+            let page = x.reads.refs(ctx.clone(), &k.name.entity, part.to_vec()).await?;
+            for (row, any) in page.rows {
+                let id = row["id"]
+                    .as_str()
+                    .and_then(|v| STANDARD.decode(v).ok())
+                    .and_then(|v| <[u8; 16]>::try_from(v).ok());
+                if let Some(id) = id.filter(|id| part.contains(id)) {
+                    out.insert(id, (row, any));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Asks the engine under the search's deadline for it, `until`. An error,
+    /// the deadline passing, or a panic is Unavailable in these words and
+    /// never the engine's, which may hold the query: no row is answered from
+    /// an engine that failed, nor from a scan of the tables instead.
+    ///
+    /// The engine is asked on a task of its own, which holds one of the
+    /// server's places for a call to it until the engine's call really ends,
+    /// whether or not it was waited for; a search that finds none free is
+    /// Unavailable at once, without asking.
+    async fn find(s: &Searched, until: Instant, q: &Query) -> Result<Vec<Candidate>, ConnectError> {
+        let log = &s.fresh.indexer.log;
+        let Ok(place) = s.calls.clone().try_acquire_owned() else {
+            log(
+                Level::Warn,
+                "search: every call to the search engine this server allows is still waiting",
+            );
+            return Err(ConnectError::unavailable(
+                "search: the search engine is busy; search again",
+            ));
+        };
+        let engine = s.fresh.indexer.engine.clone();
+        let q = q.clone();
+        let call = tokio::spawn(async move {
+            let _place = place;
+            engine.find(&q).await
+        });
+        let why = match tokio::time::timeout_at(until, call).await {
+            Ok(Ok(Ok(found))) => return Ok(found.hits),
+            Ok(_) => "failed",
+            Err(_) => "did not answer in time",
+        };
+        log(Level::Warn, &format!("search: the search engine {why}"));
+        Err(ConnectError::unavailable(
+            "search: the search engine could not answer; search again",
+        ))
+    }
+}
+
 const MAX_QUERY: usize = 256;
 const MAX_FOLDED_QUERY: usize = 1024;
 const DEFAULT_LIMIT: usize = 20;
@@ -291,9 +612,10 @@ impl Page {
     }
 }
 
-/// How a search reads a type's List as the caller: `paydirt gen` writes it for
-/// the stack an app serves (`storage::SearchReads`).
+/// How a search reads a type as the caller: `paydirt gen` writes it for the
+/// stack an app serves (`storage::SearchReads`).
 pub trait Reads: Send + Sync + 'static {
+    /// One page of its List, every field selected, after the cursor `after`.
     fn list<'a>(
         &'a self,
         ctx: RequestContext,
@@ -301,6 +623,20 @@ pub trait Reads: Send + Sync + 'static {
         after: String,
         size: i32,
     ) -> BoxFuture<'a, Result<Page, ConnectError>>;
+    /// The rows `ids` names that the caller reads, every field selected: by
+    /// one List filtered by reference to each, where its List takes such a
+    /// filter, and by its Get each otherwise.
+    fn refs<'a>(
+        &'a self,
+        ctx: RequestContext,
+        entity: &'a str,
+        ids: Vec<[u8; 16]>,
+    ) -> BoxFuture<'a, Result<Page, ConnectError>>;
+}
+
+/// An identifier as a message's JSON holds it.
+pub fn encoded(id: &[u8; 16]) -> String {
+    STANDARD.encode(id)
 }
 
 /// What ResourceService.Search finds and how it reads it.
