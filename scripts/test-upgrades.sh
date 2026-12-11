@@ -13,7 +13,7 @@ import "orm.proto";
 option go_package = "example.org/catalog";
 option features.field_presence = IMPLICIT;
 message Part {
-  option (orm.message) = {rpc:{crud:true}};
+  option (orm.message) = {rpc:{add:{} get:{} patch:{} apply:{} erase:{}}};
   int32 id = 1 [(orm.field)={key:true}];
   string label = 2;
 }

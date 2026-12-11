@@ -15,6 +15,8 @@ pub struct AuditAddRequestView<'a> {
     pub caller_tenant_id: ::core::option::Option<&'a [u8]>,
     /// Field 25: `presence`
     pub presence: ::core::option::Option<&'a str>,
+    /// Field 26: `reason`
+    pub reason: ::core::option::Option<&'a str>,
     /// Field 9: `trace_id`
     pub trace_id: &'a [u8],
     /// Field 10: `action`
@@ -111,6 +113,13 @@ impl<'a> ::buffa::MessageView<'a> for AuditAddRequestView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.presence = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.reason = Some(::buffa::types::borrow_str(&mut cur)?);
             }
             9u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -266,6 +275,7 @@ impl<'a> ::buffa::MessageView<'a> for AuditAddRequestView<'a> {
             caller_id: self.caller_id.map(|b| (b).to_vec()),
             caller_tenant_id: self.caller_tenant_id.map(|b| (b).to_vec()),
             presence: self.presence.map(|s| s.to_string()),
+            reason: self.reason.map(|s| s.to_string()),
             trace_id: (self.trace_id).to_vec(),
             action: self.action.to_string(),
             object_id: (self.object_id).to_vec(),
@@ -369,6 +379,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditAddRequestView<'a> {
         if let Some(ref v) = self.presence {
             size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
         }
+        if let Some(ref v) = self.reason {
+            size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -451,6 +464,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditAddRequestView<'a> {
         if let Some(ref v) = self.presence {
             ::buffa::types::put_string_field(25u32, v, buf);
         }
+        if let Some(ref v) = self.reason {
+            ::buffa::types::put_string_field(26u32, v, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -501,6 +517,9 @@ impl<'__a> ::serde::Serialize for AuditAddRequestView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.presence {
             __map.serialize_entry("presence", __v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.reason {
+            __map.serialize_entry("reason", __v)?;
         }
         if !::buffa::json_helpers::skip_if::is_empty_bytes(self.trace_id) {
             __map
@@ -692,6 +711,11 @@ impl AuditAddRequestOwnedView {
     #[must_use]
     pub fn presence(&self) -> ::core::option::Option<&'_ str> {
         self.0.reborrow().presence
+    }
+    /// Field 26: `reason`
+    #[must_use]
+    pub fn reason(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().reason
     }
     /// Field 9: `trace_id`
     #[must_use]
@@ -1398,6 +1422,8 @@ pub struct AuditSelectView<'a> {
     pub caller_tenant_id: ::core::option::Option<bool>,
     /// Field 25: `presence`
     pub presence: ::core::option::Option<bool>,
+    /// Field 26: `reason`
+    pub reason: ::core::option::Option<bool>,
     /// Field 9: `trace_id`
     pub trace_id: ::core::option::Option<bool>,
     /// Field 10: `action`
@@ -1492,6 +1518,13 @@ impl<'a> ::buffa::MessageView<'a> for AuditSelectView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.presence = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.reason = Some(::buffa::types::decode_bool(&mut cur)?);
             }
             9u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1607,6 +1640,7 @@ impl<'a> ::buffa::MessageView<'a> for AuditSelectView<'a> {
             caller_id: self.caller_id,
             caller_tenant_id: self.caller_tenant_id,
             presence: self.presence,
+            reason: self.reason,
             trace_id: self.trace_id,
             action: self.action,
             object_id: self.object_id,
@@ -1684,6 +1718,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditSelectView<'a> {
         if self.presence.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.reason.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -1749,6 +1786,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditSelectView<'a> {
         if let Some(v) = self.presence {
             ::buffa::types::put_bool_field(25u32, v, buf);
         }
+        if let Some(v) = self.reason {
+            ::buffa::types::put_bool_field(26u32, v, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -1787,6 +1827,9 @@ impl<'__a> ::serde::Serialize for AuditSelectView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.presence {
             __map.serialize_entry("presence", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.reason {
+            __map.serialize_entry("reason", &__v)?;
         }
         if let ::core::option::Option::Some(__v) = self.trace_id {
             __map.serialize_entry("traceId", &__v)?;
@@ -1943,6 +1986,11 @@ impl AuditSelectOwnedView {
     pub fn presence(&self) -> ::core::option::Option<bool> {
         self.0.reborrow().presence
     }
+    /// Field 26: `reason`
+    #[must_use]
+    pub fn reason(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().reason
+    }
     /// Field 9: `trace_id`
     #[must_use]
     pub fn trace_id(&self) -> ::core::option::Option<bool> {
@@ -2035,1471 +2083,6 @@ impl ::serde::Serialize for AuditSelectOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
-pub struct AuditPatchRequestView<'a> {
-    /// Field 1: `ref`
-    pub r#ref: ::buffa::MessageFieldView<super::super::__buffa::view::AuditRefView<'a>>,
-    /// Field 4: `tenant_id`
-    pub tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 16: `actor_id`
-    pub actor_id: ::core::option::Option<&'a [u8]>,
-    /// Field 46: `caller_id`
-    pub caller_id: ::core::option::Option<&'a [u8]>,
-    /// Clear caller_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and caller_id clears.
-    ///
-    /// Field 47: `caller_id_null`
-    pub caller_id_null: ::core::option::Option<bool>,
-    /// Field 48: `caller_tenant_id`
-    pub caller_tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Clear caller_tenant_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and caller_tenant_id clears.
-    ///
-    /// Field 49: `caller_tenant_id_null`
-    pub caller_tenant_id_null: ::core::option::Option<bool>,
-    /// Field 50: `presence`
-    pub presence: ::core::option::Option<&'a str>,
-    /// Clear presence instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and presence clears.
-    ///
-    /// Field 51: `presence_null`
-    pub presence_null: ::core::option::Option<bool>,
-    /// Field 18: `trace_id`
-    pub trace_id: ::core::option::Option<&'a [u8]>,
-    /// Field 20: `action`
-    pub action: ::core::option::Option<&'a str>,
-    /// Field 22: `object_id`
-    pub object_id: ::core::option::Option<&'a [u8]>,
-    /// Field 24: `patch`
-    pub patch: ::core::option::Option<&'a [u8]>,
-    /// Field 32: `actor_tenant_id`
-    pub actor_tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 34: `value`
-    pub value: ::core::option::Option<&'a [u8]>,
-    /// Field 36: `counterpart_tenant_id`
-    pub counterpart_tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Clear counterpart_tenant_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and counterpart_tenant_id clears.
-    ///
-    /// Field 37: `counterpart_tenant_id_null`
-    pub counterpart_tenant_id_null: ::core::option::Option<bool>,
-    /// Field 38: `domain`
-    pub domain: ::core::option::Option<u32>,
-    /// Field 40: `fields`
-    pub fields: ::buffa::RepeatedView<'a, u32>,
-    /// Field 42: `digest`
-    pub digest: ::core::option::Option<&'a [u8]>,
-    /// Field 44: `digest_fields`
-    pub digest_fields: ::buffa::RepeatedView<'a, u32>,
-    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
-}
-impl<'a> ::buffa::MessageView<'a> for AuditPatchRequestView<'a> {
-    type Owned = super::super::AuditPatchRequest;
-    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
-        <Self as ::buffa::MessageView>::decode_view_ctx(
-            buf,
-            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
-        )
-    }
-    fn decode_view_with_ctx(
-        buf: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
-    }
-    fn merge_view_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        cur: &'a [u8],
-        before_tag: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
-        let _ = ctx;
-        #[allow(unused_variables)]
-        let view = self;
-        let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __sub_ctx = ctx.descend()?;
-                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.r#ref.as_mut() {
-                    Some(existing) => {
-                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
-                    }
-                    None => {
-                        view.r#ref = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::AuditRefView as ::buffa::MessageView>::decode_view_ctx(
-                                sub,
-                                __sub_ctx,
-                            )?,
-                        );
-                    }
-                }
-            }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            16u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.actor_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            46u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.caller_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            47u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.caller_id_null = Some(::buffa::types::decode_bool(&mut cur)?);
-            }
-            48u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.caller_tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            49u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.caller_tenant_id_null = Some(
-                    ::buffa::types::decode_bool(&mut cur)?,
-                );
-            }
-            50u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.presence = Some(::buffa::types::borrow_str(&mut cur)?);
-            }
-            51u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.presence_null = Some(::buffa::types::decode_bool(&mut cur)?);
-            }
-            18u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.trace_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            20u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.action = Some(::buffa::types::borrow_str(&mut cur)?);
-            }
-            22u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.object_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            24u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.patch = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            32u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.actor_tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            34u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.value = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            36u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.counterpart_tenant_id = Some(
-                    ::buffa::types::borrow_bytes(&mut cur)?,
-                );
-            }
-            37u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.counterpart_tenant_id_null = Some(
-                    ::buffa::types::decode_bool(&mut cur)?,
-                );
-            }
-            38u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.domain = Some(::buffa::types::decode_uint32(&mut cur)?);
-            }
-            42u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.digest = Some(::buffa::types::borrow_bytes(&mut cur)?);
-            }
-            40u32 => {
-                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
-                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
-                    view.fields.reserve(::buffa::encoding::count_varints(payload));
-                    let mut pcur: &[u8] = payload;
-                    while !pcur.is_empty() {
-                        view.fields.push(::buffa::types::decode_uint32(&mut pcur)?);
-                    }
-                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
-                    view.fields.push(::buffa::types::decode_uint32(&mut cur)?);
-                } else {
-                    return Err(
-                        ::buffa::encoding::wire_type_mismatch(
-                            tag,
-                            ::buffa::encoding::WireType::LengthDelimited,
-                        ),
-                    );
-                }
-            }
-            44u32 => {
-                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
-                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
-                    view.digest_fields
-                        .reserve(::buffa::encoding::count_varints(payload));
-                    let mut pcur: &[u8] = payload;
-                    while !pcur.is_empty() {
-                        view.digest_fields
-                            .push(::buffa::types::decode_uint32(&mut pcur)?);
-                    }
-                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
-                    view.digest_fields.push(::buffa::types::decode_uint32(&mut cur)?);
-                } else {
-                    return Err(
-                        ::buffa::encoding::wire_type_mismatch(
-                            tag,
-                            ::buffa::encoding::WireType::LengthDelimited,
-                        ),
-                    );
-                }
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
-                let span_len = before_tag.len() - cur.len();
-                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
-            }
-        }
-        ::core::result::Result::Ok(cur)
-    }
-    fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditPatchRequest, ::buffa::DecodeError> {
-        self.to_owned_from_source(None)
-    }
-    #[allow(clippy::useless_conversion, clippy::needless_update)]
-    fn to_owned_from_source(
-        &self,
-        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::AuditPatchRequest, ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::alloc::string::ToString as _;
-        let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::AuditPatchRequest {
-            r#ref: match self.r#ref.as_option() {
-                Some(v) => {
-                    ::buffa::MessageField::<
-                        super::super::AuditRef,
-                    >::some(v.to_owned_from_source(__buffa_src)?)
-                }
-                None => ::buffa::MessageField::none(),
-            },
-            tenant_id: self.tenant_id.map(|b| (b).to_vec()),
-            actor_id: self.actor_id.map(|b| (b).to_vec()),
-            caller_id: self.caller_id.map(|b| (b).to_vec()),
-            caller_id_null: self.caller_id_null,
-            caller_tenant_id: self.caller_tenant_id.map(|b| (b).to_vec()),
-            caller_tenant_id_null: self.caller_tenant_id_null,
-            presence: self.presence.map(|s| s.to_string()),
-            presence_null: self.presence_null,
-            trace_id: self.trace_id.map(|b| (b).to_vec()),
-            action: self.action.map(|s| s.to_string()),
-            object_id: self.object_id.map(|b| (b).to_vec()),
-            patch: self.patch.map(|b| (b).to_vec()),
-            actor_tenant_id: self.actor_tenant_id.map(|b| (b).to_vec()),
-            value: self.value.map(|b| (b).to_vec()),
-            counterpart_tenant_id: self.counterpart_tenant_id.map(|b| (b).to_vec()),
-            counterpart_tenant_id_null: self.counterpart_tenant_id_null,
-            domain: self.domain,
-            fields: self.fields.to_vec(),
-            digest: self.digest.map(|b| (b).to_vec()),
-            digest_fields: self.digest_fields.to_vec(),
-            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
-            ..::core::default::Default::default()
-        })
-    }
-}
-impl<'a> ::buffa::ViewEncode<'a> for AuditPatchRequestView<'a> {
-    #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u32;
-        if self.r#ref.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.r#ref.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        if let Some(ref v) = self.tenant_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.actor_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.trace_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.action {
-            size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.object_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.patch {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.actor_tenant_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.value {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if let Some(ref v) = self.counterpart_tenant_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if self.counterpart_tenant_id_null.is_some() {
-            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        if let Some(v) = self.domain {
-            size += 2u32 + ::buffa::types::uint32_encoded_len(v) as u32;
-        }
-        if !self.fields.is_empty() {
-            let payload: u32 = self
-                .fields
-                .iter()
-                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u32)
-                .sum::<u32>();
-            size
-                += 2u32 + ::buffa::encoding::varint_len(payload as u64) as u32 + payload;
-        }
-        if let Some(ref v) = self.digest {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if !self.digest_fields.is_empty() {
-            let payload: u32 = self
-                .digest_fields
-                .iter()
-                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u32)
-                .sum::<u32>();
-            size
-                += 2u32 + ::buffa::encoding::varint_len(payload as u64) as u32 + payload;
-        }
-        if let Some(ref v) = self.caller_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if self.caller_id_null.is_some() {
-            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        if let Some(ref v) = self.caller_tenant_id {
-            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
-        if self.caller_tenant_id_null.is_some() {
-            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        if let Some(ref v) = self.presence {
-            size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
-        }
-        if self.presence_null.is_some() {
-            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        size += self.__buffa_unknown_fields.encoded_len() as u32;
-        size
-    }
-    #[allow(clippy::needless_borrow)]
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::bytes::BufMut,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if self.r#ref.is_set() {
-            ::buffa::types::put_len_delimited_header(1u32, __cache.consume_next(), buf);
-            self.r#ref.write_to(__cache, buf);
-        }
-        if let Some(ref v) = self.tenant_id {
-            ::buffa::types::put_bytes_field(4u32, v, buf);
-        }
-        if let Some(ref v) = self.actor_id {
-            ::buffa::types::put_bytes_field(16u32, v, buf);
-        }
-        if let Some(ref v) = self.trace_id {
-            ::buffa::types::put_bytes_field(18u32, v, buf);
-        }
-        if let Some(ref v) = self.action {
-            ::buffa::types::put_string_field(20u32, v, buf);
-        }
-        if let Some(ref v) = self.object_id {
-            ::buffa::types::put_bytes_field(22u32, v, buf);
-        }
-        if let Some(ref v) = self.patch {
-            ::buffa::types::put_bytes_field(24u32, v, buf);
-        }
-        if let Some(ref v) = self.actor_tenant_id {
-            ::buffa::types::put_bytes_field(32u32, v, buf);
-        }
-        if let Some(ref v) = self.value {
-            ::buffa::types::put_bytes_field(34u32, v, buf);
-        }
-        if let Some(ref v) = self.counterpart_tenant_id {
-            ::buffa::types::put_bytes_field(36u32, v, buf);
-        }
-        if let Some(v) = self.counterpart_tenant_id_null {
-            ::buffa::types::put_bool_field(37u32, v, buf);
-        }
-        if let Some(v) = self.domain {
-            ::buffa::types::put_uint32_field(38u32, v, buf);
-        }
-        if !self.fields.is_empty() {
-            let payload: u32 = self
-                .fields
-                .iter()
-                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u32)
-                .sum::<u32>();
-            ::buffa::types::put_len_delimited_header(40u32, payload, buf);
-            for &v in &self.fields {
-                ::buffa::types::encode_uint32(v, buf);
-            }
-        }
-        if let Some(ref v) = self.digest {
-            ::buffa::types::put_bytes_field(42u32, v, buf);
-        }
-        if !self.digest_fields.is_empty() {
-            let payload: u32 = self
-                .digest_fields
-                .iter()
-                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u32)
-                .sum::<u32>();
-            ::buffa::types::put_len_delimited_header(44u32, payload, buf);
-            for &v in &self.digest_fields {
-                ::buffa::types::encode_uint32(v, buf);
-            }
-        }
-        if let Some(ref v) = self.caller_id {
-            ::buffa::types::put_bytes_field(46u32, v, buf);
-        }
-        if let Some(v) = self.caller_id_null {
-            ::buffa::types::put_bool_field(47u32, v, buf);
-        }
-        if let Some(ref v) = self.caller_tenant_id {
-            ::buffa::types::put_bytes_field(48u32, v, buf);
-        }
-        if let Some(v) = self.caller_tenant_id_null {
-            ::buffa::types::put_bool_field(49u32, v, buf);
-        }
-        if let Some(ref v) = self.presence {
-            ::buffa::types::put_string_field(50u32, v, buf);
-        }
-        if let Some(v) = self.presence_null {
-            ::buffa::types::put_bool_field(51u32, v, buf);
-        }
-        self.__buffa_unknown_fields.write_to(buf);
-    }
-}
-/// Serializes this view as protobuf JSON.
-///
-/// Implicit-presence fields with default values are omitted, `required`
-/// fields are always emitted, explicit-presence (`optional`) fields are
-/// emitted only when set, bytes fields are base64-encoded, and enum
-/// values are their proto name strings.
-///
-/// This impl uses `serialize_map(None)` because the number of emitted
-/// fields depends on default-omission rules; serializers that require
-/// known map lengths (e.g. `bincode`) will return a runtime error.
-/// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for AuditPatchRequestView<'__a> {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        use ::serde::ser::SerializeMap as _;
-        let mut __map = __s.serialize_map(::core::option::Option::None)?;
-        {
-            if let ::core::option::Option::Some(__v) = self.r#ref.as_option() {
-                __map.serialize_entry("ref", __v)?;
-            }
-        }
-        if let ::core::option::Option::Some(__v) = self.tenant_id {
-            __map.serialize_entry("tenantId", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.actor_id {
-            __map.serialize_entry("actorId", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.caller_id {
-            __map.serialize_entry("callerId", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.caller_id_null {
-            __map.serialize_entry("callerIdNull", &__v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.caller_tenant_id {
-            __map
-                .serialize_entry(
-                    "callerTenantId",
-                    &::buffa::json_helpers::BytesJson(__v),
-                )?;
-        }
-        if let ::core::option::Option::Some(__v) = self.caller_tenant_id_null {
-            __map.serialize_entry("callerTenantIdNull", &__v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.presence {
-            __map.serialize_entry("presence", __v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.presence_null {
-            __map.serialize_entry("presenceNull", &__v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.trace_id {
-            __map.serialize_entry("traceId", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.action {
-            __map.serialize_entry("action", __v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.object_id {
-            __map.serialize_entry("objectId", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.patch {
-            __map.serialize_entry("patch", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.actor_tenant_id {
-            __map
-                .serialize_entry(
-                    "actorTenantId",
-                    &::buffa::json_helpers::BytesJson(__v),
-                )?;
-        }
-        if let ::core::option::Option::Some(__v) = self.value {
-            __map.serialize_entry("value", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if let ::core::option::Option::Some(__v) = self.counterpart_tenant_id {
-            __map
-                .serialize_entry(
-                    "counterpartTenantId",
-                    &::buffa::json_helpers::BytesJson(__v),
-                )?;
-        }
-        if let ::core::option::Option::Some(__v) = self.counterpart_tenant_id_null {
-            __map.serialize_entry("counterpartTenantIdNull", &__v)?;
-        }
-        if let ::core::option::Option::Some(__v) = self.domain {
-            __map.serialize_entry("domain", &::buffa::json_helpers::ProtoJson(&__v))?;
-        }
-        if !self.fields.is_empty() {
-            __map
-                .serialize_entry(
-                    "fields",
-                    &::buffa::json_helpers::RepeatedJson(&self.fields),
-                )?;
-        }
-        if let ::core::option::Option::Some(__v) = self.digest {
-            __map.serialize_entry("digest", &::buffa::json_helpers::BytesJson(__v))?;
-        }
-        if !self.digest_fields.is_empty() {
-            __map
-                .serialize_entry(
-                    "digestFields",
-                    &::buffa::json_helpers::RepeatedJson(&self.digest_fields),
-                )?;
-        }
-        __map.end()
-    }
-}
-impl<'a> ::buffa::MessageName for AuditPatchRequestView<'a> {
-    const PACKAGE: &'static str = "app";
-    const NAME: &'static str = "AuditPatchRequest";
-    const FULL_NAME: &'static str = "app.AuditPatchRequest";
-    const TYPE_URL: &'static str = "type.googleapis.com/app.AuditPatchRequest";
-}
-::buffa::impl_default_view_instance!(AuditPatchRequestView);
-::buffa::impl_view_reborrow!(AuditPatchRequestView);
-/** Self-contained, `'static` owned view of a `AuditPatchRequest` message.
-
- Wraps [`::buffa::OwnedView`]`<`[`AuditPatchRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
-
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AuditPatchRequestView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
-#[derive(Clone, Debug)]
-pub struct AuditPatchRequestOwnedView(
-    ::buffa::OwnedView<AuditPatchRequestView<'static>>,
-);
-impl AuditPatchRequestOwnedView {
-    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
-    ///
-    /// The view borrows directly from the buffer's data; the buffer is
-    /// retained inside the returned handle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
-    /// protobuf data.
-    pub fn decode(
-        bytes: ::buffa::bytes::Bytes,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditPatchRequestOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
-    }
-    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
-    /// max message size).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
-    /// exceeds the configured limits.
-    pub fn decode_with_options(
-        bytes: ::buffa::bytes::Bytes,
-        opts: &::buffa::DecodeOptions,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditPatchRequestOwnedView(
-                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
-            ),
-        )
-    }
-    /// Build from an owned message via an encode → decode round-trip.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
-    /// somehow invalid (should not happen for well-formed messages).
-    pub fn from_owned(
-        msg: &super::super::AuditPatchRequest,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditPatchRequestOwnedView(::buffa::OwnedView::from_owned(msg)?),
-        )
-    }
-    /// Borrow the full [`AuditPatchRequestView`] with its lifetime tied to `&self`.
-    #[must_use]
-    pub fn view(&self) -> &AuditPatchRequestView<'_> {
-        self.0.reborrow()
-    }
-    /// Convert to the owned message type.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if re-materializing preserved unknown fields
-    /// fails (e.g. the unknown-field limit is exceeded).
-    pub fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditPatchRequest, ::buffa::DecodeError> {
-        self.0.to_owned_message()
-    }
-    /// The underlying bytes buffer.
-    #[must_use]
-    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
-        self.0.bytes()
-    }
-    /// Consume the handle, returning the underlying bytes buffer.
-    #[must_use]
-    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
-        self.0.into_bytes()
-    }
-    /// Field 1: `ref`
-    #[must_use]
-    pub fn r#ref(
-        &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AuditRefView<'_>> {
-        &self.0.reborrow().r#ref
-    }
-    /// Field 4: `tenant_id`
-    #[must_use]
-    pub fn tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().tenant_id
-    }
-    /// Field 16: `actor_id`
-    #[must_use]
-    pub fn actor_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().actor_id
-    }
-    /// Field 46: `caller_id`
-    #[must_use]
-    pub fn caller_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().caller_id
-    }
-    /// Clear caller_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and caller_id clears.
-    ///
-    /// Field 47: `caller_id_null`
-    #[must_use]
-    pub fn caller_id_null(&self) -> ::core::option::Option<bool> {
-        self.0.reborrow().caller_id_null
-    }
-    /// Field 48: `caller_tenant_id`
-    #[must_use]
-    pub fn caller_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().caller_tenant_id
-    }
-    /// Clear caller_tenant_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and caller_tenant_id clears.
-    ///
-    /// Field 49: `caller_tenant_id_null`
-    #[must_use]
-    pub fn caller_tenant_id_null(&self) -> ::core::option::Option<bool> {
-        self.0.reborrow().caller_tenant_id_null
-    }
-    /// Field 50: `presence`
-    #[must_use]
-    pub fn presence(&self) -> ::core::option::Option<&'_ str> {
-        self.0.reborrow().presence
-    }
-    /// Clear presence instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and presence clears.
-    ///
-    /// Field 51: `presence_null`
-    #[must_use]
-    pub fn presence_null(&self) -> ::core::option::Option<bool> {
-        self.0.reborrow().presence_null
-    }
-    /// Field 18: `trace_id`
-    #[must_use]
-    pub fn trace_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().trace_id
-    }
-    /// Field 20: `action`
-    #[must_use]
-    pub fn action(&self) -> ::core::option::Option<&'_ str> {
-        self.0.reborrow().action
-    }
-    /// Field 22: `object_id`
-    #[must_use]
-    pub fn object_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().object_id
-    }
-    /// Field 24: `patch`
-    #[must_use]
-    pub fn patch(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().patch
-    }
-    /// Field 32: `actor_tenant_id`
-    #[must_use]
-    pub fn actor_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().actor_tenant_id
-    }
-    /// Field 34: `value`
-    #[must_use]
-    pub fn value(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().value
-    }
-    /// Field 36: `counterpart_tenant_id`
-    #[must_use]
-    pub fn counterpart_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().counterpart_tenant_id
-    }
-    /// Clear counterpart_tenant_id instead of writing it.
-    /// It takes a field of its own because an unset value already means
-    /// "leave it alone", so no value could have meant NULL. It wins
-    /// outright: setting both this and counterpart_tenant_id clears.
-    ///
-    /// Field 37: `counterpart_tenant_id_null`
-    #[must_use]
-    pub fn counterpart_tenant_id_null(&self) -> ::core::option::Option<bool> {
-        self.0.reborrow().counterpart_tenant_id_null
-    }
-    /// Field 38: `domain`
-    #[must_use]
-    pub fn domain(&self) -> ::core::option::Option<u32> {
-        self.0.reborrow().domain
-    }
-    /// Field 40: `fields`
-    #[must_use]
-    pub fn fields(&self) -> &::buffa::RepeatedView<'_, u32> {
-        &self.0.reborrow().fields
-    }
-    /// Field 42: `digest`
-    #[must_use]
-    pub fn digest(&self) -> ::core::option::Option<&'_ [u8]> {
-        self.0.reborrow().digest
-    }
-    /// Field 44: `digest_fields`
-    #[must_use]
-    pub fn digest_fields(&self) -> &::buffa::RepeatedView<'_, u32> {
-        &self.0.reborrow().digest_fields
-    }
-}
-impl ::core::convert::From<::buffa::OwnedView<AuditPatchRequestView<'static>>>
-for AuditPatchRequestOwnedView {
-    fn from(inner: ::buffa::OwnedView<AuditPatchRequestView<'static>>) -> Self {
-        AuditPatchRequestOwnedView(inner)
-    }
-}
-impl ::core::convert::From<AuditPatchRequestOwnedView>
-for ::buffa::OwnedView<AuditPatchRequestView<'static>> {
-    fn from(wrapper: AuditPatchRequestOwnedView) -> Self {
-        wrapper.0
-    }
-}
-impl ::core::convert::AsRef<::buffa::OwnedView<AuditPatchRequestView<'static>>>
-for AuditPatchRequestOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<AuditPatchRequestView<'static>> {
-        &self.0
-    }
-}
-impl ::buffa::HasMessageView for super::super::AuditPatchRequest {
-    type View<'a> = AuditPatchRequestView<'a>;
-    type ViewHandle = AuditPatchRequestOwnedView;
-}
-impl ::serde::Serialize for AuditPatchRequestOwnedView {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        ::serde::Serialize::serialize(&self.0, __s)
-    }
-}
-#[derive(Clone, Debug, Default)]
-pub struct AuditApplyRequestView<'a> {
-    /// Field 1: `ref`
-    pub r#ref: ::buffa::MessageFieldView<super::super::__buffa::view::AuditRefView<'a>>,
-    /// Field 2: `patch`
-    pub patch: ::buffa::MessageFieldView<
-        super::super::super::patch::__buffa::view::PatchView<'a>,
-    >,
-    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
-}
-impl<'a> ::buffa::MessageView<'a> for AuditApplyRequestView<'a> {
-    type Owned = super::super::AuditApplyRequest;
-    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
-        <Self as ::buffa::MessageView>::decode_view_ctx(
-            buf,
-            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
-        )
-    }
-    fn decode_view_with_ctx(
-        buf: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
-    }
-    fn merge_view_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        cur: &'a [u8],
-        before_tag: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
-        let _ = ctx;
-        #[allow(unused_variables)]
-        let view = self;
-        let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __sub_ctx = ctx.descend()?;
-                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.r#ref.as_mut() {
-                    Some(existing) => {
-                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
-                    }
-                    None => {
-                        view.r#ref = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::AuditRefView as ::buffa::MessageView>::decode_view_ctx(
-                                sub,
-                                __sub_ctx,
-                            )?,
-                        );
-                    }
-                }
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __sub_ctx = ctx.descend()?;
-                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.patch.as_mut() {
-                    Some(existing) => {
-                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
-                    }
-                    None => {
-                        view.patch = ::buffa::MessageFieldView::set(
-                            <super::super::super::patch::__buffa::view::PatchView as ::buffa::MessageView>::decode_view_ctx(
-                                sub,
-                                __sub_ctx,
-                            )?,
-                        );
-                    }
-                }
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
-                let span_len = before_tag.len() - cur.len();
-                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
-            }
-        }
-        ::core::result::Result::Ok(cur)
-    }
-    fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditApplyRequest, ::buffa::DecodeError> {
-        self.to_owned_from_source(None)
-    }
-    #[allow(clippy::useless_conversion, clippy::needless_update)]
-    fn to_owned_from_source(
-        &self,
-        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::AuditApplyRequest, ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::alloc::string::ToString as _;
-        let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::AuditApplyRequest {
-            r#ref: match self.r#ref.as_option() {
-                Some(v) => {
-                    ::buffa::MessageField::<
-                        super::super::AuditRef,
-                    >::some(v.to_owned_from_source(__buffa_src)?)
-                }
-                None => ::buffa::MessageField::none(),
-            },
-            patch: match self.patch.as_option() {
-                Some(v) => {
-                    ::buffa::MessageField::<
-                        super::super::super::patch::Patch,
-                    >::some(v.to_owned_from_source(__buffa_src)?)
-                }
-                None => ::buffa::MessageField::none(),
-            },
-            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
-            ..::core::default::Default::default()
-        })
-    }
-}
-impl<'a> ::buffa::ViewEncode<'a> for AuditApplyRequestView<'a> {
-    #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u32;
-        if self.r#ref.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.r#ref.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        if self.patch.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.patch.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        size += self.__buffa_unknown_fields.encoded_len() as u32;
-        size
-    }
-    #[allow(clippy::needless_borrow)]
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::bytes::BufMut,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if self.r#ref.is_set() {
-            ::buffa::types::put_len_delimited_header(1u32, __cache.consume_next(), buf);
-            self.r#ref.write_to(__cache, buf);
-        }
-        if self.patch.is_set() {
-            ::buffa::types::put_len_delimited_header(2u32, __cache.consume_next(), buf);
-            self.patch.write_to(__cache, buf);
-        }
-        self.__buffa_unknown_fields.write_to(buf);
-    }
-}
-/// Serializes this view as protobuf JSON.
-///
-/// Implicit-presence fields with default values are omitted, `required`
-/// fields are always emitted, explicit-presence (`optional`) fields are
-/// emitted only when set, bytes fields are base64-encoded, and enum
-/// values are their proto name strings.
-///
-/// This impl uses `serialize_map(None)` because the number of emitted
-/// fields depends on default-omission rules; serializers that require
-/// known map lengths (e.g. `bincode`) will return a runtime error.
-/// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for AuditApplyRequestView<'__a> {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        use ::serde::ser::SerializeMap as _;
-        let mut __map = __s.serialize_map(::core::option::Option::None)?;
-        {
-            if let ::core::option::Option::Some(__v) = self.r#ref.as_option() {
-                __map.serialize_entry("ref", __v)?;
-            }
-        }
-        {
-            if let ::core::option::Option::Some(__v) = self.patch.as_option() {
-                __map.serialize_entry("patch", __v)?;
-            }
-        }
-        __map.end()
-    }
-}
-impl<'a> ::buffa::MessageName for AuditApplyRequestView<'a> {
-    const PACKAGE: &'static str = "app";
-    const NAME: &'static str = "AuditApplyRequest";
-    const FULL_NAME: &'static str = "app.AuditApplyRequest";
-    const TYPE_URL: &'static str = "type.googleapis.com/app.AuditApplyRequest";
-}
-::buffa::impl_default_view_instance!(AuditApplyRequestView);
-::buffa::impl_view_reborrow!(AuditApplyRequestView);
-/** Self-contained, `'static` owned view of a `AuditApplyRequest` message.
-
- Wraps [`::buffa::OwnedView`]`<`[`AuditApplyRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
-
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AuditApplyRequestView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
-#[derive(Clone, Debug)]
-pub struct AuditApplyRequestOwnedView(
-    ::buffa::OwnedView<AuditApplyRequestView<'static>>,
-);
-impl AuditApplyRequestOwnedView {
-    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
-    ///
-    /// The view borrows directly from the buffer's data; the buffer is
-    /// retained inside the returned handle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
-    /// protobuf data.
-    pub fn decode(
-        bytes: ::buffa::bytes::Bytes,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditApplyRequestOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
-    }
-    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
-    /// max message size).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
-    /// exceeds the configured limits.
-    pub fn decode_with_options(
-        bytes: ::buffa::bytes::Bytes,
-        opts: &::buffa::DecodeOptions,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditApplyRequestOwnedView(
-                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
-            ),
-        )
-    }
-    /// Build from an owned message via an encode → decode round-trip.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
-    /// somehow invalid (should not happen for well-formed messages).
-    pub fn from_owned(
-        msg: &super::super::AuditApplyRequest,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditApplyRequestOwnedView(::buffa::OwnedView::from_owned(msg)?),
-        )
-    }
-    /// Borrow the full [`AuditApplyRequestView`] with its lifetime tied to `&self`.
-    #[must_use]
-    pub fn view(&self) -> &AuditApplyRequestView<'_> {
-        self.0.reborrow()
-    }
-    /// Convert to the owned message type.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if re-materializing preserved unknown fields
-    /// fails (e.g. the unknown-field limit is exceeded).
-    pub fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditApplyRequest, ::buffa::DecodeError> {
-        self.0.to_owned_message()
-    }
-    /// The underlying bytes buffer.
-    #[must_use]
-    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
-        self.0.bytes()
-    }
-    /// Consume the handle, returning the underlying bytes buffer.
-    #[must_use]
-    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
-        self.0.into_bytes()
-    }
-    /// Field 1: `ref`
-    #[must_use]
-    pub fn r#ref(
-        &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AuditRefView<'_>> {
-        &self.0.reborrow().r#ref
-    }
-    /// Field 2: `patch`
-    #[must_use]
-    pub fn patch(
-        &self,
-    ) -> &::buffa::MessageFieldView<
-        super::super::super::patch::__buffa::view::PatchView<'_>,
-    > {
-        &self.0.reborrow().patch
-    }
-}
-impl ::core::convert::From<::buffa::OwnedView<AuditApplyRequestView<'static>>>
-for AuditApplyRequestOwnedView {
-    fn from(inner: ::buffa::OwnedView<AuditApplyRequestView<'static>>) -> Self {
-        AuditApplyRequestOwnedView(inner)
-    }
-}
-impl ::core::convert::From<AuditApplyRequestOwnedView>
-for ::buffa::OwnedView<AuditApplyRequestView<'static>> {
-    fn from(wrapper: AuditApplyRequestOwnedView) -> Self {
-        wrapper.0
-    }
-}
-impl ::core::convert::AsRef<::buffa::OwnedView<AuditApplyRequestView<'static>>>
-for AuditApplyRequestOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<AuditApplyRequestView<'static>> {
-        &self.0
-    }
-}
-impl ::buffa::HasMessageView for super::super::AuditApplyRequest {
-    type View<'a> = AuditApplyRequestView<'a>;
-    type ViewHandle = AuditApplyRequestOwnedView;
-}
-impl ::serde::Serialize for AuditApplyRequestOwnedView {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        ::serde::Serialize::serialize(&self.0, __s)
-    }
-}
-#[derive(Clone, Debug, Default)]
-pub struct AuditEraseResponseView<'a> {
-    /// Erased is whether this call is the one that erased the row.
-    ///
-    /// False for a row that was already gone, was never there, or is out
-    /// of this caller's reach -- which are one answer on purpose, and the
-    /// reason the RPC does not fail instead.
-    ///
-    /// Field 1: `erased`
-    pub erased: ::core::option::Option<bool>,
-    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
-}
-impl<'a> ::buffa::MessageView<'a> for AuditEraseResponseView<'a> {
-    type Owned = super::super::AuditEraseResponse;
-    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
-        <Self as ::buffa::MessageView>::decode_view_ctx(
-            buf,
-            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
-        )
-    }
-    fn decode_view_with_ctx(
-        buf: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
-    }
-    fn merge_view_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        cur: &'a [u8],
-        before_tag: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
-        let _ = ctx;
-        #[allow(unused_variables)]
-        let view = self;
-        let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.erased = Some(::buffa::types::decode_bool(&mut cur)?);
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
-                let span_len = before_tag.len() - cur.len();
-                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
-            }
-        }
-        ::core::result::Result::Ok(cur)
-    }
-    fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditEraseResponse, ::buffa::DecodeError> {
-        self.to_owned_from_source(None)
-    }
-    #[allow(clippy::useless_conversion, clippy::needless_update)]
-    fn to_owned_from_source(
-        &self,
-        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::AuditEraseResponse, ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::alloc::string::ToString as _;
-        let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::AuditEraseResponse {
-            erased: self.erased,
-            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
-            ..::core::default::Default::default()
-        })
-    }
-}
-impl<'a> ::buffa::ViewEncode<'a> for AuditEraseResponseView<'a> {
-    #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u32;
-        if self.erased.is_some() {
-            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        size += self.__buffa_unknown_fields.encoded_len() as u32;
-        size
-    }
-    #[allow(clippy::needless_borrow)]
-    fn write_to(
-        &self,
-        _cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::bytes::BufMut,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if let Some(v) = self.erased {
-            ::buffa::types::put_bool_field(1u32, v, buf);
-        }
-        self.__buffa_unknown_fields.write_to(buf);
-    }
-}
-/// Serializes this view as protobuf JSON.
-///
-/// Implicit-presence fields with default values are omitted, `required`
-/// fields are always emitted, explicit-presence (`optional`) fields are
-/// emitted only when set, bytes fields are base64-encoded, and enum
-/// values are their proto name strings.
-///
-/// This impl uses `serialize_map(None)` because the number of emitted
-/// fields depends on default-omission rules; serializers that require
-/// known map lengths (e.g. `bincode`) will return a runtime error.
-/// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for AuditEraseResponseView<'__a> {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        use ::serde::ser::SerializeMap as _;
-        let mut __map = __s.serialize_map(::core::option::Option::None)?;
-        if let ::core::option::Option::Some(__v) = self.erased {
-            __map.serialize_entry("erased", &__v)?;
-        }
-        __map.end()
-    }
-}
-impl<'a> ::buffa::MessageName for AuditEraseResponseView<'a> {
-    const PACKAGE: &'static str = "app";
-    const NAME: &'static str = "AuditEraseResponse";
-    const FULL_NAME: &'static str = "app.AuditEraseResponse";
-    const TYPE_URL: &'static str = "type.googleapis.com/app.AuditEraseResponse";
-}
-::buffa::impl_default_view_instance!(AuditEraseResponseView);
-::buffa::impl_view_reborrow!(AuditEraseResponseView);
-/** Self-contained, `'static` owned view of a `AuditEraseResponse` message.
-
- Wraps [`::buffa::OwnedView`]`<`[`AuditEraseResponseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
-
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AuditEraseResponseView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
-#[derive(Clone, Debug)]
-pub struct AuditEraseResponseOwnedView(
-    ::buffa::OwnedView<AuditEraseResponseView<'static>>,
-);
-impl AuditEraseResponseOwnedView {
-    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
-    ///
-    /// The view borrows directly from the buffer's data; the buffer is
-    /// retained inside the returned handle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
-    /// protobuf data.
-    pub fn decode(
-        bytes: ::buffa::bytes::Bytes,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditEraseResponseOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
-    }
-    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
-    /// max message size).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
-    /// exceeds the configured limits.
-    pub fn decode_with_options(
-        bytes: ::buffa::bytes::Bytes,
-        opts: &::buffa::DecodeOptions,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditEraseResponseOwnedView(
-                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
-            ),
-        )
-    }
-    /// Build from an owned message via an encode → decode round-trip.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
-    /// somehow invalid (should not happen for well-formed messages).
-    pub fn from_owned(
-        msg: &super::super::AuditEraseResponse,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            AuditEraseResponseOwnedView(::buffa::OwnedView::from_owned(msg)?),
-        )
-    }
-    /// Borrow the full [`AuditEraseResponseView`] with its lifetime tied to `&self`.
-    #[must_use]
-    pub fn view(&self) -> &AuditEraseResponseView<'_> {
-        self.0.reborrow()
-    }
-    /// Convert to the owned message type.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if re-materializing preserved unknown fields
-    /// fails (e.g. the unknown-field limit is exceeded).
-    pub fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::AuditEraseResponse, ::buffa::DecodeError> {
-        self.0.to_owned_message()
-    }
-    /// The underlying bytes buffer.
-    #[must_use]
-    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
-        self.0.bytes()
-    }
-    /// Consume the handle, returning the underlying bytes buffer.
-    #[must_use]
-    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
-        self.0.into_bytes()
-    }
-    /// Erased is whether this call is the one that erased the row.
-    ///
-    /// False for a row that was already gone, was never there, or is out
-    /// of this caller's reach -- which are one answer on purpose, and the
-    /// reason the RPC does not fail instead.
-    ///
-    /// Field 1: `erased`
-    #[must_use]
-    pub fn erased(&self) -> ::core::option::Option<bool> {
-        self.0.reborrow().erased
-    }
-}
-impl ::core::convert::From<::buffa::OwnedView<AuditEraseResponseView<'static>>>
-for AuditEraseResponseOwnedView {
-    fn from(inner: ::buffa::OwnedView<AuditEraseResponseView<'static>>) -> Self {
-        AuditEraseResponseOwnedView(inner)
-    }
-}
-impl ::core::convert::From<AuditEraseResponseOwnedView>
-for ::buffa::OwnedView<AuditEraseResponseView<'static>> {
-    fn from(wrapper: AuditEraseResponseOwnedView) -> Self {
-        wrapper.0
-    }
-}
-impl ::core::convert::AsRef<::buffa::OwnedView<AuditEraseResponseView<'static>>>
-for AuditEraseResponseOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<AuditEraseResponseView<'static>> {
-        &self.0
-    }
-}
-impl ::buffa::HasMessageView for super::super::AuditEraseResponse {
-    type View<'a> = AuditEraseResponseView<'a>;
-    type ViewHandle = AuditEraseResponseOwnedView;
-}
-impl ::serde::Serialize for AuditEraseResponseOwnedView {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        ::serde::Serialize::serialize(&self.0, __s)
-    }
-}
-#[derive(Clone, Debug, Default)]
 pub struct AuditListRequestView<'a> {
     /// Bounded because the work is: each filter is a predicate in the same query,
     /// so this is what says how much of the database one request may read.
@@ -3529,6 +2112,19 @@ pub struct AuditListRequestView<'a> {
     ///
     /// Field 4: `reverse`
     pub reverse: bool,
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    pub select: ::buffa::MessageFieldView<
+        super::super::__buffa::view::AuditSelectView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AuditListRequestView<'a> {
@@ -3579,6 +2175,27 @@ impl<'a> ::buffa::MessageView<'a> for AuditListRequestView<'a> {
                 )?;
                 view.reverse = ::buffa::types::decode_bool(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.select.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.select = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::AuditSelectView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -3624,6 +2241,14 @@ impl<'a> ::buffa::MessageView<'a> for AuditListRequestView<'a> {
             size: self.size,
             after: self.after.to_string(),
             reverse: self.reverse,
+            select: match self.select.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::AuditSelect,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3652,6 +2277,14 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditListRequestView<'a> {
         if self.reverse {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.select.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.select.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -3675,6 +2308,10 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditListRequestView<'a> {
         }
         if self.reverse {
             ::buffa::types::put_bool_field(4u32, self.reverse, buf);
+        }
+        if self.select.is_set() {
+            ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
+            self.select.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3709,6 +2346,11 @@ impl<'__a> ::serde::Serialize for AuditListRequestView<'__a> {
         }
         if self.reverse {
             __map.serialize_entry("reverse", &self.reverse)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.select.as_option() {
+                __map.serialize_entry("select", __v)?;
+            }
         }
         __map.end()
     }
@@ -3839,6 +2481,22 @@ impl AuditListRequestOwnedView {
     #[must_use]
     pub fn reverse(&self) -> bool {
         self.0.reborrow().reverse
+    }
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    #[must_use]
+    pub fn select(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AuditSelectView<'_>> {
+        &self.0.reborrow().select
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AuditListRequestView<'static>>>

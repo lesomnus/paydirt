@@ -17,7 +17,7 @@ const registry=createFileRegistry(fromBinary(FileDescriptorSetSchema,await readF
 const grantService=registry.getService("payday.GrantService"), robotService=registry.getService("app.RobotService");
 const tenant=randomBytes(16);tenant[0]=172;tenant[6]=128;tenant[8]=128;tenant[9]=1;
 const key="fleet.followed";
-const grant=(version,limit)=>({id:Uint8Array.of(7),tenantId:tenant,key,version:BigInt(version),value:{case:"limit",value:BigInt(limit)},dateExpires:{seconds:4070908800n,nanos:0}});
+const grant=(version,limit)=>({id:Uint8Array.of(7),tenantId:tenant,key,version:BigInt(version),value:{case:"limit",value:BigInt(limit)},dateExpired:{seconds:4070908800n,nanos:0}});
 let watchCount=0, failPage=true, secondPages=0, releaseWatch=false, reconnect=false;
 let version=1,limit=5,announced=0;
 function authorized(ctx){if(ctx.requestHeader.get("authorization")!=="Bearer source-secret")throw new ConnectError("token",Code.Unauthenticated);}

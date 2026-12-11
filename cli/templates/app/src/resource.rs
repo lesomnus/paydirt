@@ -1,6 +1,6 @@
 //! Optional cross-entity ResourceService. Recording and publishing share the same configuration.
 use crate::{
-    proto::payday::{WatchEvent, WatchRequest},
+    proto::payday::{SearchRequest, SearchResponse, WatchEvent, WatchRequest},
     services::payday::{ResourceService, ResourceServiceExt},
     transport::{ADMISSION_SCHEMA, Database, POLICIES, error},
 };
@@ -104,5 +104,13 @@ impl ResourceService for Resources {
             Err(ConnectError::resource_exhausted("resource subscription ended; reconcile with List"))?;
         };
         Ok(Response::new(Database::enforce_presence(&lifetime, Box::pin(stream))).with_header("paydirt-watch-ready","1"))
+    }
+    // A server that serves no search answers Unimplemented, as payday's does.
+    async fn search(
+        &self,
+        _: RequestContext,
+        _: ServiceRequest<'_, SearchRequest>,
+    ) -> ServiceResult<SearchResponse> {
+        Err(ConnectError::unimplemented("this server serves no search"))
     }
 }

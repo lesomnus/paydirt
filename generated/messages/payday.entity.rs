@@ -44,6 +44,11 @@ pub enum Own {
     /// grant a source issued it, copied only into an app that declares
     /// `payday.Entitlements`, at the domain it chose. See the `entitle` package.
     OWN_ENTITLEMENT = 13i32,
+    /// A row whose search document is stale (payday#379): one for each write of
+    /// an entity that declares a search, written in its transaction for what
+    /// keeps an engine's index to take, copied only into an app that declares
+    /// `payday.Search`, at the domain it chose. See the `search` package.
+    OWN_SEARCH_STALE = 14i32,
 }
 impl Own {
     ///Idiomatic alias for [`Self::OWN_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -88,6 +93,9 @@ impl Own {
     ///Idiomatic alias for [`Self::OWN_ENTITLEMENT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Entitlement: Self = Self::OWN_ENTITLEMENT;
+    ///Idiomatic alias for [`Self::OWN_SEARCH_STALE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const SearchStale: Self = Self::OWN_SEARCH_STALE;
 }
 impl ::core::default::Default for Own {
     fn default() -> Self {
@@ -195,6 +203,7 @@ impl ::buffa::Enumeration for Own {
             11i32 => ::core::option::Option::Some(Self::OWN_NOTIFICATION),
             12i32 => ::core::option::Option::Some(Self::OWN_NOTIFICATION_RECEIPT),
             13i32 => ::core::option::Option::Some(Self::OWN_ENTITLEMENT),
+            14i32 => ::core::option::Option::Some(Self::OWN_SEARCH_STALE),
             _ => ::core::option::Option::None,
         }
     }
@@ -217,6 +226,7 @@ impl ::buffa::Enumeration for Own {
             Self::OWN_NOTIFICATION => "OWN_NOTIFICATION",
             Self::OWN_NOTIFICATION_RECEIPT => "OWN_NOTIFICATION_RECEIPT",
             Self::OWN_ENTITLEMENT => "OWN_ENTITLEMENT",
+            Self::OWN_SEARCH_STALE => "OWN_SEARCH_STALE",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -237,6 +247,7 @@ impl ::buffa::Enumeration for Own {
                 ::core::option::Option::Some(Self::OWN_NOTIFICATION_RECEIPT)
             }
             "OWN_ENTITLEMENT" => ::core::option::Option::Some(Self::OWN_ENTITLEMENT),
+            "OWN_SEARCH_STALE" => ::core::option::Option::Some(Self::OWN_SEARCH_STALE),
             _ => ::core::option::Option::None,
         }
     }
@@ -256,6 +267,7 @@ impl ::buffa::Enumeration for Own {
             Self::OWN_NOTIFICATION,
             Self::OWN_NOTIFICATION_RECEIPT,
             Self::OWN_ENTITLEMENT,
+            Self::OWN_SEARCH_STALE,
         ]
     }
 }
@@ -459,6 +471,23 @@ pub struct Entity {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub columns: ::buffa::alloc::vec::Vec<entity::Column>,
+    /// Search says what a row of this entity is found by: the fields a search
+    /// matches a fragment against -- part of a name, the first digits of an
+    /// identifier, a label's value. Nothing said is not found by a search at
+    /// all, and nothing is generated for one.
+    ///
+    /// ```text
+    /// search: {fields: ["id", "alias", "name", "labels", "serial"]}
+    /// ```
+    ///
+    /// See \[Entity.Search.fields\] for what may be named and why.
+    ///
+    /// Field 13: `search`
+    #[serde(
+        rename = "search",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub search: ::buffa::MessageField<entity::Search>,
     #[serde(flatten)]
     pub tenancy: ::core::option::Option<__buffa::oneof::entity::Tenancy>,
     #[serde(skip)]
@@ -477,6 +506,7 @@ impl ::core::fmt::Debug for Entity {
             .field("trail", &self.trail)
             .field("formerly", &self.formerly)
             .field("columns", &self.columns)
+            .field("search", &self.search)
             .field("tenancy", &self.tenancy)
             .finish()
     }
@@ -594,6 +624,14 @@ impl ::buffa::Message for Entity {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.search.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.search.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -667,6 +705,10 @@ impl ::buffa::Message for Entity {
         for v in &self.columns {
             ::buffa::types::put_len_delimited_header(12u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.search.is_set() {
+            ::buffa::types::put_len_delimited_header(13u32, __cache.consume_next(), buf);
+            self.search.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -824,6 +866,17 @@ impl ::buffa::Message for Entity {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.columns.push(elem);
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.search.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -842,6 +895,7 @@ impl ::buffa::Message for Entity {
         self.trail = ::buffa::MessageField::none();
         self.formerly.clear();
         self.columns.clear();
+        self.search = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -891,6 +945,9 @@ impl<'de> serde::Deserialize<'de> for Entity {
                 > = None;
                 let mut __f_columns: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<entity::Column>,
+                > = None;
+                let mut __f_search: ::core::option::Option<
+                    ::buffa::MessageField<entity::Search>,
                 > = None;
                 let mut __oneof_tenancy: ::core::option::Option<
                     __buffa::oneof::entity::Tenancy,
@@ -1004,6 +1061,11 @@ impl<'de> serde::Deserialize<'de> for Entity {
                                 map.next_value_seed(_S)?
                             });
                         }
+                        "search" => {
+                            __f_search = Some(
+                                map.next_value::<::buffa::MessageField<entity::Search>>()?,
+                            );
+                        }
                         "tenant" => {
                             let v: ::core::option::Option<entity::Tenant> = map
                                 .next_value_seed(
@@ -1108,6 +1170,9 @@ impl<'de> serde::Deserialize<'de> for Entity {
                 }
                 if let ::core::option::Option::Some(v) = __f_columns {
                     __r.columns = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_search {
+                    __r.search = v;
                 }
                 __r.tenancy = __oneof_tenancy;
                 Ok(__r)
@@ -2063,6 +2128,162 @@ pub mod entity {
         #[doc(inline)]
         pub use super::super::__buffa::view::oneof::entity::trail::How as HowView;
     }
+    /// Search is the fields a search matches. See \[Entity.search\].
+    #[derive(Clone, PartialEq, Default)]
+    #[derive(::serde::Serialize, ::serde::Deserialize)]
+    #[serde(default)]
+    pub struct Search {
+        /// Fields are the entity's own fields, by name: a string -- the header's
+        /// `alias`, `name` and `desc`, or one of the app's own -- a
+        /// `map<string, string>` such as `labels`, each entry's value matched
+        /// under its key, and `id`, the row's key, matched as its 32 hex digits.
+        ///
+        /// # Why so few shapes
+        ///
+        /// Because a search is text, and what it is handed is a copy. A number, a
+        /// time or an enum is found by a filter that compares it (`list.by`), and
+        /// would be matched here as the digits it happened to print as. A message
+        /// stored whole is what a row shows and not what it is found by: what is
+        /// to be found is kept flat, beside it. An edge names another row, which
+        /// is found by its own fields. And a `secret` field is refused outright:
+        /// a value nobody may be answered with has no business in a copy an
+        /// engine keeps, and a search that matched it would say what it was, one
+        /// fragment at a time.
+        ///
+        /// A `personal` field may be named -- a person is most often looked for
+        /// by what they are called -- and `pd gen` says once that it is: an
+        /// engine's index then holds it, and is a store of personal data to be
+        /// erased from as the row is.
+        ///
+        /// # Who finds it
+        ///
+        /// A field named here is matched for everybody who may read the row. An
+        /// engine does not hide a field from one reader and show it to another;
+        /// an app that would narrows the fields a search asks for before it asks.
+        ///
+        /// By name rather than by `{name, number}`: a name that is no field any
+        /// more is refused, which is the failure that matters, and what an engine
+        /// is handed is the number, so a field renamed and named again here leaves
+        /// an index right.
+        ///
+        /// Field 1: `fields`
+        #[serde(
+            rename = "fields",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+            deserialize_with = "::buffa::json_helpers::null_as_default"
+        )]
+        pub fields: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+        #[serde(skip)]
+        #[doc(hidden)]
+        pub __buffa_unknown_fields: ::buffa::UnknownFields,
+    }
+    impl ::core::fmt::Debug for Search {
+        fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+            f.debug_struct("Search").field("fields", &self.fields).finish()
+        }
+    }
+    impl Search {
+        /// Protobuf type URL for this message, for use with `Any::pack` and
+        /// `Any::unpack_if`.
+        ///
+        /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+        pub const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Search";
+    }
+    ::buffa::impl_default_instance!(Search);
+    impl ::buffa::MessageName for Search {
+        const PACKAGE: &'static str = "payday";
+        const NAME: &'static str = "Entity.Search";
+        const FULL_NAME: &'static str = "payday.Entity.Search";
+        const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Search";
+    }
+    impl ::buffa::Message for Search {
+        /// Returns the total encoded size in bytes.
+        ///
+        /// The result is a `u32`; the protobuf specification requires all
+        /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+        /// compliant message will never overflow this type.
+        #[allow(clippy::let_and_return)]
+        fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            let mut size = 0u32;
+            for v in &self.fields {
+                size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            }
+            size += self.__buffa_unknown_fields.encoded_len() as u32;
+            size
+        }
+        fn write_to(
+            &self,
+            _cache: &mut ::buffa::SizeCache,
+            buf: &mut impl ::buffa::bytes::BufMut,
+        ) {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            for v in &self.fields {
+                ::buffa::types::put_string_field(1u32, v, buf);
+            }
+            self.__buffa_unknown_fields.write_to(buf);
+        }
+        fn merge_field(
+            &mut self,
+            tag: ::buffa::encoding::Tag,
+            buf: &mut impl ::buffa::bytes::Buf,
+            ctx: ::buffa::DecodeContext<'_>,
+        ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+            #[allow(unused_imports)]
+            use ::buffa::bytes::Buf as _;
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            match tag.field_number() {
+                1u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    self.fields.push(::buffa::types::decode_string(buf)?);
+                }
+                _ => {
+                    self.__buffa_unknown_fields
+                        .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+                }
+            }
+            ::core::result::Result::Ok(())
+        }
+        fn clear(&mut self) {
+            self.fields.clear();
+            self.__buffa_unknown_fields.clear();
+        }
+    }
+    impl ::buffa::ExtensionSet for Search {
+        const PROTO_FQN: &'static str = "payday.Entity.Search";
+        fn unknown_fields(&self) -> &::buffa::UnknownFields {
+            &self.__buffa_unknown_fields
+        }
+        fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+            &mut self.__buffa_unknown_fields
+        }
+    }
+    impl ::buffa::json_helpers::ProtoElemJson for Search {
+        fn serialize_proto_json<S: ::serde::Serializer>(
+            v: &Self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            ::serde::Serialize::serialize(v, s)
+        }
+        fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            <Self as ::serde::Deserialize>::deserialize(d)
+        }
+    }
+    #[doc(hidden)]
+    pub const __SEARCH_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+        type_url: "type.googleapis.com/payday.Entity.Search",
+        to_json: ::buffa::type_registry::any_to_json::<Search>,
+        from_json: ::buffa::type_registry::any_from_json::<Search>,
+        is_wkt: false,
+    };
     #[derive(Clone, PartialEq, Default)]
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
@@ -3290,11 +3511,13 @@ pub mod entity {
     /// Watch is how this entity is read as it changes.
     ///
     /// What arrives is **state and never a delta**, and that is the decision the
-    /// rest follows from. A client keeps what it was last told about a row and
-    /// replaces it, so a stream that missed something is still correct -- the next
-    /// item about that row carries the whole of it. It also makes a stream that
-    /// fell behind *cheaper* rather than more expensive: a row that changed three
-    /// times is one row to read.
+    /// rest follows from. A client replaces what it was last told about a row with
+    /// the whole of it, so an item sent twice, or a row changed three times before
+    /// it was read, is one row to read and nothing to replay. A stream that cannot
+    /// keep up is ended, not let skip, and the one asked for again begins with
+    /// everything that matches then. What the generated Watch says, and what it
+    /// does not -- a row that leaves a caller's sight with no write to it -- is on
+    /// the rpc.
     #[derive(Clone, PartialEq, Default)]
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
@@ -3584,6 +3807,10 @@ pub mod entity {
     pub use super::__buffa::view::entity::TrailView;
     #[doc(inline)]
     pub use super::__buffa::view::entity::TrailOwnedView;
+    #[doc(inline)]
+    pub use super::__buffa::view::entity::SearchView;
+    #[doc(inline)]
+    pub use super::__buffa::view::entity::SearchOwnedView;
     #[doc(inline)]
     pub use super::__buffa::view::entity::ColumnView;
     #[doc(inline)]

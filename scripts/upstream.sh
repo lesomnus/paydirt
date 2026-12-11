@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-rev=53acc135cc084adafda524e882f19275c0d0cc96
+rev=4092fb99c0a65c8b77612dfeb6d3d4a279856070
 paths=(internal/apptest/ts/gen ts/src ts/gen internal/apptest/proto proto buf.yaml buf.lock LICENSE)
 mkdir -p web/upstream
 if [[ -n "${PAYDAY_CHECKOUT:-}" ]]; then

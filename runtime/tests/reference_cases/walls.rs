@@ -1112,7 +1112,7 @@ fn concurrent_entitlement_limit_serializes_a_write_while_an_unlocked_read_allows
         let tenants = world(&mut setup);
         for (tenant, lock) in [(tenants.0, true), (tenants.1, false)] {
             let key = "apptest.robots";
-            let grant = json!({"tenantId":STANDARD.encode(tenant),"key":key,"id":STANDARD.encode(tenant),"version":1,"limit":"1","dateExpires":"2099-03-04T00:00:00Z"});
+            let grant = json!({"tenantId":STANDARD.encode(tenant),"key":key,"id":STANDARD.encode(tenant),"version":1,"limit":"1","dateExpired":"2099-03-04T00:00:00Z"});
             assert_eq!(
                 setup.apply_grants(None, &[grant], false).unwrap().applied,
                 1

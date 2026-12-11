@@ -68,7 +68,7 @@ pub struct EntitlementGrant {
     pub date_effective: ::buffa::MessageField<
         ::buffa_types::google::protobuf::Timestamp,
     >,
-    /// DateExpires is when it ends, and every grant says one: a copy that stops
+    /// DateExpired is when it ends, and every grant says one: a copy that stops
     /// hearing from its source keeps a grant until then and not forever, and
     /// that is the one bound on how stale a copy can be. A grant meant to last
     /// says a horizon and is sent again before it comes -- the end of the paid
@@ -78,13 +78,13 @@ pub struct EntitlementGrant {
     /// A grant whose window is empty, ending when or before it begins, is in
     /// force never: a grant taken back before it began.
     ///
-    /// Field 9: `date_expires`
+    /// Field 9: `date_expired`
     #[serde(
-        rename = "dateExpires",
-        alias = "date_expires",
+        rename = "dateExpired",
+        alias = "date_expired",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub date_expires: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    pub date_expired: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
     #[serde(flatten)]
     pub value: ::core::option::Option<__buffa::oneof::entitlement_grant::Value>,
     #[serde(skip)]
@@ -99,7 +99,7 @@ impl ::core::fmt::Debug for EntitlementGrant {
             .field("key", &self.key)
             .field("version", &self.version)
             .field("date_effective", &self.date_effective)
-            .field("date_expires", &self.date_expires)
+            .field("date_expired", &self.date_expired)
             .field("value", &self.value)
             .finish()
     }
@@ -167,9 +167,9 @@ impl ::buffa::Message for EntitlementGrant {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.date_expires.compute_size(__cache);
+            let inner_size = self.date_expired.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -219,9 +219,9 @@ impl ::buffa::Message for EntitlementGrant {
             ::buffa::types::put_len_delimited_header(8u32, __cache.consume_next(), buf);
             self.date_effective.write_to(__cache, buf);
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             ::buffa::types::put_len_delimited_header(9u32, __cache.consume_next(), buf);
-            self.date_expires.write_to(__cache, buf);
+            self.date_expired.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -323,7 +323,7 @@ impl ::buffa::Message for EntitlementGrant {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.date_expires.get_or_insert_default(),
+                    self.date_expired.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
@@ -342,7 +342,7 @@ impl ::buffa::Message for EntitlementGrant {
         self.version = 0u64;
         self.value = ::core::option::Option::None;
         self.date_effective = ::buffa::MessageField::none();
-        self.date_expires = ::buffa::MessageField::none();
+        self.date_expired = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -381,7 +381,7 @@ impl<'de> serde::Deserialize<'de> for EntitlementGrant {
                 let mut __f_date_effective: ::core::option::Option<
                     ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
                 > = None;
-                let mut __f_date_expires: ::core::option::Option<
+                let mut __f_date_expired: ::core::option::Option<
                     ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
                 > = None;
                 let mut __oneof_value: ::core::option::Option<
@@ -468,8 +468,8 @@ impl<'de> serde::Deserialize<'de> for EntitlementGrant {
                                     >()?,
                             );
                         }
-                        "dateExpires" | "date_expires" => {
-                            __f_date_expires = Some(
+                        "dateExpired" | "date_expired" => {
+                            __f_date_expired = Some(
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
@@ -573,8 +573,8 @@ impl<'de> serde::Deserialize<'de> for EntitlementGrant {
                 if let ::core::option::Option::Some(v) = __f_date_effective {
                     __r.date_effective = v;
                 }
-                if let ::core::option::Option::Some(v) = __f_date_expires {
-                    __r.date_expires = v;
+                if let ::core::option::Option::Some(v) = __f_date_expired {
+                    __r.date_expired = v;
                 }
                 __r.value = __oneof_value;
                 Ok(__r)

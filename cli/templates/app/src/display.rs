@@ -171,7 +171,7 @@ pub(super) fn table(
             ("AGE".into(), "$age".into()),
         ];
         if wide || watch {
-            cols.push(("Id".into(), "id".into()));
+            cols.push(("ID".into(), "id".into()));
         }
         cols
     };

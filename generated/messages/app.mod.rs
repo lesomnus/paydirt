@@ -79,9 +79,6 @@ pub mod __buffa {
         reg.register_json_any(super::__AUDIT_GET_REQUEST_JSON_ANY);
         reg.register_json_any(super::__AUDIT_REF_JSON_ANY);
         reg.register_json_any(super::__AUDIT_SELECT_JSON_ANY);
-        reg.register_json_any(super::__AUDIT_PATCH_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__AUDIT_APPLY_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__AUDIT_ERASE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__AUDIT_LIST_REQUEST_JSON_ANY);
         reg.register_json_any(super::__AUDIT_LIST_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__AUDIT_FILTER_JSON_ANY);
@@ -92,7 +89,6 @@ pub mod __buffa {
         reg.register_json_any(super::__TENANT_REF_JSON_ANY);
         reg.register_json_any(super::__TENANT_SELECT_JSON_ANY);
         reg.register_json_any(super::__TENANT_PATCH_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__TENANT_APPLY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TENANT_ERASE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TENANT_LIST_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TENANT_LIST_RESPONSE_JSON_ANY);
@@ -103,7 +99,6 @@ pub mod __buffa {
         reg.register_json_any(super::__HOLDER_REF_BY_SLUG_JSON_ANY);
         reg.register_json_any(super::__HOLDER_SELECT_JSON_ANY);
         reg.register_json_any(super::__HOLDER_PATCH_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__HOLDER_APPLY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__HOLDER_ERASE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__HOLDER_LIST_REQUEST_JSON_ANY);
         reg.register_json_any(super::__HOLDER_LIST_RESPONSE_JSON_ANY);
@@ -195,18 +190,6 @@ pub use self::__buffa::view::AuditSelectView;
 #[doc(inline)]
 pub use self::__buffa::view::AuditSelectOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::AuditPatchRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditPatchRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditApplyRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditApplyRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditEraseResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::AuditEraseResponseOwnedView;
-#[doc(inline)]
 pub use self::__buffa::view::AuditListRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::AuditListRequestOwnedView;
@@ -247,10 +230,6 @@ pub use self::__buffa::view::TenantPatchRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::TenantPatchRequestOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::TenantApplyRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::TenantApplyRequestOwnedView;
-#[doc(inline)]
 pub use self::__buffa::view::TenantEraseResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::TenantEraseResponseOwnedView;
@@ -290,10 +269,6 @@ pub use self::__buffa::view::HolderSelectOwnedView;
 pub use self::__buffa::view::HolderPatchRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::HolderPatchRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HolderApplyRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::HolderApplyRequestOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::HolderEraseResponseView;
 #[doc(inline)]

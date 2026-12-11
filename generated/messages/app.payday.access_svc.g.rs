@@ -897,6 +897,21 @@ pub struct AccessListRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub reverse: bool,
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    #[serde(
+        rename = "select",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub select: ::buffa::MessageField<AccessSelect>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -908,6 +923,7 @@ impl ::core::fmt::Debug for AccessListRequest {
             .field("size", &self.size)
             .field("after", &self.after)
             .field("reverse", &self.reverse)
+            .field("select", &self.select)
             .finish()
     }
 }
@@ -953,6 +969,14 @@ impl ::buffa::Message for AccessListRequest {
         if self.reverse {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.select.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.select.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -975,6 +999,10 @@ impl ::buffa::Message for AccessListRequest {
         }
         if self.reverse {
             ::buffa::types::put_bool_field(4u32, self.reverse, buf);
+        }
+        if self.select.is_set() {
+            ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
+            self.select.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1019,6 +1047,17 @@ impl ::buffa::Message for AccessListRequest {
                 )?;
                 self.reverse = ::buffa::types::decode_bool(buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.select.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1031,6 +1070,7 @@ impl ::buffa::Message for AccessListRequest {
         self.size = 0i32;
         self.after.clear();
         self.reverse = false;
+        self.select = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }

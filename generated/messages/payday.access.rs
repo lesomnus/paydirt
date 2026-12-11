@@ -19,9 +19,11 @@ pub struct AccessDetail {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub address: ::buffa::alloc::string::String,
-    /// Request is what a read or a download asked for, as it was sent: what a
-    /// list, a search or an export asked for, which is what says how a page of
-    /// people came to be shown. Empty for a write, whose trail holds what it
+    /// Request is what a read or a download asked for: what a list, a search or
+    /// an export asked for, which is what says how a page of people came to be
+    /// shown. As it was sent, but for a search's query, which is cleared: what
+    /// was typed is somebody's name as often as not, and the rest of the request
+    /// says how the page came to be. Empty for a write, whose trail holds what it
     /// asked.
     ///
     /// Field 2: `request`

@@ -35,7 +35,7 @@
 /// so that something could be added to it without every app that set it having
 /// to change, and \[App.past\] is the first thing that was, \[App.domains\] the
 /// second, \[App.notify\] the third, \[App.meters\] the fourth, \[App.entitlements\]
-/// the fifth, \[App.accounts\] the sixth.
+/// the fifth, \[App.accounts\] the sixth, \[App.search\] the seventh.
 ///
 /// Setting it on more than one package is refused. Two answers to "where do
 /// payday's entities go" is the thing this exists to avoid, and getting two of
@@ -127,6 +127,23 @@ pub struct AppView<'a> {
     pub accounts: ::buffa::MessageFieldView<
         super::super::__buffa::view::AccountsView<'a>,
     >,
+    /// Search opts this app into a queue of the rows whose search documents are
+    /// stale, kept in its own database and written in the transaction of each
+    /// write, and says the domain of the one entity it is kept in (payday#379):
+    ///
+    /// ```text
+    /// option (payday.app) = {search: {queue: 44}};
+    /// ```
+    ///
+    /// `pd gen` then writes payday's `SearchStale` into the app at that domain,
+    /// and takes it out again when this goes. It is for an app whose deployments
+    /// keep a search engine's index: a committed write is then always heard of
+    /// by what keeps the index, and one rolled back leaves nothing. An app whose
+    /// search reads each type's List needs none, and declaring a search
+    /// (`(payday.entity).search`) asks for none. See \[Search\].
+    ///
+    /// Field 7: `search`
+    pub search: ::buffa::MessageFieldView<super::super::__buffa::view::SearchView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
@@ -261,6 +278,27 @@ impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
                     }
                 }
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.search.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.search = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::SearchView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -343,6 +381,14 @@ impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            search: match self.search.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Search,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -402,6 +448,14 @@ impl<'a> ::buffa::ViewEncode<'a> for AppView<'a> {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.search.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.search.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -436,6 +490,10 @@ impl<'a> ::buffa::ViewEncode<'a> for AppView<'a> {
         if self.accounts.is_set() {
             ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
             self.accounts.write_to(__cache, buf);
+        }
+        if self.search.is_set() {
+            ::buffa::types::put_len_delimited_header(7u32, __cache.consume_next(), buf);
+            self.search.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -484,6 +542,11 @@ impl<'__a> ::serde::Serialize for AppView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.accounts.as_option() {
                 __map.serialize_entry("accounts", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.search.as_option() {
+                __map.serialize_entry("search", __v)?;
             }
         }
         __map.end()
@@ -682,6 +745,28 @@ impl AppOwnedView {
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AccountsView<'_>> {
         &self.0.reborrow().accounts
     }
+    /// Search opts this app into a queue of the rows whose search documents are
+    /// stale, kept in its own database and written in the transaction of each
+    /// write, and says the domain of the one entity it is kept in (payday#379):
+    ///
+    /// ```text
+    /// option (payday.app) = {search: {queue: 44}};
+    /// ```
+    ///
+    /// `pd gen` then writes payday's `SearchStale` into the app at that domain,
+    /// and takes it out again when this goes. It is for an app whose deployments
+    /// keep a search engine's index: a committed write is then always heard of
+    /// by what keeps the index, and one rolled back leaves nothing. An app whose
+    /// search reads each type's List needs none, and declaring a search
+    /// (`(payday.entity).search`) asks for none. See \[Search\].
+    ///
+    /// Field 7: `search`
+    #[must_use]
+    pub fn search(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::SearchView<'_>> {
+        &self.0.reborrow().search
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppView<'static>>> for AppOwnedView {
     fn from(inner: ::buffa::OwnedView<AppView<'static>>) -> Self {
@@ -703,6 +788,271 @@ impl ::buffa::HasMessageView for super::super::App {
     type ViewHandle = AppOwnedView;
 }
 impl ::serde::Serialize for AppOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// Search is the domain of the one table an app's search queue is kept in: one
+/// row for each write of a row whose search document is stale (payday#379).
+///
+/// # Why the app numbers it
+///
+/// For the reason \[Past\] says: a table an app opts into is numbered by the app,
+/// because payday cannot fix a number for it without taking that number from
+/// every app that already spent it. The generator finds it by its `own:`
+/// marker, never by its number.
+///
+/// A domain like any other: 7..247, and one no other entity of the app's
+/// declares, the past's, the notifications', the entitlements' and the two of
+/// \[Domains\] included. Chosen once and never changed, since an identifier
+/// carries it for as long as anything names the row.
+///
+/// # Why it is opt-in, and not part of declaring a search
+///
+/// Because a queue nobody drains is a table that only grows. A search with no
+/// engine reads each type's List and keeps nothing, and an app whose
+/// deployments never run an engine would carry a table, a recorder and a write
+/// in every transaction for no reader. So an app that will be deployed with an
+/// engine says so here, and `pd gen` refuses it in an app that declares no
+/// search, which would queue nothing.
+#[derive(Clone, Debug, Default)]
+pub struct SearchView<'a> {
+    /// Queue is the domain of `SearchStale`.
+    ///
+    /// Field 1: `queue`
+    pub queue: u32,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for SearchView<'a> {
+    type Owned = super::super::Search;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.queue = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Search, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Search, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Search {
+            queue: self.queue,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for SearchView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if self.queue != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.queue) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.queue != 0u32 {
+            ::buffa::types::put_uint32_field(1u32, self.queue, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for SearchView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.queue) {
+            __map
+                .serialize_entry(
+                    "queue",
+                    &::buffa::json_helpers::ProtoJson(&self.queue),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for SearchView<'a> {
+    const PACKAGE: &'static str = "payday";
+    const NAME: &'static str = "Search";
+    const FULL_NAME: &'static str = "payday.Search";
+    const TYPE_URL: &'static str = "type.googleapis.com/payday.Search";
+}
+::buffa::impl_default_view_instance!(SearchView);
+::buffa::impl_view_reborrow!(SearchView);
+/** Self-contained, `'static` owned view of a `Search` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SearchView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SearchView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct SearchOwnedView(::buffa::OwnedView<SearchView<'static>>);
+impl SearchOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(SearchOwnedView(::buffa::OwnedView::decode(bytes)?))
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SearchOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Search,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(SearchOwnedView(::buffa::OwnedView::from_owned(msg)?))
+    }
+    /// Borrow the full [`SearchView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &SearchView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if re-materializing preserved unknown fields
+    /// fails (e.g. the unknown-field limit is exceeded).
+    pub fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Search, ::buffa::DecodeError> {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Queue is the domain of `SearchStale`.
+    ///
+    /// Field 1: `queue`
+    #[must_use]
+    pub fn queue(&self) -> u32 {
+        self.0.reborrow().queue
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<SearchView<'static>>> for SearchOwnedView {
+    fn from(inner: ::buffa::OwnedView<SearchView<'static>>) -> Self {
+        SearchOwnedView(inner)
+    }
+}
+impl ::core::convert::From<SearchOwnedView> for ::buffa::OwnedView<SearchView<'static>> {
+    fn from(wrapper: SearchOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<SearchView<'static>>>
+for SearchOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<SearchView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Search {
+    type View<'a> = SearchView<'a>;
+    type ViewHandle = SearchOwnedView;
+}
+impl ::serde::Serialize for SearchOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

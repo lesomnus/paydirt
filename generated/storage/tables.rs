@@ -98,6 +98,8 @@
         f24 -> Nullable<Binary>,
         /// app.Audit.presence
         f25 -> Nullable<Text>,
+        /// app.Audit.reason
+        f26 -> Nullable<Text>,
     }
 }
 ::diesel::table! {

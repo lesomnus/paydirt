@@ -11,7 +11,7 @@ export function accounts(tenants) {
     entity:"app.Holder",row:{id:b64(id(t,tag)),alias,tenant:{id:b64(t)},account:b64(acct)}
   }));
   for(const [i,acct] of [account,account,one].entries()){const key=bytes(a);key[9]=81;key[15]=i+1;seeds.push({entity:"app.Invitation",row:{id:b64(hex(key)),recipient:b64(acct)}});}
-  const grant=id(a,7);const entry={entity:"app.Entitlement",row:{id:b64(grant.slice(0,18)+"2b"+grant.slice(20)),tenant:{id:b64(a)},key:"fleet.browser",value:3,amount:"3",grantId:"WA==",grantVersion:"1",dateExpires:"2099-01-01T00:00:00Z"}};
+  const grant=id(a,7);const entry={entity:"app.Entitlement",row:{id:b64(grant.slice(0,18)+"2b"+grant.slice(20)),tenant:{id:b64(a)},key:"fleet.browser",value:3,amount:"3",grantId:"WA==",grantVersion:"1",dateExpired:"2099-01-01T00:00:00Z"}};
   const principals={member:{account},single:{account:one},noMember:{account:none,topics:{read:["n:jobs"]}},bound:{account,tenant:a},
     notices:{tenant:a,actor:id(a,1),topics:{read:["n:jobs"]}},publisher:{tenant:a,actor:id(a,1),topics:{publish:["*"],producer:"worker"}},
     manyNotices:{tenant:b,tenants:[a,b],actor:id(b,1),topics:{read:["n:jobs"]}},

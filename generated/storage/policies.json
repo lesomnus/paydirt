@@ -134,20 +134,6 @@
         "policy": null,
         "server_stream": false
       },
-      "Apply": {
-        "client_stream": false,
-        "input": ".app.AuditApplyRequest",
-        "output": ".app.Audit",
-        "policy": null,
-        "server_stream": false
-      },
-      "Erase": {
-        "client_stream": false,
-        "input": ".app.AuditRef",
-        "output": ".app.AuditEraseResponse",
-        "policy": null,
-        "server_stream": false
-      },
       "Get": {
         "client_stream": false,
         "input": ".app.AuditGetRequest",
@@ -159,13 +145,6 @@
         "client_stream": false,
         "input": ".app.AuditListRequest",
         "output": ".app.AuditListResponse",
-        "policy": null,
-        "server_stream": false
-      },
-      "Patch": {
-        "client_stream": false,
-        "input": ".app.AuditPatchRequest",
-        "output": ".app.Audit",
         "policy": null,
         "server_stream": false
       }
@@ -265,13 +244,6 @@
       "Add": {
         "client_stream": false,
         "input": ".app.HolderAddRequest",
-        "output": ".app.Holder",
-        "policy": null,
-        "server_stream": false
-      },
-      "Apply": {
-        "client_stream": false,
-        "input": ".app.HolderApplyRequest",
         "output": ".app.Holder",
         "policy": null,
         "server_stream": false
@@ -537,13 +509,6 @@
       "Add": {
         "client_stream": false,
         "input": ".app.TenantAddRequest",
-        "output": ".app.Tenant",
-        "policy": null,
-        "server_stream": false
-      },
-      "Apply": {
-        "client_stream": false,
-        "input": ".app.TenantApplyRequest",
         "output": ".app.Tenant",
         "policy": null,
         "server_stream": false

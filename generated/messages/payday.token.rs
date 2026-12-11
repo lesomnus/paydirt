@@ -205,13 +205,13 @@ pub struct TokenIntrospectResponse {
     /// once, at the handshake, and without this would be served for as long as it
     /// stays open -- which for a Watch is until somebody hangs up.
     ///
-    /// Field 6: `date_expires`
+    /// Field 6: `date_expired`
     #[serde(
-        rename = "dateExpires",
-        alias = "date_expires",
+        rename = "dateExpired",
+        alias = "date_expired",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub date_expires: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    pub date_expired: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
     /// Last authentication time known by the verifier. Unset means unknown.
     /// Issuing or using a token does not establish a new authentication time.
     ///
@@ -224,6 +224,40 @@ pub struct TokenIntrospectResponse {
     pub date_authenticated: ::buffa::MessageField<
         ::buffa_types::google::protobuf::Timestamp,
     >,
+    /// The calling app's own word about this token: given to the store when the
+    /// token was minted, and answered back exactly as it was given. Empty is a
+    /// token that carries none.
+    ///
+    /// **Opaque here, and to the store.** Neither reads it: no layer payday
+    /// generates narrows by it and no rule compares it. What it means is the
+    /// app's -- the identifier of a row of the app's own that lists what the
+    /// token reaches, say, so that "this token reaches these two cameras" is a
+    /// row the app keeps and a word the token carries. It reaches the app's
+    /// handlers on the frame (`frame.Frame.TokenScope`), and the app's own scope
+    /// or handler narrows by it.
+    ///
+    /// It is beside the Grant and not an axis of it, because an axis is
+    /// something payday applies: the interceptor refuses a method the grant does
+    /// not allow, and the wall meets every read with its tenants and sets,
+    /// without the app writing a line. Nothing here knows what this names, so
+    /// only the app can apply it -- and an axis payday did not apply would read
+    /// as one it does.
+    ///
+    /// It is the token's own and not the actor's: two tokens of one person may
+    /// carry two. Whatever an app keeps by actor must not hand one token's to
+    /// another.
+    ///
+    /// payday bounds nothing of it, because it holds nothing of it: it is read
+    /// off this answer and gone with the call. The store that keeps it has the
+    /// column, and bounds its length there, when the token is minted.
+    ///
+    /// Field 8: `scope`
+    #[serde(
+        rename = "scope",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub scope: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -236,8 +270,9 @@ impl ::core::fmt::Debug for TokenIntrospectResponse {
             .field("tenant", &self.tenant)
             .field("alias", &self.alias)
             .field("grant", &self.grant)
-            .field("date_expires", &self.date_expires)
+            .field("date_expired", &self.date_expired)
             .field("date_authenticated", &self.date_authenticated)
+            .field("scope", &self.scope)
             .finish()
     }
 }
@@ -286,9 +321,9 @@ impl ::buffa::Message for TokenIntrospectResponse {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.date_expires.compute_size(__cache);
+            let inner_size = self.date_expired.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -301,6 +336,9 @@ impl ::buffa::Message for TokenIntrospectResponse {
             size
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
+        }
+        if !self.scope.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.scope) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -328,13 +366,16 @@ impl ::buffa::Message for TokenIntrospectResponse {
             ::buffa::types::put_len_delimited_header(5u32, __cache.consume_next(), buf);
             self.grant.write_to(__cache, buf);
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
-            self.date_expires.write_to(__cache, buf);
+            self.date_expired.write_to(__cache, buf);
         }
         if self.date_authenticated.is_set() {
             ::buffa::types::put_len_delimited_header(7u32, __cache.consume_next(), buf);
             self.date_authenticated.write_to(__cache, buf);
+        }
+        if !self.scope.is_empty() {
+            ::buffa::types::put_string_field(8u32, &self.scope, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -394,7 +435,7 @@ impl ::buffa::Message for TokenIntrospectResponse {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.date_expires.get_or_insert_default(),
+                    self.date_expired.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
@@ -410,6 +451,13 @@ impl ::buffa::Message for TokenIntrospectResponse {
                     ctx,
                 )?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.scope, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -423,8 +471,9 @@ impl ::buffa::Message for TokenIntrospectResponse {
         self.tenant.clear();
         self.alias.clear();
         self.grant = ::buffa::MessageField::none();
-        self.date_expires = ::buffa::MessageField::none();
+        self.date_expired = ::buffa::MessageField::none();
         self.date_authenticated = ::buffa::MessageField::none();
+        self.scope.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

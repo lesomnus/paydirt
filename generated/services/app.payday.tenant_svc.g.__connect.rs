@@ -14,10 +14,6 @@ pub type OwnedTenantGetRequestView = ::buffa::view::OwnedView<
 pub type OwnedTenantPatchRequestView = ::buffa::view::OwnedView<
     crate::proto::app::__buffa::view::TenantPatchRequestView<'static>,
 >;
-///Shorthand for `OwnedView<TenantApplyRequestView<'static>>`.
-pub type OwnedTenantApplyRequestView = ::buffa::view::OwnedView<
-    crate::proto::app::__buffa::view::TenantApplyRequestView<'static>,
->;
 ///Shorthand for `OwnedView<TenantRefView<'static>>`.
 pub type OwnedTenantRefView = ::buffa::view::OwnedView<
     crate::proto::app::__buffa::view::TenantRefView<'static>,
@@ -118,15 +114,6 @@ pub const TENANT_SERVICE_GET_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::serv
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const TENANT_SERVICE_PATCH_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/app.TenantService/Patch",
-        ::connectrpc::StreamType::Unary,
-    )
-    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
-/// Static [`Spec`](::connectrpc::Spec) for the server-side `Apply` RPC.
-///
-/// The dispatcher surfaces this on
-/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
-pub const TENANT_SERVICE_APPLY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/app.TenantService/Apply",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -252,26 +239,6 @@ pub trait TenantService: Send + Sync + 'static {
         &'a self,
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantPatchRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Tenant,
-            > + Send + use<'a, Self>,
-        >,
-    > + Send;
-    /// Apply applies a patch document to an existing Tenant
-    ///
-    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
-    ///
-    /// `request` is borrowed from the request body and is valid for the
-    /// duration of the call; message fields are read directly on it
-    /// (zero-copy). The response cannot borrow from `request` — use
-    /// `.to_owned_message()` (or copy the specific fields) for anything
-    /// returned, stored, or moved into `tokio::spawn`.
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantApplyRequest>,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
@@ -434,33 +401,6 @@ impl<S: TenantService> TenantServiceExt for S {
             .with_spec(TENANT_SERVICE_PATCH_SPEC)
             .route_view(
                 TENANT_SERVICE_SERVICE_NAME,
-                "Apply",
-                {
-                    let svc = ::std::sync::Arc::clone(&self);
-                    ::connectrpc::view_handler_fn(move |
-                        ctx,
-                        req: ::buffa::view::OwnedView<
-                            crate::proto::app::__buffa::view::TenantApplyRequestView<
-                                'static,
-                            >,
-                        >,
-                        format|
-                    {
-                        let svc = ::std::sync::Arc::clone(&svc);
-                        async move {
-                            let sreq = ::connectrpc::ServiceRequest::<
-                                crate::proto::app::TenantApplyRequest,
-                            >::from_parts(req.reborrow(), req.bytes());
-                            svc.apply(ctx, sreq)
-                                .await?
-                                .encode::<crate::proto::app::Tenant>(format)
-                        }
-                    })
-                },
-            )
-            .with_spec(TENANT_SERVICE_APPLY_SPEC)
-            .route_view(
-                TENANT_SERVICE_SERVICE_NAME,
                 "Erase",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -583,12 +523,6 @@ impl<T: TenantService> ::connectrpc::Dispatcher for TenantServiceServer<T> {
                         .with_spec(TENANT_SERVICE_PATCH_SPEC),
                 )
             }
-            "Apply" => {
-                Some(
-                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
-                        .with_spec(TENANT_SERVICE_APPLY_SPEC),
-                )
-            }
             "Erase" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -665,25 +599,6 @@ impl<T: TenantService> ::connectrpc::Dispatcher for TenantServiceServer<T> {
                         crate::proto::app::TenantPatchRequest,
                     >::from_parts(&req, &body);
                     svc.patch(ctx, req)
-                        .await?
-                        .encode::<crate::proto::app::Tenant>(format)
-                })
-            }
-            "Apply" => {
-                let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
-                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::proto::app::TenantApplyRequest,
-                    >(request.encoded()?, format)?;
-                    let req: crate::proto::app::__buffa::view::TenantApplyRequestView<
-                        '_,
-                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
-                        &body,
-                    )?;
-                    let req = ::connectrpc::ServiceRequest::<
-                        crate::proto::app::TenantApplyRequest,
-                    >::from_parts(&req, &body);
-                    svc.apply(ctx, req)
                         .await?
                         .encode::<crate::proto::app::Tenant>(format)
                 })
@@ -963,44 +878,6 @@ where
                 &self.config,
                 TENANT_SERVICE_SERVICE_NAME,
                 "Patch",
-                request,
-                options,
-            )
-            .await
-    }
-    /// Call the Apply RPC. Sends a request to /app.TenantService/Apply.
-    pub async fn apply(
-        &self,
-        request: crate::proto::app::TenantApplyRequest,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::app::__buffa::view::TenantView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        self.apply_with_options(request, ::connectrpc::client::CallOptions::default())
-            .await
-    }
-    /// Call the Apply RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
-    pub async fn apply_with_options(
-        &self,
-        request: crate::proto::app::TenantApplyRequest,
-        options: ::connectrpc::client::CallOptions,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::app::__buffa::view::TenantView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        ::connectrpc::client::call_unary(
-                &self.transport,
-                &self.config,
-                TENANT_SERVICE_SERVICE_NAME,
-                "Apply",
                 request,
                 options,
             )

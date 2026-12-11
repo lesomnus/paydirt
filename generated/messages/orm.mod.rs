@@ -2,6 +2,7 @@
 
 include!("orm.ref.rs");
 include!("orm.index.rs");
+include!("orm.on_delete.rs");
 include!("orm.rpc.rs");
 include!("orm.type.rs");
 include!("orm.options.rs");
@@ -40,6 +41,7 @@ pub mod __buffa {
         reg.register_json_any(super::__RPC_ADD_MANY_JSON_ANY);
         reg.register_json_any(super::__RPC_GET_JSON_ANY);
         reg.register_json_any(super::__RPC_PATCH_JSON_ANY);
+        reg.register_json_any(super::__RPC_APPLY_JSON_ANY);
         reg.register_json_any(super::__RPC_ERASE_JSON_ANY);
         reg.register_json_any(super::__RPC_OPTIONS_JSON_ANY);
         reg.register_json_any(super::__MESSAGE_OPTIONS_JSON_ANY);
@@ -76,6 +78,10 @@ pub use self::__buffa::view::RpcGetOwnedView;
 pub use self::__buffa::view::RpcPatchView;
 #[doc(inline)]
 pub use self::__buffa::view::RpcPatchOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::RpcApplyView;
+#[doc(inline)]
+pub use self::__buffa::view::RpcApplyOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::RpcEraseView;
 #[doc(inline)]

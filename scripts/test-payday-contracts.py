@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
     actual = descriptors(app, Path(tmp) / "rust.json")
     expected = descriptors(upstream, Path(tmp) / "go.json")
     assert actual.keys() == expected.keys(), actual.keys() ^ expected.keys()
-    assert len(actual) == 44, len(actual)
+    assert len(actual) == 46, len(actual)
     for name in expected:
         assert actual[name] == expected[name], f"descriptor differs for {name}"
     print(f"Matched all {len(expected)} Payday app descriptors, including field presence, options and streaming.")

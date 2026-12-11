@@ -78,7 +78,7 @@ message Visit {
     string purpose = 8;
     string visitor = 9 [(payday.field) = {personal:true}];
     google.protobuf.Timestamp date_created = 15 [(orm.field)={immutable:true default:""}];
-    option (orm.message)={rpc:{crud:true}};
+    option (orm.message)={rpc:{add:{} get:{} patch:{} apply:{} erase:{}}};
     option (payday.entity)={domain:201 global:{} erase:{hard:{}}};
 }
 PROTO
