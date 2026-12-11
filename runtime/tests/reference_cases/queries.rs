@@ -86,6 +86,18 @@ fn lists_apply_scope_and_declared_filters_before_paging_and_expand_declared_edge
         assert_eq!(page["items"][0]["id"], own[0]["id"]);
         assert!(page["next"].as_str().unwrap_or("").is_empty());
         assert_eq!(page["items"][0]["tenant"]["id"], STANDARD.encode(a));
+        // A select says what each row is answered with, as a Get's does: every
+        // column and each edge as its reference, where with none the edge the
+        // list declares `with` is loaded whole.
+        let all = list(&mut db, json!({"size":5,"select":{"all":true}})).unwrap();
+        let get = invoke(
+            &mut db,
+            &who,
+            call("Robot", "Get", json!({"ref":key(&own[0])})),
+        )
+        .unwrap();
+        assert_eq!(all["items"][0], get);
+        assert_ne!(page["items"][0], get);
         own.push(
             db.operator(call(
                 "Robot",

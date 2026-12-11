@@ -109,6 +109,7 @@ pub(crate) fn build(root: &Path, work: &Path) -> Result<()> {
     fs::write(storage.join("tables.rs"), model.diesel_tables()?)?;
     if schema.is_some() {
         crate::policy::generate(work)?;
+        crate::search::generate(work)?;
         crate::layers::generate(&work.join("generated/services"))?;
         crate::server::generate(work)?;
         crate::sinks::generate(work)?;

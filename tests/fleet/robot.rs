@@ -7,8 +7,41 @@ use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, Service
 
 pub struct Fleet(pub Next);
 
+/// Whether the call asks for payday's `keeperHidden`: the guide's wrapper that
+/// hides a robot's keeper from a caller, asked for by a header so that one
+/// served stack is both.
+fn keeper_hidden(ctx: &RequestContext) -> bool {
+    ctx.headers().contains_key("x-keeper-hidden")
+}
+
 #[allow(refining_impl_trait)]
 impl<N: RobotService> RobotServiceLayer<N> for Fleet {
+    async fn get(
+        &self,
+        next: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotGetRequest>,
+    ) -> ServiceResult<Robot> {
+        let mut robot = next.get_owned(&ctx, request.to_owned_message()).await?;
+        if keeper_hidden(&ctx) {
+            robot.keeper.clear();
+        }
+        Response::ok(robot)
+    }
+    async fn list(
+        &self,
+        next: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotListRequest>,
+    ) -> ServiceResult<RobotListResponse> {
+        let mut page = next.list_owned(&ctx, request.to_owned_message()).await?;
+        if keeper_hidden(&ctx) {
+            for robot in &mut page.items {
+                robot.keeper.clear();
+            }
+        }
+        Response::ok(page)
+    }
     async fn reveal(
         &self,
         _: &N,

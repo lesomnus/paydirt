@@ -1,6 +1,7 @@
 import {operationCases} from "./generated-past-ops.js";
 import {accessCases} from "./generated-access.mjs";
 import {resourceCases} from "./generated-resource.js";
+import {searchCases,searchTable} from "./generated-search.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawn,execFileSync } from "node:child_process";
@@ -30,6 +31,8 @@ const [primary,other] = Array.from({length:2},()=>{
   return {id, token:randomBytes(24).toString("hex")};
 });
 const clients = [primary,other];
+// The tenant the search cases write to and nothing else does: "acme", as payday's are.
+const searcher=(()=>{const id=randomBytes(16); id[6]=(id[6]&15)|128; id[8]=(id[8]&63)|128; id[9]=1; return {id,token:randomBytes(24).toString("hex")};})();
 const sandbox=await createServer({server:{middlewareMode:true},appType:"custom"});
 const services=await sandbox.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/robot_svc_pb.ts");
 const {CellService, RobotService}=services;
@@ -49,6 +52,7 @@ try {
       const pg=new URL(process.env.DATABASE_URL);pg.searchParams.set("options","-csearch_path="+schema);url=pg.href;
     }
     const principals=Object.fromEntries(clients.map(({token,id})=>[token,id.toString("hex")]));
+    principals[searcher.token]=searcher.id.toString("hex");
     const actor=Buffer.from(primary.id);actor[9]=2;
     principals.represented={tenant:primary.id.toString("hex"),actor:actor.toString("hex"),caller:actor.toString("hex"),caller_tenant:primary.id.toString("hex")};
     const allowedSet=Buffer.from(primary.id);allowedSet[9]=10;
@@ -61,6 +65,7 @@ try {
     if(process.env.PAYDIRT_TEST_MOVE==="1") Object.assign(principals,membership.principals);
     const env={...process.env,DATABASE_URL:url,PAYDIRT_PRINCIPALS:JSON.stringify(principals),PAYDIRT_LISTEN:"127.0.0.1:"+process.env.CELL_PORT};
     for(const {id} of clients)execFileSync(app,["app.Tenant","Add",JSON.stringify({id:id.toString("base64"),alias:id.toString("hex")})],{cwd:process.env.CELL_PROJECT,env});
+    execFileSync(app,["app.Tenant","Add",JSON.stringify({id:searcher.id.toString("base64"),alias:"acme"})],{cwd:process.env.CELL_PROJECT,env});
     if(process.env.PAYDIRT_TEST_MOVE==="1"){
       for(const seed of membership.seeds) execFileSync(app,[seed.entity,"Add",JSON.stringify(seed.row)],{cwd:process.env.CELL_PROJECT,env});
     }
@@ -92,6 +97,8 @@ try {
         const resources=createClient(registry.getService("payday.ResourceService"),createConnectTransport({baseUrl,useBinaryFormat:true}));
         await accessCases(registry,baseUrl,typed,cell,own,foreign,primary.id,other.id);
         await resourceCases(registry,resources,cell,typed,own,foreign,primary.id,other.id,true);
+        await searchTable(process.env.CELL_PROJECT,registry);
+        await searchCases(registry,baseUrl,searcher);
         await accountCases(holder,typed,tenantNames);
         await assert.rejects(typed.add({tenant:tenantRef(primary.id),alias:"intercept-denied"},own),e=>e.code===Code.PermissionDenied && e.message.includes("interceptor"));
         await assert.rejects(typed.get({ref:{key:{case:"slug",value:{tenant:tenantRef(primary.id),alias:"intercept-denied"}}}},own),e=>e.code===Code.NotFound);
