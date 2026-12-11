@@ -22,28 +22,8 @@ import { start } from "./sandbox.js";
 import { fromBinary, createFileRegistry } from "@bufbuild/protobuf";
 import {FileDescriptorSetSchema} from "@bufbuild/protobuf/wkt";
 import { CellService, RobotService } from "./test-client/app/robot_svc_pb.ts";
-import {createClient,createContextKey,createContextValues} from "@connectrpc/connect";
-import {createDrpcTransport} from "@lesomnus/grpc-dgram/transport/connect";
+import {createClient} from "@connectrpc/connect";
 import {accounts} from "./account.js";
-// A resource watch says it is subscribed with a response header before any event. grpc-dgram's
-// Connect transport resolves a server stream with its first message, so Connect's onHeader
-// does not fire until then; this test reads the header off the drpc stream itself, on a
-// connection of its own to the server this page runs, for the ResourceService client only
-// (lesomnus/grpc-dgram#49).
-const streamHeader=createContextKey(undefined);
-const resourceHeaders=notify=>({contextValues:createContextValues().set(streamHeader,notify)});
-function observed(conn){
-  const ordinary=createDrpcTransport(conn);
-  return {...ordinary,stream(method,signal,timeout,headers,input,context){
-    const notify=context?.get(streamHeader);
-    if(!notify)return ordinary.stream(method,signal,timeout,headers,input,context);
-    return createDrpcTransport({newStream(desc,options){
-      const stream=conn.newStream(desc,options);
-      stream.header().then(md=>{if(md?.["paydirt-watch-ready"]?.includes("1"))notify();}).catch(()=>{});
-      return stream;
-    }}).stream(method,signal,timeout,headers,input,context);
-  }};
-}
 export async function open(principals,withAccounts=false,restricted=false){
   const membership=accounts(Object.values(principals).slice(0,2));
   const env={PAYDIRT_PRINCIPALS:JSON.stringify(withAccounts?{...principals,...membership.principals}:principals),PAYDIRT_SERVICE_NAME:"paydirt",PAYDIRT_ALLOW_GENERAL_WRITES:"true"};
@@ -51,10 +31,9 @@ export async function open(principals,withAccounts=false,restricted=false){
   if(restricted)env.PAYDIRT_POLICY=JSON.stringify(membership.policy);
   // Shared, so the database is kept: the page reloads below and reads the row back.
   const sandbox=await start({mode:"shared",env});
-  const conn=sandbox.sock.dial();
   const bytes=new Uint8Array(await (await fetch("./pkg/descriptors.binpb")).arrayBuffer());
   const registry=createFileRegistry(fromBinary(FileDescriptorSetSchema,bytes));const robot=registry.getService("app.RobotService");const holder=registry.getService("app.HolderService");
-  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.transport)};return {registry,resourceHeaders,resources:createClient(registry.getService("payday.ResourceService"),observed(conn)),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.transport),typed:robot && createClient(robot,sandbox.transport),robots:createClient(RobotService,sandbox.transport),client:createClient(CellService,sandbox.transport),close:()=>{conn.close();sandbox.close()}};
+  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.transport)};return {registry,resources:createClient(registry.getService("payday.ResourceService"),sandbox.transport),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.transport),typed:robot && createClient(robot,sandbox.transport),robots:createClient(RobotService,sandbox.transport),client:createClient(CellService,sandbox.transport),close:()=>sandbox.close()};
 }
 `);
 // What a page of the sandbox's contract is asked, from Playwright: one sandbox per page.
@@ -138,7 +117,7 @@ try{
         await runPair(app.typed,opts(a),bytes);
         const {operationCases}=await import("/past-ops.js");await operationCases(app.typed,app.event,app.fact,app.access,opts(a),opts(b),bytes);
         const {resourceCases}=await import("/resource.js");
-        await resourceCases(app.registry,app.resources,app.client,app.typed,opts(a),opts(b),bytes,Uint8Array.from(other.match(/../g),v=>parseInt(v,16)),false,app.resourceHeaders);
+        await resourceCases(app.registry,app.resources,app.client,app.typed,opts(a),opts(b),bytes,Uint8Array.from(other.match(/../g),v=>parseInt(v,16)),false);
 
         if(!(await app.typed.allowance({key:"fleet.browser",lock:true},opts(a))).allowsTwo || (await app.typed.allowance({key:"fleet.browser",lock:true},opts(b))).enabled)throw Error("entitlement tenant or limit mismatch");
         const {exerciseMove}=await import("/moves.js");
