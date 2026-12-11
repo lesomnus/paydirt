@@ -240,15 +240,21 @@ impl Transaction<'_> {
             next = URL_SAFE_NO_PAD
                 .encode(serde_json::to_vec(&values).map_err(|e| Fault::internal(e.to_string()))?);
         }
-        let mut select = json!({"all":true});
-        for field in spec["with"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v["name"].as_str())
-        {
-            let f = e.field(field).map_err(Fault::invalid)?;
-            select[&f.json] = json!({"all":true});
+        // A select says what each row is answered with, as a Get's does; with
+        // none, a row is every column and each edge the list declares `with`
+        // loaded whole.
+        let mut select = req["select"].clone();
+        if select.is_null() {
+            select = json!({"all":true});
+            for field in spec["with"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["name"].as_str())
+            {
+                let f = e.field(field).map_err(Fault::invalid)?;
+                select[&f.json] = json!({"all":true});
+            }
         }
         let items = rows
             .into_iter()
