@@ -81,7 +81,7 @@
           "name": "subjects",
           "json": "subjects",
           "number": 20,
-          "kind": "BYTES",
+          "kind": "UUID",
           "collection": "list"
         },
         {
@@ -346,6 +346,13 @@
           "name": "presence",
           "json": "presence",
           "number": 25,
+          "kind": "STRING",
+          "nullable": true
+        },
+        {
+          "name": "reason",
+          "json": "reason",
+          "number": 26,
           "kind": "STRING",
           "nullable": true
         }
@@ -648,7 +655,7 @@
           "name": "held_by",
           "json": "heldBy",
           "number": 9,
-          "kind": "BYTES",
+          "kind": "UUID",
           "collection": "list"
         },
         {

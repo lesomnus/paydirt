@@ -84,59 +84,6 @@ impl<
             call.unary::<crate::proto::r#app::r#Audit, _>(reply)
         }
     }
-    fn patch<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditPatchRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Audit> + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/app.AuditService/Patch", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.patch(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#app::r#Audit, _>(reply)
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Audit> + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/app.AuditService/Apply", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.apply(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#app::r#Audit, _>(reply)
-        }
-    }
-    fn erase<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditRef>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::AuditEraseResponse,
-            > + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/app.AuditService/Erase", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.erase(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#app::r#AuditEraseResponse, _>(reply)
-        }
-    }
     fn list<'a>(
         &'a self,
         next: &'a N,
@@ -208,23 +155,6 @@ impl<
             let mut call = self.enter("/app.TenantService/Patch", ctx)?;
             call.receive(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#app::r#Tenant, _>(reply)
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Tenant> + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/app.TenantService/Apply", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.apply(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Tenant, _>(reply)
         }
     }
@@ -318,23 +248,6 @@ impl<
             let mut call = self.enter("/app.HolderService/Patch", ctx)?;
             call.receive(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#app::r#Holder, _>(reply)
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::HolderApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Holder> + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/app.HolderService/Apply", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.apply(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Holder, _>(reply)
         }
     }
@@ -735,6 +648,25 @@ for crate::storage::intercept::Layer {
             call.stream::<crate::proto::r#payday::r#WatchEvent, _>(reply)
         }
     }
+    fn search<'a>(
+        &'a self,
+        next: &'a N,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, crate::proto::payday::SearchRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::payday::SearchResponse,
+            > + Send + use<'a, N>,
+        >,
+    > + Send {
+        async move {
+            let mut call = self.enter("/payday.ResourceService/Search", ctx)?;
+            call.receive(request.bytes())?;
+            let reply = next.search(call.ctx.clone(), request).await;
+            call.unary::<crate::proto::r#payday::r#SearchResponse, _>(reply)
+        }
+    }
 }
 impl<
     N: crate::services::r#payday::TokenService,
@@ -1094,69 +1026,6 @@ mod sink_app_audit {
                     .await?;
                 Ok(response)
             }
-        }
-        fn patch<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::AuditPatchRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Audit,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            let _ = next;
-            crate::services::r#app::AuditService::patch(
-                &crate::services::r#app::AuditServiceUnimplemented,
-                ctx,
-                request,
-            )
-        }
-        fn apply<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::AuditApplyRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Audit,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            let _ = next;
-            crate::services::r#app::AuditService::apply(
-                &crate::services::r#app::AuditServiceUnimplemented,
-                ctx,
-                request,
-            )
-        }
-        fn erase<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditRef>,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::AuditEraseResponse,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            let _ = next;
-            crate::services::r#app::AuditService::erase(
-                &crate::services::r#app::AuditServiceUnimplemented,
-                ctx,
-                request,
-            )
         }
         fn list<'a>(
             &'a self,
@@ -1802,19 +1671,6 @@ mod sink_app_holder {
                 self.0.rpc(&ctx, "app.Holder", "Add", &request.to_owned_message()).await?,
             )
         }
-        async fn apply(
-            &self,
-            _: &N,
-            ctx: RequestContext,
-            request: ServiceRequest<'_, crate::proto::r#app::r#HolderApplyRequest>,
-        ) -> ServiceResult<crate::proto::r#app::r#Holder> {
-            Response::ok(
-                self
-                    .0
-                    .rpc(&ctx, "app.Holder", "Apply", &request.to_owned_message())
-                    .await?,
-            )
-        }
         async fn erase(
             &self,
             _: &N,
@@ -2046,65 +1902,6 @@ mod sink_app_holder {
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
                 let response = match next.patch(ctx.clone(), request).await {
-                    Ok(v) => v,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                attempt
-                    .output::<crate::proto::r#app::r#Holder, _>(&self.db, &response.body)
-                    .await?;
-                Ok(response)
-            }
-        }
-        fn apply<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::HolderApplyRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Holder,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let ctx = Database::presence_request(
-                    ctx,
-                    || request.to_owned_message(),
-                )?;
-                let mut ctx = ctx;
-                let attempt = crate::transport::access::Attempt::start(
-                    &mut ctx,
-                    "app.HolderApplyRequest",
-                    "app.Holder",
-                    "/app.HolderService/Apply",
-                    false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
-                )?;
-                let ctx = match self
-                    .db
-                    .authorize(
-                        ctx,
-                        "app.Holder",
-                        "Apply",
-                        self.public.contains(&"/app.HolderService/Apply"),
-                        false,
-                        false,
-                    )
-                    .await
-                {
-                    Ok(c) => c,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                let response = match next.apply(ctx.clone(), request).await {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2399,39 +2196,6 @@ mod sink_app_holder {
                     )
                     .await?;
                 let result = next.patch(ctx, request).await;
-                if let Some(guard) = guard {
-                    guard.finish(result.is_ok()).await?;
-                }
-                result
-            }
-        }
-        fn apply<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::HolderApplyRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Holder,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let mut ctx = ctx;
-                let guard = self
-                    .0
-                    .begin_request(
-                        &mut ctx,
-                        "app.Holder",
-                        "Apply",
-                        || request.to_owned_message(),
-                    )
-                    .await?;
-                let result = next.apply(ctx, request).await;
                 if let Some(guard) = guard {
                     guard.finish(result.is_ok()).await?;
                 }
@@ -3414,19 +3178,6 @@ mod sink_app_tenant {
     impl<
         N: crate::services::r#app::TenantService,
     > crate::services::r#app::TenantServiceLayer<N> for Sink {
-        async fn apply(
-            &self,
-            _: &N,
-            ctx: RequestContext,
-            request: ServiceRequest<'_, crate::proto::r#app::r#TenantApplyRequest>,
-        ) -> ServiceResult<crate::proto::r#app::r#Tenant> {
-            Response::ok(
-                self
-                    .0
-                    .rpc(&ctx, "app.Tenant", "Apply", &request.to_owned_message())
-                    .await?,
-            )
-        }
         async fn get(
             &self,
             _: &N,
@@ -3607,65 +3358,6 @@ mod sink_app_tenant {
                 Ok(response)
             }
         }
-        fn apply<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::TenantApplyRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Tenant,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let ctx = Database::presence_request(
-                    ctx,
-                    || request.to_owned_message(),
-                )?;
-                let mut ctx = ctx;
-                let attempt = crate::transport::access::Attempt::start(
-                    &mut ctx,
-                    "app.TenantApplyRequest",
-                    "app.Tenant",
-                    "/app.TenantService/Apply",
-                    false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
-                )?;
-                let ctx = match self
-                    .db
-                    .authorize(
-                        ctx,
-                        "app.Tenant",
-                        "Apply",
-                        self.public.contains(&"/app.TenantService/Apply"),
-                        false,
-                        false,
-                    )
-                    .await
-                {
-                    Ok(c) => c,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                let response = match next.apply(ctx.clone(), request).await {
-                    Ok(v) => v,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                attempt
-                    .output::<crate::proto::r#app::r#Tenant, _>(&self.db, &response.body)
-                    .await?;
-                Ok(response)
-            }
-        }
         fn erase<'a>(
             &'a self,
             next: &'a N,
@@ -3811,39 +3503,6 @@ mod sink_app_tenant {
                     )
                     .await?;
                 let result = next.patch(ctx, request).await;
-                if let Some(guard) = guard {
-                    guard.finish(result.is_ok()).await?;
-                }
-                result
-            }
-        }
-        fn apply<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::app::TenantApplyRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::app::Tenant,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let mut ctx = ctx;
-                let guard = self
-                    .0
-                    .begin_request(
-                        &mut ctx,
-                        "app.Tenant",
-                        "Apply",
-                        || request.to_owned_message(),
-                    )
-                    .await?;
-                let result = next.apply(ctx, request).await;
                 if let Some(guard) = guard {
                     guard.finish(result.is_ok()).await?;
                 }
@@ -4239,27 +3898,6 @@ pub trait HolderCalls: crate::services::r#app::HolderService {
                 "invalid downstream response",
             ))
     }
-    async fn apply_owned(
-        &self,
-        ctx: &RequestContext,
-        req: crate::proto::r#app::r#HolderApplyRequest,
-    ) -> Result<crate::proto::r#app::r#Holder, ::connectrpc::ConnectError> {
-        use buffa::{Message, HasMessageView};
-        use connectrpc::Encodable;
-        let bytes = req.encode_to_bytes();
-        let view = crate::proto::r#app::r#HolderApplyRequest::decode_view(&bytes)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream request",
-            ))?;
-        let reply = self
-            .apply(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
-            .await?;
-        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
-        crate::proto::r#app::r#Holder::decode_from_slice(&wire)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream response",
-            ))
-    }
     async fn erase_owned(
         &self,
         ctx: &RequestContext,
@@ -4550,27 +4188,6 @@ pub trait TenantCalls: crate::services::r#app::TenantService {
             ))?;
         let reply = self
             .patch(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
-            .await?;
-        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
-        crate::proto::r#app::r#Tenant::decode_from_slice(&wire)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream response",
-            ))
-    }
-    async fn apply_owned(
-        &self,
-        ctx: &RequestContext,
-        req: crate::proto::r#app::r#TenantApplyRequest,
-    ) -> Result<crate::proto::r#app::r#Tenant, ::connectrpc::ConnectError> {
-        use buffa::{Message, HasMessageView};
-        use connectrpc::Encodable;
-        let bytes = req.encode_to_bytes();
-        let view = crate::proto::r#app::r#TenantApplyRequest::decode_view(&bytes)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream request",
-            ))?;
-        let reply = self
-            .apply(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
             .await?;
         let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
         crate::proto::r#app::r#Tenant::decode_from_slice(&wire)

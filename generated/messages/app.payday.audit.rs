@@ -22,12 +22,16 @@
 /// `docs/guide/permissions.md` for what to put there and how reads are narrowed
 /// by it.
 ///
-/// Its own fields are in 8..12, which is where an app's would be. That is not a
-/// special rule: `CheckOverlay` derives what payday owns from what payday
+/// Its own fields are in 8..12, which is where an app's would be, and in 16..26,
+/// which were added a column at a time as the trail was asked more of. That is
+/// not a special rule: `CheckOverlay` derives what payday owns from what payday
 /// declared, so an `audit.ext.proto` is refused at whichever numbers this file
-/// actually uses. What is left for an app here is 16 and up -- and there is less
-/// reason than usual to want any, since a column here is a column on the one
-/// table that never stops growing.
+/// actually uses -- a number an app took before payday declared it included, on
+/// the day it upgrades. What is left for an app here is 27 and up -- and there
+/// is less reason than usual to want any, since a column here is a column on the
+/// one table that never stops growing, and one the recorder does not know is one
+/// it cannot fill: the trail of an app with one is written a statement a row
+/// rather than at the commit.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -111,6 +115,48 @@ pub struct Audit {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub presence: ::buffa::alloc::string::String,
+    /// Why the write was made, in the words of whoever asked for it, or of the
+    /// layer that knows -- a sentence, `audit.MaxReason` bytes at most. NULL for
+    /// a write that said nothing, which is most of them.
+    ///
+    /// It comes from the context, as `counterpart_tenant_id` does: a layer says
+    /// it with `audit.Because`, and a caller in the `payday-reason-bin` header,
+    /// which the access interceptor reads on every call and refuses when it is
+    /// not text or is too long -- a reason is kept whole or the call does not
+    /// happen. It is the same on every line one call writes: an Add that writes
+    /// the rows that come with it, an AddMany, and the lines `pd.Record` and
+    /// `pd.RecordErased` write for what was done beneath the servers.
+    ///
+    /// To the archive it is **contents**, with `value` and `patch`: somebody's
+    /// words, and nothing can tell who is named in them. So nobody's name
+    /// belongs in it, and one that is there anyway stays until the thing the
+    /// line is about is forgotten (`trail.Policy.Forget`), which blanks it with
+    /// the rest of what the line said -- and not before: there is no taking it
+    /// out of one line. It is sealed with them where the archive seals, and kept
+    /// at every content level (`audit.content`), since the levels are about how
+    /// much of the row a line keeps and this is about the line. The digest
+    /// (`digest`) does not cover it, as it covers neither the actor nor the
+    /// patch.
+    ///
+    /// It is not the Event's `reason`, though both say why. An event's is
+    /// declared `personal`, so the trail records that one was written and never
+    /// what it said, and an app that keeps a past says why there, once, for the
+    /// operation. This is for the write that has no event -- a correction, an
+    /// operator's fix -- and an app that records an event for a write gives the
+    /// reason to the event and not to this as well, or the words it kept off the
+    /// trail are on it.
+    ///
+    /// A column of payday's rather than an app's overlay, which was possible and
+    /// did not work: the recorder fills the columns it knows, so an app's was
+    /// empty on every line, and the trail has no Patch to fill it later.
+    ///
+    /// Field 26: `reason`
+    #[serde(
+        rename = "reason",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub reason: ::buffa::alloc::string::String,
     /// The trace the request belonged to, empty if it was not traced. Sixteen
     /// bytes as OpenTelemetry spells one, which is not a UUID however alike they
     /// look, so it is stored as what it is.
@@ -446,6 +492,7 @@ impl ::core::fmt::Debug for Audit {
             .field("caller_id", &self.caller_id)
             .field("caller_tenant_id", &self.caller_tenant_id)
             .field("presence", &self.presence)
+            .field("reason", &self.reason)
             .field("trace_id", &self.trace_id)
             .field("action", &self.action)
             .field("object_id", &self.object_id)
@@ -564,6 +611,9 @@ impl ::buffa::Message for Audit {
         if !self.presence.is_empty() {
             size += 2u32 + ::buffa::types::string_encoded_len(&self.presence) as u32;
         }
+        if !self.reason.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.reason) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -644,6 +694,9 @@ impl ::buffa::Message for Audit {
         }
         if !self.presence.is_empty() {
             ::buffa::types::put_string_field(25u32, &self.presence, buf);
+        }
+        if !self.reason.is_empty() {
+            ::buffa::types::put_string_field(26u32, &self.reason, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -835,6 +888,13 @@ impl ::buffa::Message for Audit {
                 )?;
                 ::buffa::types::merge_string(&mut self.presence, buf)?;
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.reason, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -861,6 +921,7 @@ impl ::buffa::Message for Audit {
         self.caller_id.clear();
         self.caller_tenant_id.clear();
         self.presence.clear();
+        self.reason.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

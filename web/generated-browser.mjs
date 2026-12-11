@@ -104,7 +104,8 @@ try{
       const bytes=Uint8Array.from(tenant.match(/../g),s=>parseInt(s,16));
       const cell=await app.client.add({tenant:key(bytes),alias:"dock"},opts(a));
       const ref=key(cell.id);
-      await app.client.patch({ref,alias:"persisted"},opts(a));
+      const choice=(name,value)=>({case:name,value});
+      await app.client.apply({ref,patch:{messageType:"app.Cell",delta:{entries:[{scope:choice("targets",{selectors:[{kind:choice("key",{kind:choice("field",{number:4})})}]}),kind:choice("assign",{value:{kind:choice("s","persisted")}})}]}}},opts(a));
       let code=0;
       try {await app.client.get({ref},opts(b))}catch(e){code=e.code}
       if(code!==5)throw Error("another tenant could reach the Cell");

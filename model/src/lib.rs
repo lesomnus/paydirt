@@ -99,6 +99,16 @@ impl Field {
     pub fn column(&self) -> String {
         format!("f{}", self.number)
     }
+    // A list keeps its elements as protobuf JSON, where an identifier is the
+    // same base64 bytes it is as `bytes`. So `(orm.field) = {type: TYPE_UUID}`
+    // on a repeated `bytes` field says what the elements are and changes
+    // nothing that is stored.
+    fn stored_kind(&self) -> &str {
+        match (self.collection.as_str(), self.kind.as_str()) {
+            ("list", "UUID") => "BYTES",
+            (_, kind) => kind,
+        }
+    }
     pub fn scalar(&self) -> Result<Scalar> {
         if !self.collection.is_empty() {
             return Ok(Scalar::Text);
@@ -221,7 +231,7 @@ impl Model {
                         .ok_or_else(|| {
                             format!("migration would remove {}.{}", entity.name, field.name)
                         })?;
-                    if field.kind != to.kind
+                    if field.stored_kind() != to.stored_kind()
                         || field.target != to.target
                         || field.nullable != to.nullable
                         || field.collection != to.collection
@@ -433,5 +443,32 @@ impl Model {
             out.push_str("    }\n}\n");
         }
         Ok(out)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(kind: &str, collection: &str) -> Model {
+        let model = serde_json::json!({"version":1,"entities":[{"name":"app.Owed","key":"id","fields":[
+            {"name":"id","json":"id","number":1,"kind":"UUID"},
+            {"name":"held_by","json":"heldBy","number":9,"kind":kind,"collection":collection}
+        ],"indexes":[]}]});
+        Model::parse(model.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_list_of_identifiers_is_stored_as_its_bytes_were() {
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            let (bytes, ids) = (held("BYTES", "list"), held("UUID", "list"));
+            assert_eq!(ids.migration(Some(&bytes), dialect).unwrap(), "");
+            assert_eq!(bytes.migration(Some(&ids), dialect).unwrap(), "");
+            assert_eq!(
+                held("UUID", "")
+                    .migration(Some(&held("BYTES", "")), dialect)
+                    .unwrap_err(),
+                "incompatible storage change on app.Owed.held_by"
+            );
+        }
     }
 }

@@ -9,7 +9,7 @@ option features.field_presence = IMPLICIT;
 
 // Focused test entities using the same wire names and domains as Payday's apptest.
 message Cell {
-  option (orm.message) = {rpc: {crud: true}};
+  option (orm.message) = {rpc: {add: {}, get: {}, patch: {}, apply: {}, erase: {}}};
   option (payday.entity) = {domain: 10};
   bytes id = 1 [(orm.field) = {type: TYPE_UUID, key: true, default: ""}];
   Tenant tenant = 2 [(orm.edge) = {immutable: true}];
@@ -19,7 +19,7 @@ message Cell {
 
 message Robot {
   option (orm.message) = {
-    rpc: {crud: true, add: {many: {}}}
+    rpc: {add: {many: {}}, get: {}, patch: {}, apply: {}, erase: {}}
     indexes: [
       {name: "slug", unique: true, refs: [{name: "alias", number: 4}, {name: "tenant", number: 2}]},
       {name: "page", refs: [{name: "tenant", number: 2}, {name: "date_created", number: 15}, {name: "id", number: 1}]},

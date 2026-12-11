@@ -14,10 +14,6 @@ pub type OwnedHolderGetRequestView = ::buffa::view::OwnedView<
 pub type OwnedHolderPatchRequestView = ::buffa::view::OwnedView<
     crate::proto::app::__buffa::view::HolderPatchRequestView<'static>,
 >;
-///Shorthand for `OwnedView<HolderApplyRequestView<'static>>`.
-pub type OwnedHolderApplyRequestView = ::buffa::view::OwnedView<
-    crate::proto::app::__buffa::view::HolderApplyRequestView<'static>,
->;
 ///Shorthand for `OwnedView<HolderRefView<'static>>`.
 pub type OwnedHolderRefView = ::buffa::view::OwnedView<
     crate::proto::app::__buffa::view::HolderRefView<'static>,
@@ -146,15 +142,6 @@ pub const HOLDER_SERVICE_GET_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::serv
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const HOLDER_SERVICE_PATCH_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/app.HolderService/Patch",
-        ::connectrpc::StreamType::Unary,
-    )
-    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
-/// Static [`Spec`](::connectrpc::Spec) for the server-side `Apply` RPC.
-///
-/// The dispatcher surfaces this on
-/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
-pub const HOLDER_SERVICE_APPLY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/app.HolderService/Apply",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -296,26 +283,6 @@ pub trait HolderService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Apply applies a patch document to an existing Holder
-    ///
-    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
-    ///
-    /// `request` is borrowed from the request body and is valid for the
-    /// duration of the call; message fields are read directly on it
-    /// (zero-copy). The response cannot borrow from `request` — use
-    /// `.to_owned_message()` (or copy the specific fields) for anything
-    /// returned, stored, or moved into `tokio::spawn`.
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::HolderApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Holder,
-            > + Send + use<'a, Self>,
-        >,
-    > + Send;
     /// Erase deletes a Holder
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
@@ -357,14 +324,21 @@ pub trait HolderService: Send + Sync + 'static {
         >,
     > + Send;
     /// Watch the Holders this caller may see, as they are now and as they change.
-    /// What arrives is **state and never a delta**, so a client converges rather
-    /// than replays: it keeps what it was last told about a row and replaces it.
-    /// An event it did not receive is one it does not need, since the next one
-    /// about that row carries the whole of it.
+    /// What arrives is **state and never a delta**: an item is the whole of a row
+    /// as this caller's Get reads it when the item is sent, and a client replaces
+    /// what it held of that row. An item is sent when a write touches a row the
+    /// stream is about, so a row erased, or taken out of this caller's sight by a
+    /// write, arrives with no value. A row that leaves this caller's sight with no
+    /// write to it -- what they may see changed, not the row -- is not said, and a
+    /// client goes on holding it for as long as the stream is open.
+    /// A stream that cannot keep up is ended, and is not let skip: an open stream
+    /// has missed nothing. One that ended has, and asking again is how it is put
+    /// right, since the first message of the new one is everything that matches
+    /// then; a row that stopped matching in between is in no message of either.
     /// The first message is everything that matches right now, so a client does
     /// not have to List first and race the subscription. A row may arrive twice --
     /// once in that first message and once as a change that happened while it was
-    /// being read -- and that is harmless for the same reason.
+    /// being read -- and that is harmless, since each is the whole row.
     ///
     /// `request` is borrowed from the request body and is valid for the
     /// duration of the call (until the response stream is returned);
@@ -497,33 +471,6 @@ impl<S: HolderService> HolderServiceExt for S {
                 },
             )
             .with_spec(HOLDER_SERVICE_PATCH_SPEC)
-            .route_view(
-                HOLDER_SERVICE_SERVICE_NAME,
-                "Apply",
-                {
-                    let svc = ::std::sync::Arc::clone(&self);
-                    ::connectrpc::view_handler_fn(move |
-                        ctx,
-                        req: ::buffa::view::OwnedView<
-                            crate::proto::app::__buffa::view::HolderApplyRequestView<
-                                'static,
-                            >,
-                        >,
-                        format|
-                    {
-                        let svc = ::std::sync::Arc::clone(&svc);
-                        async move {
-                            let sreq = ::connectrpc::ServiceRequest::<
-                                crate::proto::app::HolderApplyRequest,
-                            >::from_parts(req.reborrow(), req.bytes());
-                            svc.apply(ctx, sreq)
-                                .await?
-                                .encode::<crate::proto::app::Holder>(format)
-                        }
-                    })
-                },
-            )
-            .with_spec(HOLDER_SERVICE_APPLY_SPEC)
             .route_view(
                 HOLDER_SERVICE_SERVICE_NAME,
                 "Erase",
@@ -676,12 +623,6 @@ impl<T: HolderService> ::connectrpc::Dispatcher for HolderServiceServer<T> {
                         .with_spec(HOLDER_SERVICE_PATCH_SPEC),
                 )
             }
-            "Apply" => {
-                Some(
-                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
-                        .with_spec(HOLDER_SERVICE_APPLY_SPEC),
-                )
-            }
             "Erase" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -764,25 +705,6 @@ impl<T: HolderService> ::connectrpc::Dispatcher for HolderServiceServer<T> {
                         crate::proto::app::HolderPatchRequest,
                     >::from_parts(&req, &body);
                     svc.patch(ctx, req)
-                        .await?
-                        .encode::<crate::proto::app::Holder>(format)
-                })
-            }
-            "Apply" => {
-                let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
-                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::proto::app::HolderApplyRequest,
-                    >(request.encoded()?, format)?;
-                    let req: crate::proto::app::__buffa::view::HolderApplyRequestView<
-                        '_,
-                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
-                        &body,
-                    )?;
-                    let req = ::connectrpc::ServiceRequest::<
-                        crate::proto::app::HolderApplyRequest,
-                    >::from_parts(&req, &body);
-                    svc.apply(ctx, req)
                         .await?
                         .encode::<crate::proto::app::Holder>(format)
                 })
@@ -1087,44 +1009,6 @@ where
                 &self.config,
                 HOLDER_SERVICE_SERVICE_NAME,
                 "Patch",
-                request,
-                options,
-            )
-            .await
-    }
-    /// Call the Apply RPC. Sends a request to /app.HolderService/Apply.
-    pub async fn apply(
-        &self,
-        request: crate::proto::app::HolderApplyRequest,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::app::__buffa::view::HolderView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        self.apply_with_options(request, ::connectrpc::client::CallOptions::default())
-            .await
-    }
-    /// Call the Apply RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
-    pub async fn apply_with_options(
-        &self,
-        request: crate::proto::app::HolderApplyRequest,
-        options: ::connectrpc::client::CallOptions,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::app::__buffa::view::HolderView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        ::connectrpc::client::call_unary(
-                &self.transport,
-                &self.config,
-                HOLDER_SERVICE_SERVICE_NAME,
-                "Apply",
                 request,
                 options,
             )

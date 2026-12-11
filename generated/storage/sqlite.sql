@@ -45,7 +45,8 @@ CREATE TABLE "pd_app__Audit" (
   "f22" TEXT NOT NULL,
   "f23" BLOB,
   "f24" BLOB,
-  "f25" TEXT
+  "f25" TEXT,
+  "f26" TEXT
 );
 CREATE TABLE "pd_app__Cell" (
   "f1" BLOB NOT NULL PRIMARY KEY,

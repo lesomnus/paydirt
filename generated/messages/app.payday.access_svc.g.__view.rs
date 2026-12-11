@@ -1157,6 +1157,19 @@ pub struct AccessListRequestView<'a> {
     ///
     /// Field 4: `reverse`
     pub reverse: bool,
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    pub select: ::buffa::MessageFieldView<
+        super::super::__buffa::view::AccessSelectView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AccessListRequestView<'a> {
@@ -1207,6 +1220,27 @@ impl<'a> ::buffa::MessageView<'a> for AccessListRequestView<'a> {
                 )?;
                 view.reverse = ::buffa::types::decode_bool(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.select.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.select = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::AccessSelectView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1252,6 +1286,14 @@ impl<'a> ::buffa::MessageView<'a> for AccessListRequestView<'a> {
             size: self.size,
             after: self.after.to_string(),
             reverse: self.reverse,
+            select: match self.select.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::AccessSelect,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1280,6 +1322,14 @@ impl<'a> ::buffa::ViewEncode<'a> for AccessListRequestView<'a> {
         if self.reverse {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.select.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.select.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -1303,6 +1353,10 @@ impl<'a> ::buffa::ViewEncode<'a> for AccessListRequestView<'a> {
         }
         if self.reverse {
             ::buffa::types::put_bool_field(4u32, self.reverse, buf);
+        }
+        if self.select.is_set() {
+            ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
+            self.select.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1337,6 +1391,11 @@ impl<'__a> ::serde::Serialize for AccessListRequestView<'__a> {
         }
         if self.reverse {
             __map.serialize_entry("reverse", &self.reverse)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.select.as_option() {
+                __map.serialize_entry("select", __v)?;
+            }
         }
         __map.end()
     }
@@ -1469,6 +1528,22 @@ impl AccessListRequestOwnedView {
     #[must_use]
     pub fn reverse(&self) -> bool {
         self.0.reborrow().reverse
+    }
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    #[must_use]
+    pub fn select(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AccessSelectView<'_>> {
+        &self.0.reborrow().select
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AccessListRequestView<'static>>>

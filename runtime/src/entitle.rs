@@ -72,13 +72,13 @@ fn grant(raw: &Value) -> Result<Value> {
         (None, None, Some(v)) if v.is_object() => (4, 0),
         _ => return Err(Fault::invalid("one grant value required")),
     };
-    stamp(&raw["dateExpires"])?;
+    stamp(&raw["dateExpired"])?;
     if let Some(v) = raw.get("dateEffective") {
         stamp(v)?;
     }
     Ok(
         json!({"tenant":{"id":raw["tenantId"]},"key":raw["key"],"value":kind,"amount":amount.to_string(),
-        "grantId":raw["id"],"grantVersion":ver.to_string(),"dateEffective":raw["dateEffective"],"dateExpires":raw["dateExpires"]}),
+        "grantId":raw["id"],"grantVersion":ver.to_string(),"dateEffective":raw["dateEffective"],"dateExpired":raw["dateExpired"]}),
     )
 }
 impl Store {
@@ -169,7 +169,7 @@ impl Store {
                 let fields:Vec<_>=owner.as_ref().map(|v|("tenant",v)).into_iter().collect();
                 let now=Utc::now();
                 for row in tx.matching(&entity,&fields,true)?{
-                    if !listed.contains(row["grantId"].as_str().unwrap()) && stamp(&row["dateExpires"])?<=now{
+                    if !listed.contains(row["grantId"].as_str().unwrap()) && stamp(&row["dateExpired"])?<=now{
                         let frame=deployment(value::bytes(&row["tenant"]["id"])?,"payday.entitle.forget");
                         let mut w=Transaction{scope_rules:tx.scope_rules,pending_access:None,admission:None,origin:None,seen:None,changes:tx.changes,outbox:tx.outbox,trail:tx.trail,resources:tx.resources, topic_policy:tx.topic_policy, inputs:tx.inputs, namer:tx.namer,db:tx.db,scope:&Scope::Internal,model:tx.model,policies:tx.policies,frame:Some(&frame),failed:None};
                         w.dispatch(&entity,"Erase",&json!({"id":row["id"]}))?;result.forgotten+=1;
@@ -234,7 +234,7 @@ impl Transaction<'_> {
                 .map(stamp)
                 .transpose()?
                 .unwrap_or(DateTime::<Utc>::MIN_UTC);
-            if start > at || stamp(&row["dateExpires"])? <= at {
+            if start > at || stamp(&row["dateExpired"])? <= at {
                 continue;
             }
             let rank = (start, value::bytes(&row["grantId"])?);

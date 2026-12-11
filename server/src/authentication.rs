@@ -334,7 +334,7 @@ impl Verifier {
                 .transpose()
         };
         e.authenticated_at = stamp("dateAuthenticated")?;
-        e.expires = stamp("dateExpires")?;
+        e.expires = stamp("dateExpired")?;
         e.live()?;
         Ok(e)
     }
