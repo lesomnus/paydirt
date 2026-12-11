@@ -166,3 +166,54 @@ async fn leased(name: &str, dsn: &str, retry: Duration, stop: Stop, work: Work) 
         tokio::select! {_=stop.cancelled()=>return Ok(()),_=tokio::time::sleep(retry)=>{}}
     }
 }
+
+/// What keeps the reindexes of a deployment's processes apart (payday's
+/// docs/guide/search.md §13): within this process alone with a local lease;
+/// with PostgreSQL, a session's advisory lock on `name`, asked for every
+/// `retry` while another process holds it and released as the session ends.
+#[cfg(feature = "search-index")]
+impl crate::search::Lease for Lease {
+    fn hold<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<crate::search::Held>> {
+        Box::pin(async move {
+            let Lease::Postgres { dsn, retry } = self else {
+                return Ok(Box::new(()) as crate::search::Held);
+            };
+            let key = key(name);
+            loop {
+                if let Ok((client, driver)) =
+                    tokio_postgres::connect(dsn, tokio_postgres::NoTls).await
+                {
+                    let driver = tokio::spawn(driver);
+                    let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&NAMESPACE, &key];
+                    let held = client
+                        .query_one("SELECT pg_try_advisory_lock($1,$2)", params)
+                        .await
+                        .is_ok_and(|r| r.get::<_, bool>(0));
+                    if held {
+                        return Ok(Box::new(Session {
+                            _client: client,
+                            driver,
+                        }) as crate::search::Held);
+                    }
+                    driver.abort();
+                }
+                tokio::time::sleep((*retry).max(Duration::from_millis(100))).await;
+            }
+        })
+    }
+}
+
+/// A PostgreSQL session holding an advisory lock until it is dropped.
+#[cfg(feature = "search-index")]
+struct Session {
+    _client: tokio_postgres::Client,
+    driver: tokio::task::JoinHandle<std::result::Result<(), tokio_postgres::Error>>,
+}
+
+#[cfg(feature = "search-index")]
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Closing the session releases its advisory lock.
+        self.driver.abort();
+    }
+}

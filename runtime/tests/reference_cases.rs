@@ -1274,7 +1274,10 @@ fn count_sql(url: &str, sql: &str) -> i64 {
     let mut db = diesel::SqliteConnection::establish(url).unwrap();
     // A loop may be writing beside the count.
     db.batch_execute("PRAGMA busy_timeout = 10000").unwrap();
-    diesel::sql_query(sql).get_result::<Count>(&mut db).unwrap().n
+    diesel::sql_query(sql)
+        .get_result::<Count>(&mut db)
+        .unwrap()
+        .n
 }
 fn table_rows(db: &mut Store, kind: &str) -> Vec<Value> {
     db.call(

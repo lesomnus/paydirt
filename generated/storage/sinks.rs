@@ -4438,6 +4438,9 @@ impl<N: server::Server, L: Layers> server::Layer<N> for Application<'_, L> {
 /// the base and layers explicitly, including a stack without a DB Sink.
 /// It mounts the cross-entity ResourceService too, whose search reads each
 /// type through this stack.
+/// The search table (`search.json`), which the loop keeping an engine's
+/// index reads rows by; none when nothing declares a search.
+pub const SEARCH_TABLE: Option<&str> = None;
 pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {
     use server::Server;
     let search = None;

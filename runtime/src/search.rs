@@ -154,6 +154,7 @@ impl<'a> Transaction<'a> {
 
     /// The lines of rows a host records (`record_objects`), when their
     /// entity declares a search; a row gone is a line like any other.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn search_recorded(&mut self, e: &Entity, objects: &[Id]) -> Result<()> {
         if self
             .policies
@@ -198,6 +199,42 @@ impl<'a> Transaction<'a> {
     pub fn search_tenant_restored(&mut self, tenant: Id) -> Result<()> {
         self.search_tenant(StaleKind::TenantRestored, tenant)
     }
+
+    /// How a search with an engine may ask it about `e` for this caller
+    /// (payday's docs/guide/search.md §7): `narrowed` when a read of it is
+    /// narrowed by more than the tenants an engine's query says -- an
+    /// account's own reads, the caller's sets, a host's scope rule -- and is
+    /// searched by its List instead; otherwise `tenants`, the tenants the wall
+    /// narrows it to, or null where it narrows by none.
+    pub(crate) fn search_narrowing(&self, e: &Entity) -> Result<Value> {
+        let mut narrowed = match self.scope {
+            Scope::Internal => false,
+            Scope::Account { .. } => true,
+            Scope::Tenant(_) => false,
+            Scope::Granted { sets, .. } => sets.is_some() && self.set_field(e).is_some(),
+        };
+        if !matches!(self.scope, Scope::Internal) {
+            for rule in self.scope_rules {
+                narrowed = narrowed || !rule(&e.name, self.frame)?.is_empty();
+            }
+        }
+        if narrowed {
+            return Ok(serde_json::json!({"narrowed": true}));
+        }
+        let global = self
+            .policies
+            .get(&e.name)
+            .is_some_and(|p| p.entity.get("global").is_some());
+        let tenants = (!global)
+            .then(|| self.scope.tenants())
+            .flatten()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| paydirt::format_id(id))
+                    .collect::<Vec<_>>()
+            });
+        Ok(serde_json::json!({"narrowed": false, "tenants": tenants}))
+    }
 }
 
 /// The rows each line names noted into a call, once each, at the latest
@@ -205,7 +242,10 @@ impl<'a> Transaction<'a> {
 pub(crate) fn noted(lines: &[Stale]) -> Vec<Stale> {
     let mut out: Vec<Stale> = Vec::new();
     for v in lines.iter().filter(|v| v.kind == StaleKind::Row) {
-        match out.iter_mut().find(|w| w.of == v.of && w.object == v.object) {
+        match out
+            .iter_mut()
+            .find(|w| w.of == v.of && w.object == v.object)
+        {
             Some(w) => w.at = w.at.max(v.at),
             None => out.push(v.clone()),
         }
@@ -265,12 +305,19 @@ impl Source {
             .map_err(|f| f.to_string())
     }
 
-    fn entity<'a>(&'a self, store_model: &'a paydirt_model::Model, kind: &str) -> Result<(&'a search::Name, &'a Entity)> {
+    fn entity<'a>(
+        &'a self,
+        store_model: &'a paydirt_model::Model,
+        kind: &str,
+    ) -> Result<(&'a search::Name, &'a Entity)> {
         let name = self
             .names
             .of(kind)
             .ok_or_else(|| Fault::invalid(format!("search: {kind:?} is no type a search finds")))?;
-        Ok((name, store_model.entity(&name.entity).map_err(Fault::internal)?))
+        Ok((
+            name,
+            store_model.entity(&name.entity).map_err(Fault::internal)?,
+        ))
     }
 
     fn rows(
@@ -345,12 +392,7 @@ impl Source {
         })
     }
 
-    fn count_where(
-        tx: &mut Transaction<'_>,
-        e: &Entity,
-        q: Query,
-        where_: &str,
-    ) -> Result<usize> {
+    fn count_where(tx: &mut Transaction<'_>, e: &Entity, q: Query, where_: &str) -> Result<usize> {
         let mut q = q;
         q.sql = format!(
             "SELECT CAST(COUNT(*) AS TEXT) AS value FROM {} r WHERE {where_}",
@@ -476,7 +518,7 @@ impl search::Queue for Source {
             .take(f)
             .chain(again.into_iter().take(a))
             .collect();
-        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out.sort_by_key(|v| v.id);
         Ok(out)
     }
 
@@ -523,8 +565,9 @@ impl search::Queue for Source {
                         sql: String::new(),
                         args: q.args.clone(),
                     };
-                    reset.sql =
-                        format!("UPDATE {table} SET {failed}=0 WHERE {key} IN ({list}) AND {failed}<0");
+                    reset.sql = format!(
+                        "UPDATE {table} SET {failed}=0 WHERE {key} IN ({list}) AND {failed}<0"
+                    );
                     tx.db.exec(reset)?;
                 }
                 let at = q.param(Bind::Text(until.clone()), d);
@@ -586,7 +629,10 @@ impl search::Queue for Source {
                 q,
                 &format!("{not} AND (r.{due} IS NULL OR r.{due}<={now})"),
             )?;
-            let first = |tx: &mut Transaction<'_>, where_: &dyn Fn(&str, &str) -> String, order: &str| -> Result<Option<Value>> {
+            let first = |tx: &mut Transaction<'_>,
+                         where_: &dyn Fn(&str, &str) -> String,
+                         order: &str|
+             -> Result<Option<Value>> {
                 let mut q = Query::default();
                 let (not, now) = base(&mut q);
                 q.sql = format!(
@@ -610,7 +656,8 @@ impl search::Queue for Source {
                 .map(|v| stale_of(&v))
                 .transpose()?;
             }
-            let failing = |not: &str, now: &str| format!("{not} AND r.{due}>{now} AND r.{failed}>0");
+            let failing =
+                |not: &str, now: &str| format!("{not} AND r.{due}>{now} AND r.{failed}>0");
             let mut q = Query::default();
             let (not, now) = base(&mut q);
             out.put_off = Source::count_where(tx, e, q, &failing(&not, &now))?;
@@ -763,7 +810,10 @@ impl search::Rows for Source {
                     // In no tenant.
                     return Ok(None);
                 };
-                Ok(Some(format!("{clause} AND {}", Self::after(tx, e, q, after)?)))
+                Ok(Some(format!(
+                    "{clause} AND {}",
+                    Self::after(tx, e, q, after)?
+                )))
             },
             Some(n),
         )
@@ -773,7 +823,11 @@ impl search::Rows for Source {
         if n == 0 {
             return Ok(Vec::new());
         }
-        self.rows(kind, |tx, e, q| Ok(Some(Self::after(tx, e, q, after)?)), Some(n))
+        self.rows(
+            kind,
+            |tx, e, q| Ok(Some(Self::after(tx, e, q, after)?)),
+            Some(n),
+        )
     }
 
     fn count(&self, kind: &str) -> Said<usize> {

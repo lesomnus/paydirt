@@ -438,7 +438,9 @@ pub fn register_engine(
     if name.is_empty() {
         return Err("search: an engine is registered under a name".into());
     }
-    let mut engines = ENGINES.write().map_err(|_| "search engine registry poisoned")?;
+    let mut engines = ENGINES
+        .write()
+        .map_err(|_| "search engine registry poisoned")?;
     if engines.contains_key(name) {
         return Err(format!("search: {name:?} is registered twice"));
     }

@@ -3,7 +3,7 @@
 //! that does what [`super::Engine`] says, and is told to lie, to fail, or to
 //! wait, so that what is built on an engine can be shown to hold whatever
 //! one answers.
-use super::{engine::*, Degree, Line, Mode, fold, id as id_text};
+use super::{Degree, Line, Mode, engine::*, fold, id as id_text};
 use futures_util::future::BoxFuture;
 use std::{
     collections::BTreeMap,
@@ -484,7 +484,7 @@ impl Engine for Memory {
                     ));
                 }
             }
-            found.sort_by(|a, b| b.1.cmp(&a.1));
+            found.sort_by_key(|f| std::cmp::Reverse(f.1));
             let mut hits = s.invented.clone();
             hits.extend(found.into_iter().map(|(c, _)| c));
             let mut more = false;

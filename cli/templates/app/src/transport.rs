@@ -250,6 +250,8 @@ pub struct Database {
     providers: Option<Arc<providers::Providers>>,
     #[cfg(not(target_arch = "wasm32"))]
     rate: Option<Arc<paydirt_server::Limiter>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    search: Option<Arc<Searched>>,
     capture_origin: bool,
     pub(crate) broker: Option<Arc<dyn Broker>>,
     principals: Arc<HashMap<String, Principal>>,
@@ -300,6 +302,7 @@ impl Database {
         Ok(Self {
             providers: None,
             rate: None,
+            search: None,
             capture_origin,
             principals,
             lock: Default::default(),
@@ -334,6 +337,21 @@ impl Database {
     pub fn with_broker(mut self, broker: Option<Arc<dyn Broker>>) -> Self {
         self.broker = broker;
         self
+    }
+    /// The engine a search asks (payday's docs/guide/search.md §7), and what a
+    /// call wrote indexed before it answers (§14).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_search(mut self, fresh: paydirt::search::Fresh, limits: SearchLimits) -> Self {
+        self.search = Some(Arc::new(Searched {
+            fresh,
+            calls: Arc::new(tokio::sync::Semaphore::new(limits.engine_calls.max(1))),
+            limits,
+        }));
+        self
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn searched(&self) -> Option<&Searched> {
+        self.search.as_deref()
     }
     async fn subscribe(
         &self,
@@ -678,7 +696,7 @@ impl Database {
             db: self.clone(),
             id: Some(id.clone()),
             access:ctx.extensions().get::<access::Attempt>().cloned(),
-            _permit: permit,
+            permit: Some(permit),
         };
         self.send(match origin {
             Some(origin) => Packet::BeginOrigin {
@@ -1028,7 +1046,46 @@ pub struct Guard {
     access:Option<access::Attempt>,
     db: Database,
     id: Option<String>,
-    _permit: async_lock::MutexGuardArc<()>,
+    permit: Option<async_lock::MutexGuardArc<()>>,
+}
+
+/// The bounds of a search with an engine. Each default is payday's, and none
+/// is a deployment's setting: a test sets them to see a bound reached.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+pub struct SearchLimits {
+    /// How long the engine is waited for, every time it is asked in one
+    /// search together.
+    pub engine_timeout: std::time::Duration,
+    /// How many candidates past the limit and one it is first asked for, so
+    /// that a few dropped in the read back are made up for without asking
+    /// it again.
+    pub slack: usize,
+    /// The most candidates one search reads back, over every time it is asked.
+    pub candidates: usize,
+    /// How many calls to it one server waits on at once; a search that finds
+    /// them all taken is Unavailable at once.
+    pub engine_calls: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            engine_timeout: std::time::Duration::from_secs(3),
+            slack: 64,
+            candidates: 1000,
+            engine_calls: 64,
+        }
+    }
+}
+
+/// The engine a deployment names, as its servers ask it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Searched {
+    pub(crate) fresh: paydirt::search::Fresh,
+    pub(crate) calls: Arc<tokio::sync::Semaphore>,
+    pub(crate) limits: SearchLimits,
 }
 impl Guard {
     pub async fn finish(mut self, commit: bool) -> Result<(), ConnectError> {
@@ -1040,18 +1097,58 @@ impl Guard {
             let receipt=settlement["receipt"].clone();
             a.committed(&receipt);receipt
         }else{self.db.send(Packet::Finish{id,commit}).await?};
+        // The rows the call wrote, indexed before it answers once the
+        // connection is free for the next call; never failing the call.
+        #[cfg(not(target_arch = "wasm32"))]
+        let searched = self
+            .db
+            .searched()
+            .map(|_| written(&value))
+            .filter(|v| !v.is_empty())
+            .map(|v| (value["m"].as_str().unwrap_or_default().to_owned(), v));
         if let Some(broker) = &self.db.broker {
             if !value.is_null() {
-                let event = serde_json::from_value(value)
+                let event: paydirt::watch::Event = serde_json::from_value(value)
                     .map_err(|_| ConnectError::internal("invalid commit receipt"))?;
-                // The database has committed. A broker failure cannot roll it back.
-                if let Err(e) = broker.publish(event).await {
+                // A call that only put lines on the search queue changed nothing a
+                // watch sees. The database has committed. A broker failure cannot
+                // roll it back.
+                if !event.changes.is_empty()
+                    && let Err(e) = broker.publish(event).await
+                {
                     eprintln!("watch publication failed: {e}");
                 }
             }
         }
+        // The connection is the next call's before what this one wrote is indexed.
+        drop(self.permit.take());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some((method, lines)), Some(s)) = (searched, self.db.searched()) {
+            s.fresh.after(&method, &lines).await;
+        }
         Ok(())
     }
+}
+
+/// The rows a commit receipt says the call put on the search queue.
+#[cfg(not(target_arch = "wasm32"))]
+fn written(receipt: &Value) -> Vec<paydirt::search::Stale> {
+    receipt["searched"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some(paydirt::search::Stale {
+                id: [0; 16],
+                kind: paydirt::search::StaleKind::Row,
+                of: v["type"].as_str()?.to_owned(),
+                object: paydirt::parse_id(v["id"].as_str()?)?,
+                at: v["at"].as_i64()?,
+                due: 0,
+                failed: 0,
+            })
+        })
+        .collect()
 }
 impl Drop for Guard {
     fn drop(&mut self) {

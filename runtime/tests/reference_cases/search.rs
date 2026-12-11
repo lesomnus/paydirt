@@ -70,8 +70,12 @@ impl Kept {
     }
     fn robot(&mut self, alias: &str) -> Value {
         let tenant = STANDARD.encode(self.tenant);
-        self.walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":alias}))
-            .unwrap()
+        self.walled(
+            "Robot",
+            "Add",
+            json!({"tenant":{"id":tenant},"alias":alias}),
+        )
+        .unwrap()
     }
     fn ungated(&mut self, kind: &str, method: &str, request: Value) -> Value {
         let mut c = call(kind, method, request);
@@ -80,7 +84,12 @@ impl Kept {
         }
         self.db.call(&Scope::Internal, c).unwrap()
     }
-    fn record(&mut self, kind: &str, ids: &[[u8; 16]], erased: bool) -> paydirt_store::Result<usize> {
+    fn record(
+        &mut self,
+        kind: &str,
+        ids: &[[u8; 16]],
+        erased: bool,
+    ) -> paydirt_store::Result<usize> {
         self.db.transaction(&Scope::Internal, |tx| {
             tx.record_objects(&format!("app.{kind}"), ids, "/test/Restore", erased)
         })
@@ -196,21 +205,40 @@ fn every_write_of_a_searched_row_is_a_line() {
             .iter()
             .map(|v| line("robot", v))
             .collect();
-        assert_eq!(rows(&k.took()), want, "AddMany, a line a row, in the order of its rows");
-        k.walled("Robot", "Patch", json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Ada"}))
-            .unwrap();
+        assert_eq!(
+            rows(&k.took()),
+            want,
+            "AddMany, a line a row, in the order of its rows"
+        );
+        k.walled(
+            "Robot",
+            "Patch",
+            json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Ada"}),
+        )
+        .unwrap();
         assert_eq!(rows(&k.took()), [line("robot", &v)], "Patch");
-        k.ungated("Cell", "Add", json!({"tenant":{"id":tenant},"alias":"floor-1"}));
+        k.ungated(
+            "Cell",
+            "Add",
+            json!({"tenant":{"id":tenant},"alias":"floor-1"}),
+        );
         assert!(k.took().is_empty(), "a Cell declares no search");
         let reading = |c: f64| json!({"robot":{"id":v["id"]},"celsius":c});
         let r = k.walled("Reading", "Add", reading(21.0)).unwrap();
         assert_eq!(rows(&k.took()), [line("reading", &r)], "a Reading's Add");
         let rs = k
-            .walled("Reading", "AddMany", json!({"items":[reading(22.0),reading(23.0)]}))
+            .walled(
+                "Reading",
+                "AddMany",
+                json!({"items":[reading(22.0),reading(23.0)]}),
+            )
             .unwrap();
         assert_eq!(
             rows(&k.took()),
-            [line("reading", &rs["items"][0]), line("reading", &rs["items"][1])]
+            [
+                line("reading", &rs["items"][0]),
+                line("reading", &rs["items"][1])
+            ]
         );
         k.walled("Reading", "Erase", json!({"id":r["id"]})).unwrap();
         assert_eq!(
@@ -218,15 +246,27 @@ fn every_write_of_a_searched_row_is_a_line() {
             [line("reading", &r)],
             "an erase that takes the row is a line; what takes it finds the row gone"
         );
-        k.ungated("Tenant", "Patch", json!({"ref":{"id":tenant},"dateUpdatedForce":true,"name":"Acme"}));
+        k.ungated(
+            "Tenant",
+            "Patch",
+            json!({"ref":{"id":tenant},"dateUpdatedForce":true,"name":"Acme"}),
+        );
         assert_eq!(
             rows(&k.took()),
             [format!("tenant {}", paydirt::format_id(&k.tenant).unwrap())],
             "the tenant, searched by an overlay"
         );
         k.walled("Robot", "Erase", json!({"id":v["id"]})).unwrap();
-        assert_eq!(rows(&k.took()), [line("robot", &v)], "an erase that stamps the row is a line");
-        k.ungated("Holder", "Add", json!({"tenant":{"id":tenant},"alias":"ops"}));
+        assert_eq!(
+            rows(&k.took()),
+            [line("robot", &v)],
+            "an erase that stamps the row is a line"
+        );
+        k.ungated(
+            "Holder",
+            "Add",
+            json!({"tenant":{"id":tenant},"alias":"ops"}),
+        );
         assert!(k.took().is_empty(), "a Holder declares no search here");
         let audit = table_rows(&mut k.db, "app.Audit");
         assert!(!audit.is_empty());
@@ -253,7 +293,11 @@ fn a_write_that_is_not_committed_leaves_no_line() {
         .unwrap();
         k.db.handle(Packet::Call {
             id: "rolled".into(),
-            call: call("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"rolled"})),
+            call: call(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"rolled"}),
+            ),
         })
         .unwrap();
         k.db.handle(Packet::Finish {
@@ -272,15 +316,25 @@ fn a_write_that_is_not_committed_leaves_no_line() {
             .walled("Robot", "AddMany", json!({"items":items}))
             .unwrap_err();
         assert_eq!(err.code, "already_exists");
-        assert!(k.took().is_empty(), "the lines of the rows written before it failed");
+        assert!(
+            k.took().is_empty(),
+            "the lines of the rows written before it failed"
+        );
         // Refused by the gate.
-        assert!(k.walled("Tenant", "Add", json!({"alias":"inside"})).is_err());
+        assert!(
+            k.walled("Tenant", "Add", json!({"alias":"inside"}))
+                .is_err()
+        );
         assert!(k.took().is_empty(), "refused by the gate");
         // Refused by the database.
         k.robot("taken");
         k.took();
         let err = k
-            .walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"taken"}))
+            .walled(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"taken"}),
+            )
             .unwrap_err();
         assert_eq!(err.code, "already_exists");
         assert!(k.took().is_empty(), "refused by the database");
@@ -300,7 +354,11 @@ fn a_write_that_is_not_committed_leaves_no_line() {
         let err = invoke(
             &mut refusing,
             &who,
-            call("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"refused"})),
+            call(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"refused"}),
+            ),
         )
         .unwrap_err();
         assert_eq!(err.message, "refused");
@@ -315,22 +373,40 @@ fn record_and_record_erased_are_lines_too() {
         let mut k = kept(f, url);
         let tenant = STANDARD.encode(k.tenant);
         let robot = k.robot("restored");
-        let cell = k.ungated("Cell", "Add", json!({"tenant":{"id":tenant},"alias":"floor-1"}));
+        let cell = k.ungated(
+            "Cell",
+            "Add",
+            json!({"tenant":{"id":tenant},"alias":"floor-1"}),
+        );
         k.took();
         assert_eq!(k.record("Robot", &[id(&robot["id"])], false).unwrap(), 1);
         assert_eq!(k.record("Cell", &[id(&cell["id"])], false).unwrap(), 1);
-        assert_eq!(rows(&k.took()), [line("robot", &robot)], "the robot alone is searched");
+        assert_eq!(
+            rows(&k.took()),
+            [line("robot", &robot)],
+            "the robot alone is searched"
+        );
         let rolled = k.db.transaction(&Scope::Internal, |tx| {
             tx.record_objects("app.Robot", &[id(&robot["id"])], "/test/Restore", false)?;
             Err::<(), _>(paydirt_store::Fault::aborted("rolled back"))
         });
         assert!(rolled.is_err());
-        assert!(k.took().is_empty(), "rolled back with the transaction it was written in");
+        assert!(
+            k.took().is_empty(),
+            "rolled back with the transaction it was written in"
+        );
         sql(&format!(
             "DELETE FROM \"pd_app__Robot\" WHERE \"f1\"=X'{}'",
             hex::encode(id(&robot["id"]))
         )
-        .replace("X'", if url.starts_with("postgres") { "'\\x" } else { "X'" }));
+        .replace(
+            "X'",
+            if url.starts_with("postgres") {
+                "'\\x"
+            } else {
+                "X'"
+            },
+        ));
         assert_eq!(k.record("Robot", &[id(&robot["id"])], true).unwrap(), 1);
         assert_eq!(
             rows(&k.took()),
@@ -352,16 +428,18 @@ fn a_whole_tenant_is_one_line() {
         .unwrap();
         let vs = k.took();
         assert_eq!(vs.len(), 2);
-        for (v, kind) in vs.iter().zip([StaleKind::TenantErased, StaleKind::TenantRestored]) {
+        for (v, kind) in vs
+            .iter()
+            .zip([StaleKind::TenantErased, StaleKind::TenantRestored])
+        {
             assert_eq!(v.kind, kind);
             assert_eq!(v.object, tenant);
             assert!(v.of.is_empty());
         }
         let holder = paydirt::mint(26);
-        let err = k
-            .db
-            .transaction(&Scope::Internal, |tx| tx.search_tenant_erased(holder))
-            .unwrap_err();
+        let err =
+            k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(holder))
+                .unwrap_err();
         assert!(err.message.contains("is no tenant"), "{err}");
         assert!(k.took().is_empty());
     });
@@ -377,7 +455,11 @@ fn no_engine_no_line() {
         let v = invoke(
             &mut db,
             &who,
-            call("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"arm-01"})),
+            call(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"arm-01"}),
+            ),
         )
         .unwrap();
         invoke(
@@ -386,9 +468,32 @@ fn no_engine_no_line() {
             call("Robot", "AddMany", json!({"items":[{"tenant":{"id":tenant},"alias":"arm-02"},{"tenant":{"id":tenant},"alias":"arm-03"}]})),
         )
         .unwrap();
-        invoke(&mut db, &who, call("Robot", "Patch", json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Ada"}))).unwrap();
-        let r = invoke(&mut db, &who, call("Reading", "Add", json!({"robot":{"id":v["id"]},"celsius":21.0}))).unwrap();
-        invoke(&mut db, &who, call("Reading", "Erase", json!({"id":r["id"]}))).unwrap();
+        invoke(
+            &mut db,
+            &who,
+            call(
+                "Robot",
+                "Patch",
+                json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Ada"}),
+            ),
+        )
+        .unwrap();
+        let r = invoke(
+            &mut db,
+            &who,
+            call(
+                "Reading",
+                "Add",
+                json!({"robot":{"id":v["id"]},"celsius":21.0}),
+            ),
+        )
+        .unwrap();
+        invoke(
+            &mut db,
+            &who,
+            call("Reading", "Erase", json!({"id":r["id"]})),
+        )
+        .unwrap();
         db.transaction(&Scope::Internal, |tx| {
             tx.record_objects("app.Robot", &[id(&v["id"])], "/test/Restore", false)?;
             tx.search_tenant_erased(t)?;
@@ -396,7 +501,10 @@ fn no_engine_no_line() {
         })
         .unwrap();
         invoke(&mut db, &who, call("Robot", "Erase", json!({"id":v["id"]}))).unwrap();
-        assert_eq!(count_sql(url, "SELECT COUNT(*) AS n FROM \"pd_app__SearchStale\""), 0);
+        assert_eq!(
+            count_sql(url, "SELECT COUNT(*) AS n FROM \"pd_app__SearchStale\""),
+            0
+        );
     });
 }
 
@@ -418,7 +526,11 @@ fn the_queue_is_taken_oldest_first() {
             .collect();
         ids.sort();
         k.record("Robot", &ids[..11], false).unwrap();
-        k.ungated("Robot", "Patch", json!({"ref":{"id":STANDARD.encode(ids[11])},"dateUpdatedForce":true,"keeper":"Ada"}));
+        k.ungated(
+            "Robot",
+            "Patch",
+            json!({"ref":{"id":STANDARD.encode(ids[11])},"dateUpdatedForce":true,"keeper":"Ada"}),
+        );
         let written: Vec<_> = ids
             .iter()
             .map(|v| format!("robot {}", paydirt::format_id(v).unwrap()))
@@ -435,16 +547,25 @@ fn the_queue_is_taken_oldest_first() {
         }
         let batch = q.due(now, 5).unwrap();
         assert_eq!(batch, all[..5], "the oldest five");
-        assert_eq!(q.due(now, 5).unwrap(), batch, "and the same five, asked again");
+        assert_eq!(
+            q.due(now, 5).unwrap(),
+            batch,
+            "and the same five, asked again"
+        );
         assert!(q.due(now, 0).unwrap().is_empty());
         let later = now + MINUTE;
-        q.put_off(&[all[2].id, all[3].id], later, PutOffFor::Failed).unwrap();
+        q.put_off(&[all[2].id, all[3].id], later, PutOffFor::Failed)
+            .unwrap();
         q.put_off(&[all[3].id], later, PutOffFor::Failed).unwrap();
         q.put_off(&[all[4].id], later, PutOffFor::Second).unwrap();
         let due = q.due(now, 100).unwrap();
         assert_eq!(due, [&all[..2], &all[5..]].concat());
         let due = q.due(later, 3).unwrap();
-        assert_eq!(rows(&due), rows(&all[..3]), "due again, among the rest by key");
+        assert_eq!(
+            rows(&due),
+            rows(&all[..3]),
+            "due again, among the rest by key"
+        );
         assert_eq!(due[2].failed, 1);
         assert_eq!(due[2].due, later);
         let counts = Queue::count(&*q, now).unwrap();
@@ -514,19 +635,29 @@ fn the_queues_clock_is_the_databases() {
         let then = q.now().unwrap();
         assert!(then > now, "it moves: {now}, then {then}");
         let tenant = STANDARD.encode(k.tenant);
-        k.ungated("Robot", "AddMany", json!({"items":[{"tenant":{"id":tenant},"alias":"arm-01"}]}));
+        k.ungated(
+            "Robot",
+            "AddMany",
+            json!({"items":[{"tenant":{"id":tenant},"alias":"arm-01"}]}),
+        );
         let lines = q.due(then + 1_000_000, 10).unwrap();
         assert_eq!(lines.len(), 1);
         let until = then + MINUTE;
         q.put_off(&[lines[0].id], until, PutOffFor::Second).unwrap();
-        assert!(q.due(until - 1, 10).unwrap().is_empty(), "not a microsecond before");
+        assert!(
+            q.due(until - 1, 10).unwrap().is_empty(),
+            "not a microsecond before"
+        );
         let due = q.due(until, 10).unwrap();
         assert_eq!(due.len(), 1, "and at it");
         assert_eq!(due[0].due, until, "held as it was written");
         q.mark().unwrap();
         let last = q.now().unwrap();
         let at = q.marked().unwrap().unwrap();
-        assert!(at >= then && at <= last, "the mark is the database's now: {at}, between {then} and {last}");
+        assert!(
+            at >= then && at <= last,
+            "the mark is the database's now: {at}, between {then} and {last}"
+        );
     });
 }
 
@@ -551,7 +682,12 @@ fn the_queue_gives_half_a_batch_to_each() {
         let four = q.due(later, 4).unwrap();
         assert_eq!(
             rows(&four),
-            rows(&[all[4].clone(), all[5].clone(), all[6].clone(), all[7].clone()]),
+            rows(&[
+                all[4].clone(),
+                all[5].clone(),
+                all[6].clone(),
+                all[7].clone()
+            ]),
             "two due again, earliest first, and two never looked at"
         );
         q.put_off(&[all[6].id, all[7].id, all[8].id], later, PutOffFor::Second)
@@ -559,7 +695,12 @@ fn the_queue_gives_half_a_batch_to_each() {
         let four = q.due(later, 4).unwrap();
         assert_eq!(
             rows(&four),
-            rows(&[all[3].clone(), all[4].clone(), all[5].clone(), all[9].clone()]),
+            rows(&[
+                all[3].clone(),
+                all[4].clone(),
+                all[5].clone(),
+                all[9].clone()
+            ]),
             "one never looked at, and three due again"
         );
     });
@@ -571,16 +712,28 @@ fn index_a_write_reaches_the_engine_in_one_pass() {
         let mut k = kept(f, url);
         let tenant = STANDARD.encode(k.tenant);
         let v = k
-            .walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}))
+            .walled(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}),
+            )
             .unwrap();
         let rid = id(&v["id"]);
         assert_eq!(k.in_queue(url), 1);
         assert!(k.e.doc("robot", rid).is_none(), "nothing before the pass");
         assert_eq!(run(k.x.pass()).unwrap(), 1);
         let d = k.e.doc("robot", rid).unwrap();
-        assert_eq!(texts(&d), ["arm-01", "ada"], "the keeper, who is a person, is found by name");
+        assert_eq!(
+            texts(&d),
+            ["arm-01", "ada"],
+            "the keeper, who is a person, is found by name"
+        );
         assert_eq!(d.tenant, k.tenant);
-        assert_eq!(d.version, micros(&v["dateUpdated"]), "the row's own version");
+        assert_eq!(
+            d.version,
+            micros(&v["dateUpdated"]),
+            "the row's own version"
+        );
         assert_eq!(k.in_queue(url), 0);
         k.e.reset();
         assert_eq!(run(k.x.pass()).unwrap(), 0);
@@ -596,7 +749,11 @@ fn index_every_write_path_ends_in_the_right_document() {
         let tenant = STANDARD.encode(k.tenant);
         let has = |e: &Memory, kind: &str, id: [u8; 16]| e.doc(kind, id).map(|d| texts(&d));
         let r = k
-            .walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}))
+            .walled(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}),
+            )
             .unwrap();
         let rid = id(&r["id"]);
         let many = k
@@ -607,9 +764,18 @@ fn index_every_write_path_ends_in_the_right_document() {
         for v in many["items"].as_array().unwrap() {
             assert!(has(&k.e, "robot", id(&v["id"])).is_some(), "AddMany");
         }
-        k.walled("Robot", "Patch", json!({"ref":{"id":r["id"]},"dateUpdatedForce":true,"keeper":""})).unwrap();
+        k.walled(
+            "Robot",
+            "Patch",
+            json!({"ref":{"id":r["id"]},"dateUpdatedForce":true,"keeper":""}),
+        )
+        .unwrap();
         run(drain(&k.x));
-        assert_eq!(has(&k.e, "robot", rid).unwrap(), ["arm-01"], "Patch: the cleared keeper has no line");
+        assert_eq!(
+            has(&k.e, "robot", rid).unwrap(),
+            ["arm-01"],
+            "Patch: the cleared keeper has no line"
+        );
         k.walled("Robot", "Apply", json!({"ref":{"id":r["id"]},"patch":{"messageType":"app.Robot","delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"number":4}}}]},"assign":{"value":{"s":"arm-11"}}}]}}}))
             .unwrap();
         run(drain(&k.x));
@@ -621,43 +787,88 @@ fn index_every_write_path_ends_in_the_right_document() {
         ));
         k.record("Robot", &[rid], false).unwrap();
         run(drain(&k.x));
-        assert_eq!(has(&k.e, "robot", rid).unwrap(), ["arm-21"], "a host's record");
+        assert_eq!(
+            has(&k.e, "robot", rid).unwrap(),
+            ["arm-21"],
+            "a host's record"
+        );
         k.walled("Robot", "Erase", json!({"id":r["id"]})).unwrap();
         run(drain(&k.x));
         assert!(has(&k.e, "robot", rid).is_none(), "a soft Erase");
         let gone = id(&many["items"][0]["id"]);
-        sql(&format!("DELETE FROM \"pd_app__Robot\" WHERE \"f4\"='arm-02'"));
+        sql("DELETE FROM \"pd_app__Robot\" WHERE \"f4\"='arm-02'");
         k.record("Robot", &[gone], true).unwrap();
         run(drain(&k.x));
-        assert!(has(&k.e, "robot", gone).is_none(), "a host's record of a row gone");
+        assert!(
+            has(&k.e, "robot", gone).is_none(),
+            "a host's record of a row gone"
+        );
         let rd = k
-            .walled("Reading", "Add", json!({"robot":{"id":many["items"][1]["id"]},"celsius":21.0}))
+            .walled(
+                "Reading",
+                "Add",
+                json!({"robot":{"id":many["items"][1]["id"]},"celsius":21.0}),
+            )
             .unwrap();
         run(drain(&k.x));
         assert!(has(&k.e, "reading", id(&rd["id"])).is_some());
-        k.walled("Reading", "Erase", json!({"id":rd["id"]})).unwrap();
+        k.walled("Reading", "Erase", json!({"id":rd["id"]}))
+            .unwrap();
         run(drain(&k.x));
-        assert!(has(&k.e, "reading", id(&rd["id"])).is_none(), "a hard Erase");
-        let j = k.ungated("Joint", "Add", json!({"robot":{"id":many["items"][1]["id"]},"alias":"elbow"}));
+        assert!(
+            has(&k.e, "reading", id(&rd["id"])).is_none(),
+            "a hard Erase"
+        );
+        let j = k.ungated(
+            "Joint",
+            "Add",
+            json!({"robot":{"id":many["items"][1]["id"]},"alias":"elbow"}),
+        );
         let th = k.ungated("Thing", "Add", json!({"alias":"bolt"}));
         let m = k
-            .walled("Machine", "Add", json!({"tenant":{"id":tenant},"alias":"press","model":"PX-1"}))
+            .walled(
+                "Machine",
+                "Add",
+                json!({"tenant":{"id":tenant},"alias":"press","model":"PX-1"}),
+            )
             .unwrap();
-        k.ungated("Tenant", "Patch", json!({"ref":{"id":tenant},"dateUpdatedForce":true,"name":"Acme Works"}));
+        k.ungated(
+            "Tenant",
+            "Patch",
+            json!({"ref":{"id":tenant},"dateUpdatedForce":true,"name":"Acme Works"}),
+        );
         run(drain(&k.x));
         let jd = k.e.doc("joint", id(&j["id"])).unwrap();
         assert_eq!(jd.tenant, k.tenant, "its robot's tenant");
         assert_ne!(jd.version, 0, "versioned when it was read");
         let td = k.e.doc("thing", id(&th["id"])).unwrap();
         assert_eq!(td.tenant, [0; 16]);
-        assert!(has(&k.e, "tenant", k.tenant).unwrap().contains(&"acme works".to_owned()));
-        assert!(has(&k.e, "machine", id(&m["id"])).unwrap().contains(&"px-1".to_owned()));
+        assert!(
+            has(&k.e, "tenant", k.tenant)
+                .unwrap()
+                .contains(&"acme works".to_owned())
+        );
+        assert!(
+            has(&k.e, "machine", id(&m["id"]))
+                .unwrap()
+                .contains(&"px-1".to_owned())
+        );
         k.ungated("Joint", "Erase", json!({"id":j["id"]}));
         k.ungated("Thing", "Erase", json!({"id":th["id"]}));
         run(drain(&k.x));
-        assert!(has(&k.e, "joint", id(&j["id"])).is_none(), "erased softly, with no version");
-        assert!(has(&k.e, "thing", id(&th["id"])).is_none(), "erased softly, in no tenant");
-        assert_ne!(k.in_queue(url), 0, "the removals' lines, put off for their grace");
+        assert!(
+            has(&k.e, "joint", id(&j["id"])).is_none(),
+            "erased softly, with no version"
+        );
+        assert!(
+            has(&k.e, "thing", id(&th["id"])).is_none(),
+            "erased softly, in no tenant"
+        );
+        assert_ne!(
+            k.in_queue(url),
+            0,
+            "the removals' lines, put off for their grace"
+        );
         run(drain(&past_grace(&k.x)));
         assert_eq!(k.in_queue(url), 0);
         assert!(k.e.misuses().is_empty());
@@ -693,7 +904,11 @@ fn index_an_older_read_never_replaces_a_newer_one() {
             let mut k = kept(f, url);
             let tenant = STANDARD.encode(k.tenant);
             let v = k
-                .walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}))
+                .walled(
+                    "Robot",
+                    "Add",
+                    json!({"tenant":{"id":tenant},"alias":"arm-01","keeper":"Ada"}),
+                )
                 .unwrap();
             let (tx, held) = tokio::sync::oneshot::channel();
             let holding = Arc::new(Holding {
@@ -711,8 +926,12 @@ fn index_an_older_read_never_replaces_a_newer_one() {
             let done = rt.spawn(async move { first.pass().await });
             rt.block_on(held).unwrap();
             if then == "patched" {
-                k.walled("Robot", "Patch", json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Grace"}))
-                    .unwrap();
+                k.walled(
+                    "Robot",
+                    "Patch",
+                    json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"keeper":"Grace"}),
+                )
+                .unwrap();
             } else {
                 k.walled("Robot", "Erase", json!({"id":v["id"]})).unwrap();
             }
@@ -724,7 +943,10 @@ fn index_an_older_read_never_replaces_a_newer_one() {
             if then == "patched" {
                 assert_eq!(texts(&d.unwrap()), ["arm-01", "grace"]);
             } else {
-                assert!(d.is_none(), "a put read before the erase does not bring the row back");
+                assert!(
+                    d.is_none(),
+                    "a put read before the erase does not bring the row back"
+                );
             }
         });
     }
@@ -735,7 +957,11 @@ fn index_an_older_read_never_replaces_a_newer_one() {
         let mut ids = Vec::new();
         for i in 0..30 {
             let v = k
-                .walled("Robot", "Add", json!({"tenant":{"id":tenant},"alias":format!("arm-{i:02}")}))
+                .walled(
+                    "Robot",
+                    "Add",
+                    json!({"tenant":{"id":tenant},"alias":format!("arm-{i:02}")}),
+                )
                 .unwrap();
             ids.push(id(&v["id"]));
             if i % 3 == 0 {
@@ -807,7 +1033,10 @@ fn index_while_the_engine_is_down() {
         k.e.heal();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while k.in_queue(url) != 0 {
-            assert!(std::time::Instant::now() < deadline, "the lines were never taken");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the lines were never taken"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
         let q = search::Query {
@@ -834,9 +1063,17 @@ fn index_a_whole_tenant() {
     backends(|f, url, _| {
         let mut k = kept(f, url);
         let theirs = paydirt::mint(1);
-        k.ungated("Tenant", "Add", json!({"id":STANDARD.encode(theirs),"alias":"other"}));
+        k.ungated(
+            "Tenant",
+            "Add",
+            json!({"id":STANDARD.encode(theirs),"alias":"other"}),
+        );
         for (i, t) in [k.tenant, theirs, k.tenant, theirs].into_iter().enumerate() {
-            k.ungated("Robot", "Add", json!({"tenant":{"id":STANDARD.encode(t)},"alias":format!("arm-{i}")}));
+            k.ungated(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":STANDARD.encode(t)},"alias":format!("arm-{i}")}),
+            );
         }
         run(drain(&k.x));
         let in_ = |e: &Memory, t: [u8; 16]| e.docs().iter().filter(|d| d.tenant == t).count();
@@ -854,15 +1091,22 @@ fn index_a_whole_tenant() {
         }
         let mut cannot = k.x.clone();
         cannot.engine = Arc::new(Cannot(k.e.clone()));
-        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(theirs)).unwrap();
+        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(theirs))
+            .unwrap();
         run(drain(&cannot));
-        assert_eq!(in_(&k.e, theirs), 3, "an engine that can neither remove a tenant nor reindex: its documents stay");
+        assert_eq!(
+            in_(&k.e, theirs),
+            3,
+            "an engine that can neither remove a tenant nor reindex: its documents stay"
+        );
         assert_eq!(k.in_queue(url), 1, "and the line is put off in the queue");
-        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(theirs)).unwrap();
+        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(theirs))
+            .unwrap();
         run(drain(&k.x));
         assert_eq!(in_(&k.e, theirs), 0);
         assert_eq!(in_(&k.e, k.tenant), mine, "another tenant's are kept");
-        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_restored(theirs)).unwrap();
+        k.db.transaction(&Scope::Internal, |tx| tx.search_tenant_restored(theirs))
+            .unwrap();
         run(drain(&k.x));
         assert_eq!(in_(&k.e, theirs), 3, "every row of it again");
     });
@@ -877,10 +1121,21 @@ fn index_versions() {
         x.now = Some(Arc::new(move || clock));
         let v = k.robot("arm-01");
         let rid = id(&v["id"]);
-        let j = k.ungated("Joint", "Add", json!({"robot":{"id":v["id"]},"alias":"elbow"}));
+        let j = k.ungated(
+            "Joint",
+            "Add",
+            json!({"robot":{"id":v["id"]},"alias":"elbow"}),
+        );
         run(drain(&x));
-        assert_eq!(k.e.doc("robot", rid).unwrap().version, micros(&v["dateUpdated"]));
-        assert_eq!(k.e.doc("joint", id(&j["id"])).unwrap().version, clock, "no version: when it was read");
+        assert_eq!(
+            k.e.doc("robot", rid).unwrap().version,
+            micros(&v["dateUpdated"])
+        );
+        assert_eq!(
+            k.e.doc("joint", id(&j["id"])).unwrap().version,
+            clock,
+            "no version: when it was read"
+        );
         k.walled("Robot", "Erase", json!({"id":v["id"]})).unwrap();
         let erased = k.source.read("robot", &[rid]).unwrap().remove(0);
         assert_ne!(erased.erased, 0);
@@ -889,7 +1144,10 @@ fn index_versions() {
         let ops = k.e.ops();
         assert_eq!(ops.len(), 1);
         assert!(ops[0].remove);
-        assert!(ops[0].doc.version > erased.doc.version, "past the row's last version");
+        assert!(
+            ops[0].doc.version > erased.doc.version,
+            "past the row's last version"
+        );
         assert!(ops[0].doc.version > erased.erased);
         sql(&format!(
             "UPDATE \"pd_app__Robot\" SET \"f14\"=NULL, \"f13\"='{}' WHERE \"f4\"='arm-01'",
@@ -897,14 +1155,20 @@ fn index_versions() {
         ));
         k.record("Robot", &[rid], false).unwrap();
         run(drain(&x));
-        assert!(k.e.doc("robot", rid).is_none(), "put back at an older version than its removal");
+        assert!(
+            k.e.doc("robot", rid).is_none(),
+            "put back at an older version than its removal"
+        );
         sql(&format!(
             "UPDATE \"pd_app__Robot\" SET \"f13\"='{}' WHERE \"f4\"='arm-01'",
             stamp(ops[0].doc.version + 1_000_000)
         ));
         k.record("Robot", &[rid], false).unwrap();
         run(drain(&x));
-        assert!(k.e.doc("robot", rid).is_some(), "put back with a version past its removal");
+        assert!(
+            k.e.doc("robot", rid).is_some(),
+            "put back with a version past its removal"
+        );
     });
 }
 
@@ -931,19 +1195,31 @@ fn index_made_again_from_the_rows_answers_as_before() {
             ids.push(("thing".into(), r.doc.id));
         }
         for (kind, v) in &ids {
-            let entity = if kind == "thing" { "shared.Thing".to_owned() } else { format!("app.{}", heck_case(kind)) };
-            k.db.transaction(&Scope::Internal, |tx| tx.record_objects(&entity, &[*v], "/test/Reindex", false))
-                .unwrap();
+            let entity = if kind == "thing" {
+                "shared.Thing".to_owned()
+            } else {
+                format!("app.{}", heck_case(kind))
+            };
+            k.db.transaction(&Scope::Internal, |tx| {
+                tx.record_objects(&entity, &[*v], "/test/Reindex", false)
+            })
+            .unwrap();
         }
         run(drain(&k.x));
-        let strip = |ds: Vec<search::Doc>| -> Vec<_> { ds.into_iter().map(|d| (d.kind, d.id, d.tenant, d.lines)).collect() };
+        let strip = |ds: Vec<search::Doc>| -> Vec<_> {
+            ds.into_iter()
+                .map(|d| (d.kind, d.id, d.tenant, d.lines))
+                .collect()
+        };
         assert_eq!(strip(k.e.docs()), strip(before));
     });
 }
 
 fn heck_case(kind: &str) -> String {
     let mut c = kind.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 #[test]
@@ -970,7 +1246,10 @@ fn index_a_row_put_back_under_a_loop_whose_clock_runs_ahead_is_found() {
         ));
         k.record("Robot", &[rid], false).unwrap();
         run(drain(&x));
-        assert!(k.e.doc("robot", rid).is_some(), "restored after the removal was written, stamped anew");
+        assert!(
+            k.e.doc("robot", rid).is_some(),
+            "restored after the removal was written, stamped anew"
+        );
     });
 }
 
@@ -979,7 +1258,11 @@ fn reindex_a_put_on_its_way_across_begin_is_removed() {
     backends(|f, url, sql| {
         let mut k = kept(f, url);
         let tenant = STANDARD.encode(k.tenant);
-        let v = k.ungated("Robot", "Add", json!({"tenant":{"id":tenant},"alias":"zz-gone","keeper":"Ada Lovelace"}));
+        let v = k.ungated(
+            "Robot",
+            "Add",
+            json!({"tenant":{"id":tenant},"alias":"zz-gone","keeper":"Ada Lovelace"}),
+        );
         let rid = id(&v["id"]);
         run(drain(&k.x));
         k.record("Robot", &[rid], false).unwrap();
@@ -1011,7 +1294,11 @@ fn reindex_a_put_on_its_way_across_begin_is_removed() {
             let mut n = calls.lock().unwrap();
             *n += 1;
             // The first is the begin.
-            let into = if *n == 2 { into2.lock().unwrap().take() } else { None };
+            let into = if *n == 2 {
+                into2.lock().unwrap().take()
+            } else {
+                None
+            };
             drop(n);
             let go = go2.clone();
             Box::pin(async move {
@@ -1030,11 +1317,20 @@ fn reindex_a_put_on_its_way_across_begin_is_removed() {
         go.notify_one();
         rt.block_on(re).unwrap().unwrap();
         k.e.on_fill().heal();
-        assert!(k.e.doc("robot", rid).is_some(), "swapped in with the late put");
+        assert!(
+            k.e.doc("robot", rid).is_some(),
+            "swapped in with the late put"
+        );
         run(drain(&k.x));
-        assert!(k.e.doc("robot", rid).is_some(), "nothing is due within the grace");
+        assert!(
+            k.e.doc("robot", rid).is_some(),
+            "nothing is due within the grace"
+        );
         run(drain(&past_grace(&k.x)));
-        assert!(k.e.doc("robot", rid).is_none(), "a row erased hard has no document");
+        assert!(
+            k.e.doc("robot", rid).is_none(),
+            "a row erased hard has no document"
+        );
         assert_eq!(k.in_queue(url), 0);
     });
 }
@@ -1055,7 +1351,10 @@ fn index_the_mark_is_one_line_at_one_key() {
         assert_eq!(k.in_queue(url), 1);
         let at = q.marked().unwrap().unwrap();
         assert!(at >= before && at <= after);
-        assert!(q.due(after + MINUTE, 10).unwrap().is_empty(), "the mark is never a line due");
+        assert!(
+            q.due(after + MINUTE, 10).unwrap().is_empty(),
+            "the mark is never a line due"
+        );
         assert!(!q.unmark(at - 1).unwrap(), "moved since");
         assert!(q.unmark(at).unwrap());
         assert_eq!(k.in_queue(url), 0);
@@ -1084,11 +1383,26 @@ fn index_an_engine_named_again_makes_what_it_missed() {
         let mut off = open(f, url, false);
         k.source.mark().unwrap();
         sql("DELETE FROM \"pd_app__Robot\" WHERE \"f4\"='zz-forgotten'");
-        off.transaction(&Scope::Internal, |tx| tx.record_objects("app.Robot", &[gone], "/test/Forget", true))
-            .unwrap();
+        off.transaction(&Scope::Internal, |tx| {
+            tx.record_objects("app.Robot", &[gone], "/test/Forget", true)
+        })
+        .unwrap();
         let who = frame(k.tenant, k.actor, &[k.tenant], "");
-        let new = invoke(&mut off, &who, call("Robot", "Add", json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":"zz-new"}))).unwrap();
-        assert_eq!(k.in_queue(url), 1, "the one line saying a server runs with no engine, and none for what it wrote");
+        let new = invoke(
+            &mut off,
+            &who,
+            call(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":"zz-new"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            k.in_queue(url),
+            1,
+            "the one line saying a server runs with no engine, and none for what it wrote"
+        );
         // Named again, minutes after the last such server said it runs.
         let x = ahead(&k.x, 4 * MINUTE);
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1108,8 +1422,14 @@ fn index_an_engine_named_again_makes_what_it_missed() {
         rt.block_on(spun).unwrap().unwrap();
         assert!(k.e.begun() > begun, "made again");
         assert_eq!(k.in_queue(url), 0, "and the line taken out");
-        assert!(k.e.doc("robot", gone).is_none(), "a person forgotten while no engine was named is not in the index");
-        assert!(k.e.doc("robot", id(&new["id"])).is_some(), "a row written while no engine was named is found");
+        assert!(
+            k.e.doc("robot", gone).is_none(),
+            "a person forgotten while no engine was named is not in the index"
+        );
+        assert!(
+            k.e.doc("robot", id(&new["id"])).is_some(),
+            "a row written while no engine was named is found"
+        );
     });
 }
 
@@ -1140,9 +1460,17 @@ fn index_a_rolling_deploy_to_no_engine_keeps_the_mark() {
         spin(k.x.clone());
         assert_eq!(k.in_queue(url), 1, "the loop leaves the line");
         assert_eq!(k.e.begun(), begun, "and makes nothing for it");
-        assert_ne!(k.x.behind().unwrap().unkept, 0, "and the line is there to say so");
+        assert_ne!(
+            k.x.behind().unwrap().unkept,
+            0,
+            "and the line is there to say so"
+        );
         spin(ahead(&k.x, 4 * MINUTE));
-        assert_eq!(k.e.begun(), begun + 1, "made again once, when the last replica with no engine was gone a few minutes");
+        assert_eq!(
+            k.e.begun(),
+            begun + 1,
+            "made again once, when the last replica with no engine was gone a few minutes"
+        );
         assert_eq!(k.in_queue(url), 0);
     });
 }

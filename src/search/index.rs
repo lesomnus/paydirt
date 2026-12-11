@@ -568,7 +568,10 @@ impl Indexer {
             );
         } else if s.behind {
             s.behind = false;
-            self.say(Level::Info, "search: the index has caught up with the database");
+            self.say(
+                Level::Info,
+                "search: the index has caught up with the database",
+            );
         }
         if c.put_off == 0 {
             return;
@@ -622,7 +625,12 @@ impl Indexer {
     async fn turn(&self) -> (Passed, Result<(), String>) {
         let now = match self.queue.now() {
             Ok(v) => v,
-            Err(e) => return (Passed::default(), Err(format!("search: the queue's clock: {e}"))),
+            Err(e) => {
+                return (
+                    Passed::default(),
+                    Err(format!("search: the queue's clock: {e}")),
+                );
+            }
         };
         let lines = match self.queue.due(now, self.batch()) {
             Ok(v) => v,
@@ -1008,12 +1016,15 @@ impl Indexer {
             let mut after = [0; 16];
             loop {
                 let read = self.now();
-                let rows = self.rows.tenant(&kind, v.object, after, CHUNK).map_err(|e| {
-                    format!(
-                        "search: read the rows of {kind} in tenant {}: {e}",
-                        uuid(&v.object)
-                    )
-                })?;
+                let rows = self
+                    .rows
+                    .tenant(&kind, v.object, after, CHUNK)
+                    .map_err(|e| {
+                        format!(
+                            "search: read the rows of {kind} in tenant {}: {e}",
+                            uuid(&v.object)
+                        )
+                    })?;
                 let now = self.now();
                 let n = rows.len();
                 let last = rows.last().map(|r| r.doc.id);
@@ -1038,11 +1049,7 @@ impl Indexer {
     }
 
     async fn hold(&self) -> Result<(tokio::sync::SemaphorePermit<'_>, Option<Held>), String> {
-        let permit = self
-            .reindexing
-            .acquire()
-            .await
-            .map_err(|e| e.to_string())?;
+        let permit = self.reindexing.acquire().await.map_err(|e| e.to_string())?;
         let Some(lease) = &self.lease else {
             return Ok((permit, None));
         };
@@ -1239,9 +1246,7 @@ impl Indexer {
                 }
                 Err(Error::NoIndex) => {}
                 Err(e) => {
-                    return Err(format!(
-                        "search: how many documents the engine holds: {e}"
-                    ));
+                    return Err(format!("search: how many documents the engine holds: {e}"));
                 }
             }
         }
@@ -1340,7 +1345,12 @@ pub async fn unkept(queue: Arc<dyn Queue>, log: Log, stop: impl Future<Output = 
         match queue.mark() {
             Err(e) if !failing => {
                 failing = true;
-                log(Level::Warn, &format!("search: could not say on the queue that this server runs with no engine; a loop with an engine may take it that none does: {e}"));
+                log(
+                    Level::Warn,
+                    &format!(
+                        "search: could not say on the queue that this server runs with no engine; a loop with an engine may take it that none does: {e}"
+                    ),
+                );
             }
             Ok(()) if failing => {
                 failing = false;
