@@ -45,7 +45,9 @@ jobs:
             scripts
             deploy/opensearch
       - name: Hold the engine in memory and the OpenSearch adapter to the search contract
-        run: upstream-go/scripts/with-opensearch.sh cargo test --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p paydirt --features search-index,search-opensearch --lib search::
+        run: |
+          upstream-go/scripts/with-opensearch.sh cargo test --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" \
+            -p paydirt --features search-index,search-opensearch --lib search::
       - run: cargo build --locked -p paydirt-robot --features native-server --bin robot-server
       - name: Build service and storage workers
         run: |
