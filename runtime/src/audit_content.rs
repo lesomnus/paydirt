@@ -4,7 +4,17 @@ use buffa_reflect::{DescriptorPool, DynamicMessage, MapKey, Value as Proto};
 use paydirt_model::Entity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+/// The schema of the recorded patch. An app's own descriptors hold it only when one of its entities has an
+/// Apply, so the recorder brings it (`buf build buf.build/patch/patch --as-file-descriptor-set
+/// --exclude-source-info`, at the commit `buf.lock` names).
+static PATCH: LazyLock<DescriptorPool> = LazyLock::new(|| {
+    DescriptorPool::decode(include_bytes!("descriptors/patch.binpb")).expect("the patch schema")
+});
 
 #[derive(Clone, Copy, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -184,13 +194,15 @@ fn literal(v: &Proto) -> Value {
         }
     }
 }
+fn message(pool: &DescriptorPool, name: &str, doc: Value) -> Result<DynamicMessage> {
+    let desc = pool
+        .get_message_by_name(name)
+        .ok_or_else(|| Fault::internal(format!("missing {name}")))?;
+    DynamicMessage::deserialize(desc, doc).map_err(|e| Fault::internal(e.to_string()))
+}
 impl Recorder {
     pub(crate) fn message(&self, name: &str, doc: Value) -> Result<DynamicMessage> {
-        let desc = self
-            .pool
-            .get_message_by_name(name)
-            .ok_or_else(|| Fault::internal(format!("missing {name}")))?;
-        DynamicMessage::deserialize(desc, doc).map_err(|e| Fault::internal(e.to_string()))
+        message(&self.pool, name, doc)
     }
     /// Clear annotations before snapshot or nested patch literals are encoded.
     fn redact(&self, msg: &mut DynamicMessage) {
@@ -286,7 +298,7 @@ impl Recorder {
         }
         if !entries.is_empty() {
             let doc = json!({"messageType":e.name,"delta":{"entries":entries}});
-            audit["patch"] = value::encoded(&self.message("patch.Patch", doc)?.encode_to_vec());
+            audit["patch"] = value::encoded(&message(&PATCH, "patch.Patch", doc)?.encode_to_vec());
         }
         Ok(())
     }
