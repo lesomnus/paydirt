@@ -189,6 +189,23 @@ impl Transaction<'_> {
             None => err,
         })
     }
+    /// The key of the tenant whose alias is `alias`, read outside any wall:
+    /// `null` for an alias of no tenant, an erased one among them.
+    pub(crate) fn tenant_by_alias(&mut self, alias: &str) -> Result<Value> {
+        let name = self
+            .policies
+            .iter()
+            .find(|(_, p)| p.entity.get("tenant").is_some())
+            .map(|(n, _)| n.clone())
+            .ok_or_else(|| Fault::internal("the schema has no tenant entity"))?;
+        let e = self.model.entity(&name).map_err(Fault::internal)?;
+        let key = e.key().map_err(Fault::internal)?.json.clone();
+        match self.lookup(e, &serde_json::json!({ "alias": alias }), false) {
+            Ok(row) => Ok(row[&key].clone()),
+            Err(f) if f.code == "not_found" => Ok(Value::Null),
+            Err(f) => Err(f),
+        }
+    }
     pub(crate) fn object_tenant(&mut self, e: &Entity, row: &Value) -> Result<Value> {
         let p = &self.policies[&e.name].entity;
         if p.get("tenant").is_some() {

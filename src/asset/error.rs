@@ -40,6 +40,7 @@ pub struct Error {
     pub violations: Vec<Violation>,
     cause: Option<Arc<dyn std::error::Error + Send + Sync>>,
     too_large: bool,
+    unclaimable: bool,
     connect: Option<Box<ConnectError>>,
 }
 
@@ -69,6 +70,7 @@ impl Error {
             violations: Vec::new(),
             cause: None,
             too_large: false,
+            unclaimable: false,
             connect: None,
         }
     }
@@ -115,13 +117,25 @@ impl Error {
         self.too_large
     }
 
+    /// A digest neither the namespace nor the store's pool holds (payday's
+    /// `errUnclaimable`): what an ask is answered with an upload for.
+    pub(crate) fn is_unclaimable(&self) -> bool {
+        self.unclaimable
+    }
+
     /// The store's own error, which is not quoted: a directory store's names
     /// the path it failed on, and an S3 store's the bucket.
     pub fn cause(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
         self.cause.as_deref()
     }
 
+    /// The Connect error a caller is answered with. A store's failure is
+    /// said on the log here, its cause with it, and the caller reads only
+    /// that it failed.
     pub fn into_connect(self) -> ConnectError {
+        if let Some(cause) = &self.cause {
+            log(&format!("asset: the file store failed: {cause}"));
+        }
         if let Some(err) = self.connect {
             return *err;
         }
@@ -172,7 +186,6 @@ fn bad_request(violations: &[Violation]) -> ErrorDetail {
 /// The store failed: Internal, in words of its own, with the store's error
 /// kept for the log the server writes it to.
 pub(crate) fn failed(err: flob::Error) -> Error {
-    eprintln!("asset: the file store failed: {err}");
     Error {
         cause: Some(Arc::new(err)),
         ..Error::new(
@@ -186,6 +199,7 @@ pub(crate) fn failed(err: flob::Error) -> Error {
 /// holds: FailedPrecondition, the request well written and naming nothing.
 pub(crate) fn unclaimable() -> Error {
     Error {
+        unclaimable: true,
         violations: vec![Violation::new(
             "ref.digest",
             "nothing was uploaded under this digest",
@@ -252,4 +266,22 @@ fn join(field: &str, sub: &str) -> String {
     } else {
         format!("{field}.{sub}")
     }
+}
+
+/// Says `line` on the server's log: standard error, where the server's own
+/// lines go. A test reads what was said with [said].
+pub(crate) fn log(line: &str) {
+    eprintln!("{line}");
+    #[cfg(test)]
+    SAID.lock().unwrap().push(line.to_owned());
+}
+
+#[cfg(test)]
+static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Every line [log] said, in this process: a test looks for a cause of its
+/// own making, which no other test says.
+#[cfg(test)]
+pub(crate) fn said() -> String {
+    SAID.lock().unwrap().join("\n")
 }

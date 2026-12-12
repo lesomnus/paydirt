@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 /// The stores every behaviour is tried on: memory, and a directory, which is
 /// what a deployment configures.
-async fn each_stores<F, Fut>(f: F)
+pub(super) async fn each_stores<F, Fut>(f: F)
 where
     F: Fn(Arc<dyn Stores>, Option<std::path::PathBuf>) -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -19,7 +19,7 @@ where
     let _ = std::fs::remove_dir_all(dir);
 }
 
-fn temp_dir() -> std::path::PathBuf {
+pub(super) fn temp_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "paydirt-asset-{}",
         crate::format_id(&crate::mint(1)).unwrap()
@@ -28,19 +28,19 @@ fn temp_dir() -> std::path::PathBuf {
     dir
 }
 
-fn new_store(stores: Arc<dyn Stores>, o: Options) -> Store {
+pub(super) fn new_store(stores: Arc<dyn Stores>, o: Options) -> Store {
     Store::new(stores, o).unwrap()
 }
 
-fn new_tenant() -> Tenant {
+pub(super) fn new_tenant() -> Tenant {
     crate::mint(1)
 }
 
-fn digest_of(b: &[u8]) -> String {
+pub(super) fn digest_of(b: &[u8]) -> String {
     flob::Digest::from_bytes(b).into_string()
 }
 
-async fn upload(s: &Store, tenant: &Tenant, b: &[u8]) -> String {
+pub(super) async fn upload(s: &Store, tenant: &Tenant, b: &[u8]) -> String {
     let (a, _) = s
         .upload(tenant, &mut Cursor::new(b.to_vec()))
         .await
@@ -48,7 +48,7 @@ async fn upload(s: &Store, tenant: &Tenant, b: &[u8]) -> String {
     a.reference().unwrap().digest.clone()
 }
 
-fn reference(digest: &str, size: i64) -> Asset {
+pub(super) fn reference(digest: &str, size: i64) -> Asset {
     Asset {
         body: Some(Body::Ref(Ref {
             digest: digest.into(),
@@ -67,7 +67,7 @@ fn embedded(b: &[u8]) -> Asset {
 }
 
 /// What Open answers for `digest` of `tenant`, whole.
-async fn read(s: &Store, tenant: &Tenant, digest: &str) -> Result<Vec<u8>, Error> {
+pub(super) async fn read(s: &Store, tenant: &Tenant, digest: &str) -> Result<Vec<u8>, Error> {
     let (mut r, size, _) = s.open(tenant, digest).await?;
     let mut b = Vec::new();
     r.read_to_end(&mut b).await.unwrap();
@@ -110,7 +110,7 @@ impl Stores for Unlinked {
 }
 
 /// A store with the five methods of one and nothing else.
-struct Plain(Arc<dyn flob::Store>);
+pub(super) struct Plain(pub(super) Arc<dyn flob::Store>);
 impl flob::Store for Plain {
     fn add<'a>(
         &'a self,
@@ -141,14 +141,14 @@ impl flob::Store for Plain {
 }
 
 /// Stores whose every look fails, in words a caller must not see.
-struct Broken(MemStores);
+pub(super) struct Broken(pub(super) MemStores);
 impl Stores for Broken {
     fn store(&self, id: &str) -> Arc<dyn flob::Store> {
         Arc::new(BrokenStore(self.0.store(id)))
     }
 }
 struct BrokenStore(Arc<dyn flob::Store>);
-const SECRET: &str = "stat /srv/secret/repos/x: permission denied";
+pub(super) const SECRET: &str = "stat /srv/secret/repos/x: permission denied";
 impl flob::Store for BrokenStore {
     fn add<'a>(
         &'a self,

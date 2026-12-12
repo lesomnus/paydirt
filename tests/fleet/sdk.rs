@@ -1,4 +1,9 @@
 //! Pinned SDK test server. Only this localhost fixture accepts Payday's Plain sign-in form.
+//!
+//! It prints its Connect address and then its HTTP address, where a page signs
+//! in (`/session`) and uploads and downloads files (`/assets/`), as payday's
+//! `internal/apptest/testsrv` does: files in memory, a megabyte at most. The
+//! database is SQLite unless `PAYDIRT_SDK_DSN` names a PostgreSQL one.
 use axum::{
     Json, Router,
     extract::State,
@@ -7,9 +12,11 @@ use axum::{
     routing::get,
 };
 use fleet::{
-    router,
+    serve,
+    storage::asset_routes,
     transport::{Database, MODEL, POLICIES, error},
 };
+use paydirt::asset::{Options, flob};
 use paydirt_store::{Store, auth::Sessions};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -68,7 +75,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("sdk.db");
-    let url = path.to_str().unwrap();
+    let dsn = std::env::var("PAYDIRT_SDK_DSN").ok();
+    let url = dsn.as_deref().unwrap_or(path.to_str().unwrap());
     let t = paydirt::mint(1);
     let tenant = STANDARD.encode(t);
     let mut rows = vec![("app.Tenant".into(), json!({"id":tenant,"alias":"acme"}))];
@@ -89,8 +97,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         holders: Arc::new(holders),
     };
     let sessions = issuer.sessions.clone();
+    let files = paydirt::asset::Store::new(
+        Arc::new(flob::MemStores::new()),
+        Options {
+            upload_limit: 1 << 20,
+            ..Default::default()
+        },
+    )?;
     let db = Database::open(url, &principals.to_string())?
         .allow_general_writes(true)
+        .with_assets(Some(Arc::new(files)))
         .with_resolver(move |ctx| {
             let h = ctx.headers();
             if let Some(key) = cookie(h) {
@@ -111,9 +127,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let http = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let rpc = connectrpc::Server::bind("127.0.0.1:0").await?;
     println!("{}\n{}", rpc.local_addr()?, http.local_addr()?);
-    let app = Router::new()
+    let (routes, files) = serve(db, "sdk".into());
+    let mut app = Router::new()
         .route("/session", get(which).post(signin).delete(end))
         .with_state(issuer);
-    tokio::select! {v=rpc.serve(router(db,"sdk".into()))=>v?,v=axum::serve(http,app)=>v?};
+    if let Some(files) = files {
+        app = app.merge(asset_routes(files));
+    }
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::select! {v=rpc.serve(routes)=>v?,v=axum::serve(http,app)=>v?};
     Ok(())
 }

@@ -32,6 +32,9 @@ serde = {version="1",features=["derive"]}
 # directory, and the Connect error a refusal is answered with.
 flob = { git = "https://github.com/lesomnus/flob.rs", rev = "ba7053183825fcc8cb87a37da4c25ded7e365c6a", default-features = false, features = ["mem", "fs"] }
 connectrpc = { version = "=0.8.2", default-features = false }
+# The file handler's core, of no server (`asset::http`).
+http = "1"
+httpdate = "1"
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 serde_yaml="0.9"

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Run payday's page-side file suite (`internal/apptest/ts/src/files.test.ts`),
+# with the `AssetClient` of the published `@lesomnus/payday` in web/, against
+# payday's own test server and against this repository's (tests/fleet/sdk.rs).
+#
+# The suite is the file contract's, which is newer than the baseline the other
+# suites are pinned to, so it is read from a payday checkout of its own:
+# PAYDIRT_ASSETS_CHECKOUT, at 35f81e3 or later. Its generated descriptors are
+# the checkout's, for both servers. PAYDIRT_SDK_DSN, when set, is a PostgreSQL
+# database each server is started on in turn (emptied before each).
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+ref=${PAYDIRT_ASSETS_CHECKOUT:?set PAYDIRT_ASSETS_CHECKOUT to a payday checkout with the file contract}
+app=${CELL_PROJECT:?set CELL_PROJECT to the generated Fleet application}
+suite="$ref/internal/apptest/ts"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if [[ "${PAYDIRT_SDK_DEPS_READY:-0}" != 1 ]]; then npm ci --prefix "$repo/web" --no-audit --no-fund; fi
+go_server=${PAYDIRT_GO_ASSETS_REFERENCE:-}
+if [[ -z "$go_server" ]]; then
+  go_server="$work/testsrv"
+  pkg=./internal/apptest/testsrv
+  if [[ -n "${PAYDIRT_SDK_DSN:-}" ]]; then
+    # payday's test server is on SQLite in memory; this copy of it is on the
+    # database named, and nothing else of it changes.
+    pkg=./internal/apptest/testsrv-pg
+    trap 'rm -rf "$work" "$ref/internal/apptest/testsrv-pg"' EXIT
+    mkdir -p "$ref/$pkg"
+    python3 - "$ref/internal/apptest/testsrv/main.go" "$ref/$pkg/main.go" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+old = 'Driver: "sqlite3",\n\t\t\tDsn:    "file:/ts.db?vfs=memdb&" + url.Values{"_pragma": {"foreign_keys(1)"}}.Encode(),'
+assert old in s, "payday's test server opens its database another way"
+s = s.replace(old, 'Driver: "pgx",\n\t\t\tDsn:    os.Getenv("PAYDIRT_SDK_DSN"),')
+s = s.replace('import (', 'import (\n\t_ "github.com/lesomnus/payday/config/dbpgx"', 1)
+s += "\n// The SQLite address it no longer builds.\nvar _ = url.Values{}\n"
+open(sys.argv[2], "w").write(s)
+PY
+  fi
+  (cd "$ref" && go build -o "$go_server" "$pkg")
+fi
+if [[ -z "${PAYDIRT_SDK_SERVER:-}" ]]; then
+  mkdir -p "$app/src/bin"
+  cp "$repo/tests/fleet/sdk.rs" "$app/src/bin/sdk.rs"
+  if ! grep -q '^axum=' "$app/Cargo.toml"; then sed -i '/^\[target.*not(target_arch.*dependencies\]/a axum="0.8"\ntempfile="3"' "$app/Cargo.toml"; fi
+  # From the app's directory, so that a Cargo configuration of its own applies.
+  (cd "$app" && cargo build --bin sdk --quiet)
+  target=$(cd "$app" && cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json;print(json.load(sys.stdin)["target_directory"])')
+  PAYDIRT_SDK_SERVER="$target/debug/sdk"
+fi
+mkdir -p "$work/src"
+cp "$suite"/src/{files.test.ts,testsrv.ts} "$work/src/"
+cp -a "$suite/gen" "$work/gen"
+ln -s "$repo/web/node_modules" "$work/node_modules"
+grep -q '"version": "0.1.1[2-9]' "$repo/web/node_modules/@lesomnus/payday/package.json"
+echo 'export default {}' > "$work/vitest.config.ts"
+empty() {
+  [[ -z "${PAYDIRT_SDK_DSN:-}" ]] && return
+  PGOPTIONS='-c client_min_messages=warning' psql -q "$PAYDIRT_SDK_DSN" -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+}
+for binary in "$go_server" "$PAYDIRT_SDK_SERVER"; do
+  empty
+  echo "files.test.ts against $binary"
+  (cd "$work" && PDTEST_TESTSRV="$binary" "$repo/web/node_modules/.bin/vitest" run src/files.test.ts)
+done

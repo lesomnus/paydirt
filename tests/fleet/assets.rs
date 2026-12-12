@@ -4,9 +4,9 @@
 //! in-process: `Robot.manual` one step from its tenant and written by every
 //! write there is, `Pairing.plan` two steps, `Tenant.logo` the tenant's own
 //! and `Holder.portrait` a personal one. A test a test, each named after the
-//! one it ports; the files are put in the store as an upload would put them,
-//! the upload over HTTP being the handler's, which this app does not serve
-//! yet.
+//! one it ports; the files are put in the store as an upload would put them.
+//! The upload and the download over HTTP, through the same gate as a call
+//! (`asset/handler_test.go` with the app's own chain), are at the end.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use connectrpc::{ConnectError, ErrorCode, client::ClientConfig};
 use fleet::{
@@ -15,7 +15,7 @@ use fleet::{
     storage::check_assets,
     transport::{Database, MODEL, POLICIES},
 };
-use paydirt::asset::{self, Asset, Store, flob};
+use paydirt::asset::{self, Asset, Store, flob, handler::Handler};
 use paydirt_store::{Call, Scope};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -47,9 +47,13 @@ fn build() -> Built {
 }
 
 fn build_on(stores: Arc<dyn flob::Stores>) -> Built {
+    build_with(stores, asset::Config::default())
+}
+
+fn build_with(stores: Arc<dyn flob::Stores>, config: asset::Config) -> Built {
     let fixture = paydirt_test::Fixture::new().unwrap();
     let (tenant, other) = (paydirt_test::id(1, 300), paydirt_test::id(1, 301));
-    let assets = asset::Config::default().on(stores).unwrap();
+    let assets = config.on(stores).unwrap();
     let b = Built {
         fixture,
         tenant,
@@ -70,10 +74,11 @@ fn build_on(stores: Arc<dyn flob::Stores>) -> Built {
 impl Built {
     /// A server whose caller sees `tenants`: the member's own tenant alone,
     /// or several.
-    fn serve(&self, tenants: Option<Vec<[u8; 16]>>) -> Served {
+    fn database(&self, tenants: Option<Vec<[u8; 16]>>) -> Database {
         let mut db = Database::from_store(
             self.fixture.store(MODEL, POLICIES).unwrap(),
-            &json!({"member":hex::encode(self.tenant)}).to_string(),
+            &json!({"member":hex::encode(self.tenant),"outsider":hex::encode(self.other)})
+                .to_string(),
         )
         .unwrap()
         .allow_general_writes(true)
@@ -81,6 +86,18 @@ impl Built {
         if let Some(tenants) = tenants {
             db = db.with_tenant_policy(move |_, _| Ok(Some(tenants.clone())));
         }
+        db
+    }
+
+    /// The file handler of a server of the app, behind its gate.
+    fn files(&self, tenants: Option<Vec<[u8; 16]>>) -> Handler {
+        fleet::serve(self.database(tenants), "assets".into())
+            .1
+            .expect("a deployment with a store serves its files")
+    }
+
+    fn serve(&self, tenants: Option<Vec<[u8; 16]>>) -> Served {
+        let db = self.database(tenants);
         let (transport, config) = paydirt_test::client(router(db, "assets".into()));
         let config: ClientConfig = config.with_default_header(
             "authorization",
@@ -673,4 +690,383 @@ fn no_directory_is_no_start() {
         .on(Arc::new(flob::MemStores::new()))
         .unwrap();
     check_assets(Some(&store)).unwrap();
+}
+
+/// `method` at `path` of the app's file handler, as the server hands it a
+/// request from 127.0.0.1, with `headers`; a POST is of
+/// `application/octet-stream` and says its length unless `headers` says
+/// otherwise. The answer's status, headers and body.
+async fn send(
+    h: &Handler,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: paydirt_server::axum::body::Body,
+) -> (http::StatusCode, http::HeaderMap, String) {
+    use paydirt_server::axum::body::to_bytes;
+    let mut r = http::Request::builder().method(method).uri(path);
+    if method == "POST" && !headers.iter().any(|(k, _)| *k == "content-type") {
+        r = r.header("content-type", "application/octet-stream");
+    }
+    for (k, v) in headers {
+        r = r.header(*k, *v);
+    }
+    let mut r = r.body(body).unwrap();
+    r.extensions_mut()
+        .insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+    let res = paydirt_server::assets::serve(h, r).await;
+    let (parts, body) = res.into_parts();
+    let b = to_bytes(body, usize::MAX).await.unwrap();
+    (parts.status, parts.headers, String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `content` with its length said, as a client sends a body it holds.
+fn sized(content: &str) -> paydirt_server::axum::body::Body {
+    paydirt_server::axum::body::Body::from(content.to_owned())
+}
+
+fn nothing() -> paydirt_server::axum::body::Body {
+    paydirt_server::axum::body::Body::empty()
+}
+
+const MEMBER: (&str, &str) = ("authorization", "Bearer member");
+const OUTSIDER: (&str, &str) = ("authorization", "Bearer outsider");
+
+/// What an upload answered, as a client reads it: the digest, and no URL --
+/// a URL is a row's, which a claim writes.
+fn uploaded(body: &str) -> Value {
+    let v: Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    assert!(v["ref"].get("url").is_none(), "{v}");
+    json!({"ref":{"digest":v["ref"]["digest"]}})
+}
+
+fn code_of(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    v["code"].as_str().unwrap().to_owned()
+}
+
+fn id(t: [u8; 16]) -> String {
+    paydirt::format_id(&t).unwrap()
+}
+
+/// TestAFileGoesUpIsToldAndComesDown: the whole of it, round once, through
+/// the app's gate.
+#[tokio::test]
+async fn a_file_goes_up_is_told_and_comes_down() {
+    let b = build();
+    let h = b.files(None);
+    let content = "a file a row refers to";
+    let (status, headers, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    assert_eq!(status, 201, "{body}");
+    let a = uploaded(&body);
+    let digest = a["ref"]["digest"].as_str().unwrap().to_owned();
+    assert_eq!(headers["etag"], format!("\"{digest}\"").as_str());
+
+    // Before a row has it, too: the digest is the access right.
+    let path = format!("/assets/{}/{digest}", id(b.tenant));
+    let (status, _, body) = send(&h, "GET", &path, &[MEMBER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, content);
+
+    // What a write of the app's own does with the request's asset.
+    let kept = b
+        .assets
+        .claim(&b.tenant, Some(&Asset::from_json(&a).unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    let r = kept.reference().unwrap();
+    assert_eq!(r.url, path);
+    assert_eq!(r.size, content.len() as i64);
+
+    let (status, headers, body) = send(&h, "GET", &r.url, &[MEMBER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, content);
+    assert_eq!(headers["content-type"], "application/octet-stream");
+    assert_eq!(headers["content-disposition"], "attachment");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+
+    let (status, headers, body) =
+        send(&h, "GET", &path, &[MEMBER, ("range", "bytes=2-5")], nothing()).await;
+    assert_eq!(status, 206);
+    assert_eq!(body, "file");
+
+    let etag = headers["etag"].to_str().unwrap().to_owned();
+    let (status, _, body) =
+        send(&h, "GET", &path, &[MEMBER, ("if-none-match", &etag)], nothing()).await;
+    assert_eq!(status, 304);
+    assert!(body.is_empty());
+
+    let (status, headers, body) = send(&h, "HEAD", &path, &[MEMBER], nothing()).await;
+    assert_eq!(status, 200);
+    assert!(body.is_empty());
+    assert_eq!(headers["content-length"], content.len().to_string().as_str());
+}
+
+/// TestAFileIsForWhoeverKnowsItsDigest: no credential is nobody, whom the gate
+/// refuses -- before a name in the path is looked up, `_` being the caller's,
+/// whom only the gate knows; anybody it admits downloads a file by its
+/// digest, whichever tenant's namespace the URL names, and puts a file in any
+/// namespace, `@alias` looked up past the caller's wall. What a namespace does
+/// not hold is NotFound, in one set of words.
+#[tokio::test]
+async fn a_file_is_for_whoever_knows_its_digest() {
+    let b = build();
+    let h = b.files(None);
+    let (status, _, body) =
+        send(&h, "POST", &format!("/assets/{}", id(b.tenant)), &[MEMBER], sized("acme's")).await;
+    assert_eq!(status, 201, "{body}");
+    let kept = b
+        .assets
+        .claim(&b.tenant, Some(&Asset::from_json(&uploaded(&body)).unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    let url = kept.reference().unwrap().url.clone();
+    let digest = kept.reference().unwrap().digest.clone();
+
+    for (m, p) in [
+        ("POST", "/assets/".to_owned()),
+        ("POST", "/assets/_".to_owned()),
+        ("POST", "/assets/@acme".to_owned()),
+        ("GET", url.clone()),
+        ("GET", format!("/assets/_/{digest}")),
+        ("GET", format!("/assets/@acme/{digest}")),
+    ] {
+        let (status, _, body) = send(&h, m, &p, &[], sized("anybody's")).await;
+        assert_eq!(status, 401, "{m} {p}: {body}");
+        assert_eq!(code_of(&body), "unauthenticated");
+    }
+
+    let (status, _, body) = send(&h, "GET", &url, &[OUTSIDER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, "acme's");
+    let (status, _, body) =
+        send(&h, "GET", &format!("/assets/@acme/{digest}"), &[OUTSIDER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+
+    let missing = flob::Digest::from_bytes(b"never uploaded").into_string();
+    let theirs = send(&h, "GET", &format!("/assets/{}/{missing}", id(b.tenant)), &[OUTSIDER], nothing()).await;
+    let none = send(&h, "GET", &format!("/assets/{}/{missing}", id(b.other)), &[OUTSIDER], nothing()).await;
+    let nobody = send(&h, "GET", &format!("/assets/@nobody/{digest}"), &[OUTSIDER], nothing()).await;
+    assert_eq!(theirs.0, 404, "{}", theirs.2);
+    assert_eq!((none.0, &none.2), (theirs.0, &theirs.2));
+    assert_eq!((nobody.0, &nobody.2), (theirs.0, &theirs.2));
+
+    let (status, _, body) =
+        send(&h, "POST", &format!("/assets/{}", id(b.tenant)), &[OUTSIDER], sized("other's")).await;
+    assert_eq!(status, 201, "{body}");
+    b.assets
+        .claim(&b.tenant, Some(&Asset::from_json(&uploaded(&body)).unwrap()))
+        .await
+        .expect("put in the namespace the path named");
+    let (status, _, body) = send(&h, "POST", "/assets/@acme", &[OUTSIDER], sized("by alias")).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(b.download(b.tenant, uploaded(&body)["ref"]["digest"].as_str().unwrap()).await.as_deref(), Some("by alias"));
+}
+
+/// TestAPolicyDecidesTheFileMethods: an upload and a download are asked of
+/// the tenant policy by their names, as any call is; and of the app's
+/// interceptors, as any call is.
+#[tokio::test]
+async fn a_policy_decides_the_file_methods() {
+    let b = build();
+    let digest = uploaded(&serde_json::to_string(&b.uploaded_for(b.tenant, "already here").await).unwrap())["ref"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let db = b.database(None).with_tenant_policy(move |_, method| {
+        seen.lock().unwrap().push(method.to_owned());
+        if method == "/payday.AssetService/Upload" {
+            return Err(ConnectError::permission_denied(format!("{method}: not here")));
+        }
+        Ok(None)
+    });
+    let h = fleet::serve(db, "assets".into()).1.unwrap();
+    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized("x")).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(code_of(&body), "permission_denied");
+    let (status, _, body) =
+        send(&h, "GET", &format!("/assets/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["/payday.AssetService/Upload", "/payday.AssetService/Download"]
+    );
+
+    let h = b.files(None);
+    let (status, _, body) =
+        send(&h, "POST", "/assets/", &[MEMBER, ("x-refuse-file", "1")], sized("refused")).await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("application interceptor refused this file"), "{body}");
+    let refused = flob::Digest::from_bytes(b"refused").into_string();
+    assert!(b.assets.open(&b.tenant, &refused).await.is_err());
+}
+
+/// TestTheFileMethodsDrawOnTheCallersBucket: one limiter, the app's, and an
+/// upload is a call of it as an RPC is.
+#[tokio::test]
+async fn the_file_methods_draw_on_the_callers_bucket() {
+    let b = build();
+    let digest = b.uploaded_for(b.tenant, "here").await["ref"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let limiter = paydirt_server::Limiter::new(paydirt_server::Rate {
+        per_second: 0.001,
+        burst: 2,
+    })
+    .unwrap();
+    let db = b.database(None).with_rate(limiter);
+    let (routes, files) = fleet::serve(db, "assets".into());
+    let h = files.unwrap();
+    let (transport, config) = paydirt_test::client(routes);
+    let robots = RobotServiceClient::new(
+        transport,
+        config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member")),
+    );
+    robots.list(request(json!({}))).await.unwrap();
+    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized("x")).await;
+    assert_eq!(status, 201, "{body}");
+
+    // Two of two: the upload took the second, so the RPC has none.
+    let err = robots.list(request(json!({}))).await.err().unwrap();
+    assert_eq!(err.code, ErrorCode::ResourceExhausted, "{err}");
+    let (status, _, body) =
+        send(&h, "GET", &format!("/assets/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(code_of(&body), "resource_exhausted");
+}
+
+/// TestAFileTooLargeOrOfAnotherTypeIsNotKept.
+#[tokio::test]
+async fn a_file_too_large_or_of_another_type_is_not_kept() {
+    let b = build_with(
+        Arc::new(flob::MemStores::new()),
+        asset::Config {
+            max_upload_size: 8,
+            ..Default::default()
+        },
+    );
+    let h = b.files(None);
+    let content = "nine byte";
+    let (status, headers, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    assert_eq!(status, 413, "{body}");
+    assert_eq!(code_of(&body), "resource_exhausted");
+    // Refused before its body was read, whose rest is then not read either.
+    assert_eq!(headers["connection"], "close");
+
+    // Streamed, with no length to refuse it by: found out by reading.
+    let streamed = paydirt_server::axum::body::Body::from_stream(futures_util::stream::iter([
+        Ok::<_, std::io::Error>(bytes_of("nine ")),
+        Ok(bytes_of("byte")),
+    ]));
+    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], streamed).await;
+    assert_eq!(status, 413, "{body}");
+
+    let err = b
+        .assets
+        .claim(&b.tenant, Some(&Asset::from_json(&nowhere(content)).unwrap()))
+        .await
+        .err()
+        .expect("nothing of it was kept");
+    assert_eq!(err.into_connect().code, ErrorCode::FailedPrecondition);
+
+    let (status, _, body) = send(
+        &h,
+        "POST",
+        "/assets/",
+        &[MEMBER, ("content-type", "multipart/form-data; boundary=x")],
+        sized("x"),
+    )
+    .await;
+    assert_eq!(status, 415, "{body}");
+}
+
+fn bytes_of(s: &'static str) -> paydirt_server::axum::body::Bytes {
+    paydirt_server::axum::body::Bytes::from_static(s.as_bytes())
+}
+
+/// TestAnUploadOutlastsTheCallTimeout: the gate admits a call, and a file
+/// that takes longer to arrive than a call may is not cut by it -- here no
+/// deadline is the file route's at all (`deadline_ms` is the Connect
+/// service's); the body arrives over 360 ms.
+#[tokio::test]
+async fn an_upload_outlasts_the_call_timeout() {
+    let b = build();
+    let h = b.files(None);
+    let slow = futures_util::stream::unfold(0, |n| async move {
+        if n == 6 {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        Some((Ok::<_, std::io::Error>(bytes_of("slow ")), n + 1))
+    });
+    let (status, _, body) = send(
+        &h,
+        "POST",
+        "/assets/",
+        &[MEMBER],
+        paydirt_server::axum::body::Body::from_stream(slow),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let kept = b
+        .assets
+        .claim(&b.tenant, Some(&Asset::from_json(&uploaded(&body)).unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.reference().unwrap().size, 30);
+}
+
+/// TestAFileIsNamedByAliasOrAsTheCallersOwn: `@acme` is the tenant of that
+/// alias, by this app's own lookup, and `_` the caller's; each for an upload,
+/// an ask and a download. An alias of nobody is a file that is not there, and
+/// what the server writes holds the identifier.
+#[tokio::test]
+async fn a_file_is_named_by_alias_or_as_the_callers_own() {
+    let b = build();
+    let h = b.files(None);
+    let content = "named by alias";
+    let digest = flob::Digest::from_bytes(content.as_bytes()).into_string();
+    let (status, _, body) = send(&h, "POST", "/assets/@acme", &[MEMBER], sized(content)).await;
+    assert_eq!(status, 201, "{body}");
+    assert!(b.assets.open(&b.tenant, &digest).await.is_ok(), "in acme's namespace");
+
+    for p in [
+        format!("/assets/@acme/{digest}"),
+        format!("/assets/_/{digest}"),
+        b.assets.url(&b.tenant, &digest),
+    ] {
+        let (status, _, body) = send(&h, "GET", &p, &[MEMBER], nothing()).await;
+        assert_eq!(status, 200, "{p}: {body}");
+        assert_eq!(body, content);
+    }
+
+    let asked = flob::Digest::from_bytes(b"asked").into_string();
+    let (status, _, body) = send(
+        &h,
+        "POST",
+        "/assets/@acme",
+        &[MEMBER, ("content-type", "application/json")],
+        sized(&json!({"ref":{"digest":asked,"size":"5"}}).to_string()),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"upload":{"method":"POST","url":format!("/assets/{}", id(b.tenant))}})
+    );
+
+    let missing = flob::Digest::from_bytes(b"nowhere").into_string();
+    let none = send(&h, "GET", &b.assets.url(&b.tenant, &missing), &[MEMBER], nothing()).await;
+    let nobody = send(&h, "GET", &format!("/assets/@nobody/{digest}"), &[MEMBER], nothing()).await;
+    assert_eq!(nobody.0, 404, "{}", nobody.2);
+    assert_eq!((none.0, &none.2), (nobody.0, &nobody.2));
+
+    let (status, _, body) = send(&h, "GET", &format!("/assets/@acme/{digest}"), &[], nothing()).await;
+    assert_eq!(status, 401, "{body}");
 }

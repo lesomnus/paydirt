@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Takes out of an app's src/transport.rs and src/main.rs what the templates
-gained with files (paydirt#145), leaving them as an app made before has them:
+"""Takes out of an app's src/transport.rs, src/main.rs and src/lib.rs what the
+templates gained with files (paydirt#145), leaving them as an app made before
+has them:
 an app with no `payday.Asset` field must build after `paydirt gen` without
 editing its copy-once files. Each piece must be there to take out."""
 import sys
@@ -30,14 +31,64 @@ MAIN = [
     """        .with_assets(assets)
 """,
 ]
+# The file route: `serve` handing back the handler, and its mount.
+MAIN_SWAPS = [
+    ("""    serve,
+    transport""", """    router,
+    transport"""),
+    ("""    let (routes, files) = serve(db.clone(), config.service_name.clone());
+    // The files rows refer to, at `assets.path`, through the gate the calls go through.
+    let mut http = routes::http(&db);
+    if let Some(files) = files {
+        http = http.merge(__CRATE__::storage::asset_routes(files));
+    }
+    let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, http)""",
+     """    let routes = router(db.clone(), config.service_name.clone());
+    let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, routes::http(&db))"""),
+]
+LIB_SWAPS = [
+    ("""pub fn router(database: transport::Database, name: String) -> connectrpc::Router {
+    serve(database, name).0
+}
+
+/// The calls, and the handler of the files rows refer to where the server
+/// keeps any: one gate and one set of interceptors for both.
+pub fn serve(
+    database: transport::Database,
+    name: String,
+) -> (connectrpc::Router, Option<paydirt::asset::handler::Handler>) {
+""", """pub fn router(database: transport::Database, name: String) -> connectrpc::Router {
+"""),
+    ("""    let app = App(name);
+    let interceptors = storage::Layers::interceptors(&app);
+    let files = database.assets().cloned().map(|store| {
+        let db = database.clone();
+        storage::asset_handler(database.clone(), &app, interceptors.clone(), store).with_aliases(
+            std::sync::Arc::new(move |alias| {
+                let db = db.clone();
+                Box::pin(async move { db.tenant_by_alias(alias).await })
+            }),
+        )
+    });
+    (
+        storage::mount_with(connectrpc::Router::new(), database, &app, interceptors),
+        files,
+    )
+}""", """    storage::mount(connectrpc::Router::new(), database, &App(name))
+}"""),
+]
 
 
-def strip(path, pieces, block=None):
+def strip(path, pieces, block=None, swaps=()):
     s = path.read_text()
     for p in pieces:
         if s.count(p) != 1:
             sys.exit(f"{path}: expected one of {p!r}")
         s = s.replace(p, "")
+    for new, old in swaps:
+        if s.count(new) != 1:
+            sys.exit(f"{path}: expected one of {new!r}")
+        s = s.replace(new, old)
     if block:
         start, end = block
         i = s.index(start)
@@ -52,7 +103,9 @@ strip(app / "src/transport.rs", TRANSPORT,
        "    /// The engine a search asks"))
 s = (app / "src/main.rs").read_text()
 crate = s.split("::storage::check_assets(assets.as_deref())?;\n")[0].rsplit("\n", 1)[1]
-strip(app / "src/main.rs", MAIN + [crate + "::storage::check_assets(assets.as_deref())?;\n"])
-for f in ("src/transport.rs", "src/main.rs"):
-    if "asset" in (app / f).read_text():
+strip(app / "src/main.rs", MAIN + [crate + "::storage::check_assets(assets.as_deref())?;\n"],
+      swaps=[(n.replace("__CRATE__", crate.strip()), o) for n, o in MAIN_SWAPS])
+strip(app / "src/lib.rs", [], swaps=LIB_SWAPS)
+for f in ("src/transport.rs", "src/main.rs", "src/lib.rs"):
+    if "asset" in (app / f).read_text() or "fn serve(" in (app / f).read_text():
         sys.exit(f"{f}: still names an asset")

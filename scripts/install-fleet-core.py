@@ -57,7 +57,8 @@ source = source.replace("impl storage::Layers for App {", """impl storage::Layer
         fn app_robot(&self, next: impl services::app::RobotService) -> impl services::app::RobotService {
             services::app::RobotServiceOverlay { next, layer: robot::Fleet(self.1.clone()) }
         }""")
-source = source.replace("database, &App(name)", "database.clone(), &App(name, storage::Next(database))")
+assert "let app = App(name);" in source
+source = source.replace("let app = App(name);", "let app = App(name, storage::Next(database.clone()));")
 # Test the transaction boundary with a second independent user layer.
 copyfile(repo / "tests/fleet/invitation.proto", app / "proto/app/invitation.proto")
 copyfile(repo / "tests/fleet/pair.rs", app / "src/pair.rs")

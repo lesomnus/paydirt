@@ -350,8 +350,26 @@ impl Database {
         self.assets = store;
         self
     }
-    pub fn assets(&self) -> Option<&paydirt::asset::Store> {
-        self.assets.as_deref()
+    pub fn assets(&self) -> Option<&Arc<paydirt::asset::Store>> {
+        self.assets.as_ref()
+    }
+    /// The tenant of `alias`, read outside any caller's wall: what the file
+    /// route resolves `@alias` with, once the call was admitted.
+    pub async fn tenant_by_alias(&self, alias: String) -> Result<Option<[u8; 16]>, ConnectError> {
+        let found = {
+            let _guard = self.lock.lock_arc().await;
+            self.send(Packet::TenantByAlias { alias }).await?
+        };
+        if found.is_null() {
+            return Ok(None);
+        }
+        use base64::Engine;
+        found
+            .as_str()
+            .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+            .and_then(|v| <[u8; 16]>::try_from(v).ok())
+            .map(Some)
+            .ok_or_else(|| ConnectError::internal("invalid tenant of an alias"))
     }
     /// The tenant of the row a write sets a file of, read through the
     /// caller's wall outside any request's transaction: what the gate claims

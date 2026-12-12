@@ -79,6 +79,12 @@ pub enum Packet {
         index: Option<usize>,
         request: Value,
     },
+    /// The tenant of `alias`, read outside any caller's wall, as payday's
+    /// file handler resolves `@alias` with the app's ungated read: none for an
+    /// alias of no tenant.
+    TenantByAlias {
+        alias: String,
+    },
     AccountCall {
         id: String,
         call: Call,
@@ -221,6 +227,9 @@ impl Store {
                     sets: frame.sets.clone(),
                 };
                 self.transaction(&scope, |tx| tx.asset_tenant(&entity, add, index, &request))
+            }
+            Packet::TenantByAlias { alias } => {
+                self.transaction(&Scope::Internal, |tx| tx.tenant_by_alias(&alias))
             }
             Packet::BeginOrigin { id, frame, origin } => {
                 let result = self.handle(Packet::Begin {
