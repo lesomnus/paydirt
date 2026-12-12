@@ -26,3 +26,8 @@ reqwest={version="0.13",default-features=false,features=["rustls","json"]}
 chrono={version="0.4",features=["serde"]}
 serde_json="1"
 base64="0.22"
+
+[dev-dependencies]
+# The TLS test links flob's S3 store, which is rustls on ring, beside the
+# server's aws-lc-rs, as a generated app does.
+paydirt = {path="..",features=["watch-postgres","assets-s3"]}

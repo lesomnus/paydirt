@@ -1086,13 +1086,20 @@ dependencies = [
 [[package]]
 name = "flob"
 version = "0.1.0"
-source = "git+https://github.com/lesomnus/flob.rs?rev=ba7053183825fcc8cb87a37da4c25ded7e365c6a#ba7053183825fcc8cb87a37da4c25ded7e365c6a"
+source = "git+https://github.com/lesomnus/flob.rs?rev=ae23bc3656a1fed2652a9d5eed712aaf72b1c061#ae23bc3656a1fed2652a9d5eed712aaf72b1c061"
 dependencies = [
  "blocking",
+ "bytes",
+ "futures-channel",
  "futures-core",
  "futures-io",
+ "httpdate",
+ "reqwest",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "sha2 0.11.1",
+ "tokio",
  "web-time",
 ]
 
@@ -2262,6 +2269,7 @@ dependencies = [
  "http",
  "httpdate",
  "reqwest",
+ "rustls",
  "send_wrapper",
  "serde",
  "serde_json",
@@ -2919,12 +2927,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -4225,6 +4235,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
