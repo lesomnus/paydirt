@@ -334,7 +334,8 @@ impl Database {
             account_header: "paydirt-tenant".into(),
             presence: None,
             resolve: None,
-            assets: None,
+            // The page's files, claimed in its memory as payday's sandbox does.
+            assets: Some(paydirt::asset::Store::in_memory()),
         })
     }
     /// Resolve an application credential to a host-registered principal.

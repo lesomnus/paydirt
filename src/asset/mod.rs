@@ -130,6 +130,13 @@ impl Store {
         })
     }
 
+    /// A store in memory, with every default: what a page under the sandbox
+    /// claims its files in, as payday's sandbox does. They go with the page.
+    pub fn in_memory() -> Arc<Self> {
+        let stores: Arc<dyn Stores> = Arc::new(flob::MemStores::new());
+        Arc::new(Self::new(stores, Options::default()).expect("the default options are good"))
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }

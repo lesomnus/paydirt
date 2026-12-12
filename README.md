@@ -206,8 +206,11 @@ Every key but `dir` is optional, and zero is its default. There is no
 `database`: this server keeps no files in the app's database, and refuses the key.
 An unknown key in the block is refused too. Nothing removes a file no row refers
 to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
+Under the sandbox the page's files are claimed in its memory
+(`Store::in_memory`), as payday's sandbox does, and go with the page.
 
-An app made before this needs the `assets` field, `with_assets`, `assets` and
+An app made before this needs the `assets` field (`None` in `Database::from_store`,
+`Store::in_memory()` in `Database::worker`), `with_assets`, `assets` and
 `asset_tenant` of the current `src/transport.rs` template, and the `assets`
 config field and `check_assets` call of the current `src/main.rs` template. Then
 run `paydirt upgrade` and `paydirt gen`.
