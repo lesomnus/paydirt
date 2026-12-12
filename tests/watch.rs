@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use paydirt::watch::{Broker, Change, Event, Interest, Memory};
+use paydirt::watch::{BACKLOG, Broker, Change, Event, Interest, Memory};
 use std::time::Duration;
 fn event(service: &str, key: &str) -> Event {
     let m = format!("/{service}/Patch");
@@ -42,19 +42,34 @@ async fn replicas(reader: &dyn Broker, writer: &dyn Broker) {
 async fn memory_drops_slow_subscribers_only() {
     let b = Memory::default();
     replicas(&b, &b).await;
+    // payday's watch.Backlog: a subscriber that has read nothing keeps BACKLOG
+    // events and its stream; one more and it is cut off, told to reconnect.
+    let mut kept = b.subscribe(Interest::default()).await.unwrap();
     let mut slow = b.subscribe(Interest::default()).await.unwrap();
     let mut fast = b.subscribe(Interest::default()).await.unwrap();
     let event = event("app.RobotService", &uuid::Uuid::now_v7().to_string());
-    for _ in 0..64 {
+    for _ in 0..BACKLOG {
         b.publish(event.clone()).await.unwrap();
         assert!(fast.next().await.unwrap().is_ok())
     }
-    while let Some(result) = slow.next().await {
-        if result.is_err() {
-            return;
-        }
+    for _ in 0..BACKLOG {
+        assert!(kept.next().await.unwrap().is_ok());
     }
-    panic!("expected terminal stream error");
+    // `kept` has caught up and is still subscribed: it is given the next one.
+    b.publish(event.clone()).await.unwrap();
+    assert!(fast.next().await.unwrap().is_ok());
+    assert!(kept.next().await.unwrap().is_ok());
+    // `slow` read nothing: BACKLOG + 1 behind, so cut off after what it kept.
+    for _ in 0..BACKLOG {
+        assert!(slow.next().await.unwrap().is_ok());
+    }
+    let cut = slow.next().await.unwrap().unwrap_err();
+    assert!(cut.contains("reconnect"), "{cut}");
+    assert!(slow.next().await.is_none());
+    // The others go on.
+    b.publish(event.clone()).await.unwrap();
+    assert!(fast.next().await.unwrap().is_ok());
+    assert!(kept.next().await.unwrap().is_ok());
 }
 #[cfg(feature = "watch-postgres")]
 #[tokio::test]

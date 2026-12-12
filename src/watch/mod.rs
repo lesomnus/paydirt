@@ -82,6 +82,12 @@ impl Interest {
     }
 }
 pub type Result<T> = std::result::Result<T, String>;
+/// How many events a subscriber may fall behind by before the memory broker
+/// cuts it off, as payday's `watch.Backlog`: its stream then ends saying to
+/// reconnect, and a client that reconnects starts from what matches now.
+/// Generous, because falling behind costs a client its stream; bounded,
+/// because the one who pays for a slow subscriber is not the write path.
+pub const BACKLOG: usize = 64;
 pub type Subscription = BoxStream<'static, Result<Arc<Event>>>;
 pub trait Broker: Send + Sync {
     /// Successful return means the interest is installed, even before next() is called.
@@ -114,7 +120,9 @@ impl Drop for Registration {
 impl Broker for Memory {
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>> {
         Box::pin(async move {
-            let (tx, mut rx) = mpsc::channel(32);
+            // futures' channel holds its buffer and one more for each sender, and
+            // this one has one: BACKLOG in all.
+            let (tx, mut rx) = mpsc::channel(BACKLOG - 1);
             let mut readers = self.0.lock().unwrap();
             let id = readers.next;
             readers.next += 1;
