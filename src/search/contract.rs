@@ -951,11 +951,23 @@ async fn find_compares_no_identifier_with_a_short_query(s: &mut dyn Scope) {
         );
         v
     };
-    let (start, inside, across) = (
-        holding(0, "0057e"),
-        holding(23, "d0057e"),
-        holding(21, "0057"),
-    );
+    // The rest of each is random, so the eight letters `start` is found by,
+    // and the eight `inside` is, could be in another of them by chance (one
+    // in 16^3 for each): minted again until each is its own.
+    let (start, inside, across) = loop {
+        let (start, inside, across) = (
+            holding(0, "0057e"),
+            holding(23, "d0057e"),
+            holding(21, "0057"),
+        );
+        let (s, i) = (id_text(&start), id_text(&inside));
+        let (s8, i8) = (&s[..8], &i[22..30]);
+        if ![&inside, &across].iter().any(|v| id_text(v).contains(s8))
+            && ![&start, &across].iter().any(|v| id_text(v).contains(i8))
+        {
+            break (start, inside, across);
+        }
+    };
     let mut named = mint(ROBOT_DOMAIN);
     while id_text(&named).contains("0057") {
         named = mint(ROBOT_DOMAIN);
