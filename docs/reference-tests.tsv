@@ -35,36 +35,29 @@ aftercmd_test.go	88	TestAnAppIsToldAfterAUnaryCall	tracked			140
 aftercmd_test.go	123	TestNothingIsToldOfACallThatWasNotMade	tracked			140
 aftercmd_test.go	183	TestAfterIsRefusedWhereThereIsNoOneCall	tracked			140
 aftercmd_test.go	208	TestAfterReadsAPathAsTheCommandLineDoes	tracked			140
-asset_test.go	85	TestAFileGoesUpIsWrittenOnARowAndComesDown	tracked	connect/sqlite	tests/fleet/assets.rs#L202	135
-asset_test.go	136	TestAFileOfAnotherTenantIsNotClaimed	tracked			135
-asset_test.go	166	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	tracked	connect/sqlite	tests/fleet/assets.rs#L285	135
-asset_test.go	205	TestAFileWrittenInTheCallIsKeptAsARef	tracked	connect/sqlite	tests/fleet/assets.rs#L329	135
-asset_test.go	251	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	verified	connect/sqlite	tests/fleet/assets.rs#L381	-
-asset_test.go	323	TestAnApplyWritesTheFileItClaimed	tracked	connect/sqlite	tests/fleet/assets.rs#L455	135
-asset_test.go	384	TestAnAddManyRefusalSaysWhichItemAndWhichField	tracked	connect/sqlite	tests/fleet/assets.rs#L514	135
-asset_test.go	416	TestAFileIsTheTenantsOfItsRowHoweverFarAway	tracked	connect/sqlite	tests/fleet/assets.rs#L554	135
-asset_test.go	495	TestAPersonalFileIsNotOnTheTrail	tracked			135
-asset_test.go	522	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L651	-
+asset_test.go	91	TestAFileGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L267	-
+asset_test.go	143	TestAFileOfAnotherTenantIsClaimedByItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L326	-
+asset_test.go	178	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	verified	connect/sqlite	tests/fleet/assets.rs#L357	-
+asset_test.go	218	TestAFileWrittenInTheCallIsKeptAsARef	verified	connect/sqlite	tests/fleet/assets.rs#L400	-
+asset_test.go	264	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	verified	connect/sqlite	tests/fleet/assets.rs#L472	-
+asset_test.go	336	TestAnApplyWritesTheFileItClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L546	-
+asset_test.go	397	TestAnAddManyRefusalSaysWhichItemAndWhichField	verified	connect/sqlite	tests/fleet/assets.rs#L616	-
+asset_test.go	429	TestAFileIsTheTenantsOfItsRowHoweverFarAway	verified	connect/sqlite	tests/fleet/assets.rs#L656	-
+asset_test.go	519	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests/fleet/assets.rs#L753	-
+asset_test.go	546	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-
 assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	tracked			135
 assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	tracked			135
 assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	tracked			135
 assetclient_test.go	89	TestTheGoClientIsRefusedByCode	tracked			135
-assetclient_test.go	149	TestACommandUploadsAFileItNames	tracked			135
-assetclient_test.go	197	TestACommandWithNoClientSendsTheFileInTheCall	tracked			135
-assetclient_test.go	234	TestACommandRefusesAFileItCannotReadBeforeAnyCall	tracked			135
-assetclient_test.go	272	TestAStrictRequestNamesNoFile	tracked			135
-assetclient_test.go	303	TestACommandUploadsForTheTenantItIsTold	tracked			135
-assetkeep_test.go	174	TestAFileARowLetGoOfLeavesAHoldOnAndIsGoneAHoldAfter	tracked			135
-assetkeep_test.go	251	TestAFileAnotherRowRefersToStays	tracked			135
-assetkeep_test.go	299	TestARowErasedByAStampHoldsItsFile	tracked			135
-assetkeep_test.go	320	TestAFileClaimedForAWriteThatFailedLeaves	tracked			135
-assetkeep_test.go	348	TestAFileJustClaimedIsNotTaken	tracked			135
-assetkeep_test.go	414	TestAFileMovedAsARowReferredToItComesBack	tracked			135
-assetkeep_test.go	468	TestAPassOfABuildThatDoesNotKnowAColumnIsUndone	tracked			135
-assetkeep_test.go	512	TestEraseNowPassesOverWhatARowRefersTo	tracked			135
-assetkeep_test.go	547	TestATenantEmptiedIsNotListed	tracked			135
-assetkeep_test.go	569	TestTheReadOfTheRowsIsEveryRowInPages	tracked			135
-assetkeep_test.go	607	TestServeRunsTheLoopThatCompares	tracked			135
+assetclient_test.go	144	TestACommandUploadsAFileItNames	tracked			135
+assetclient_test.go	192	TestACommandWithNoClientSendsTheFileInTheCall	tracked			135
+assetclient_test.go	229	TestACommandRefusesAFileItCannotReadBeforeAnyCall	tracked			135
+assetclient_test.go	267	TestAStrictRequestNamesNoFile	tracked			135
+assetclient_test.go	298	TestACommandUploadsForTheTenantItIsTold	tracked			135
+assetkeep_test.go	84	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-
+assetkeep_test.go	103	TestEraseNowPassesOverWhatARowRefersTo	tracked			135
+assetkeep_test.go	123	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-
+assetkeep_test.go	145	TestTheReadOfTheRowsIsEveryRowInPages	tracked			135
 broker_test.go	32	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-
 broker_test.go	79	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-
@@ -118,17 +111,18 @@ entitle_test.go	304	TestTwoWritesCannotBothPassALimitOfOne	verified	store/postgr
 entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1101	-
 entitle_test.go	445	TestTheCopyGoesWithItsTenant	verified	connect/sqlite+postgres	web/generated-billing.mjs#L20	-
 entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/grant-source	web/generated-grant-follower.mjs#L74	-
-files_test.go	138	TestAFileGoesUpIsToldAndComesDown	tracked	connect/sqlite	tests/fleet/assets.rs#L755	135
-files_test.go	183	TestAFileIsForWhoeverSeesItsTenant	tracked	connect/sqlite	tests/fleet/assets.rs#L813	135
-files_test.go	247	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L872	-
-files_test.go	283	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L911	-
-files_test.go	307	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L945	-
-files_test.go	332	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-
-files_test.go	357	TestASessionCookieIsAnsweredOnAFileRequest	tracked			135
-files_test.go	387	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-
-files_test.go	419	TestNoDirectoryIsNoStart	tracked	cli/native	scripts/test-new.sh#L146	135
-files_test.go	442	TestTheFilesAreKeptInOnePlace	tracked			135
-files_test.go	455	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135
+files_test.go	137	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L956	-
+files_test.go	185	TestAFileIsForWhoeverKnowsItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L1014	-
+files_test.go	254	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1073	-
+files_test.go	290	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1112	-
+files_test.go	314	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1146	-
+files_test.go	339	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-
+files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	tracked			135
+files_test.go	394	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-
+files_test.go	426	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-
+files_test.go	448	TestTheFilesAreKeptInOnePlace	tracked			135
+files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135
+files_test.go	503	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1231	-
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	tracked			138
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-
 formerly_earlier_test.go	301	TestAStoreOfARenamedEntityIsMovedWhole	verified	store/sqlite+postgres	runtime/tests/upgrade.rs#L162	-
@@ -250,8 +244,8 @@ outbox_test.go	125	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	r
 outbox_test.go	167	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L123	-
 outbox_test.go	191	TestTheQueueIsDrainedOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-
 outbox_test.go	223	TestNoOutboxMeansNoRows	tracked	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	134
-outbox_test.go	253	TestTheLoopIsFoundAndNotDeclared	tracked	connect/sqlite	web/generated-replicas.mjs#L132	134
-outbox_test.go	322	TestAWriteWhoseEventCouldNotBeQueuedDoesNotHappen	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-
+outbox_test.go	252	TestTheLoopIsFoundAndNotDeclared	tracked	connect/sqlite	web/generated-replicas.mjs#L132	134
+outbox_test.go	320	TestAWriteWhoseEventCouldNotBeQueuedDoesNotHappen	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-
 outboxsecret_test.go	29	TestTheQueueHoldsNoVerifierEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-
 page_test.go	15	TestAllPagesPreserveTheRequestAndStopWhenTheConsumerStops	verified	unit	tests/page.rs#L6	-
 page_test.go	54	TestAllPagesYieldAPartialFailureWithoutRetrying	verified	unit	tests/page.rs#L33	-

@@ -66,4 +66,12 @@ fi
 
 if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" ]]; then
   "$repo/scripts/test-sdk.sh"
+  # payday's file suite, with the published page package's AssetClient, against the Go
+  # reference and this app on SQLite; and on PostgreSQL, in a database of its own, where
+  # DATABASE_URL names a server.
+  PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_GO_ASSETS_REFERENCE="${PAYDIRT_GO_REFERENCE:-}" "$repo/scripts/test-asset-client.sh"
+  if [[ "${DATABASE_URL:-}" == postgres* ]]; then
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS paydirt_files' -c 'CREATE DATABASE paydirt_files'
+    PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_SDK_DSN="${DATABASE_URL%/*}/paydirt_files" "$repo/scripts/test-asset-client.sh"
+  fi
 fi
