@@ -2,7 +2,7 @@
 use axum::{
     Router,
     body::Body,
-    http::{HeaderMap, HeaderName, HeaderValue, Method, Request},
+    http::{HeaderMap, HeaderValue, Method, Request},
     middleware::{self, Next},
     response::Response,
 };
@@ -35,8 +35,91 @@ use tokio_rustls::{
     rustls::{self, server::WebPkiClientVerifier},
 };
 use tower::ServiceExt;
-use tower_http::cors::CorsLayer;
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+// What a page on a named origin may send and read: payday's `web.Cors`, whose
+// lists are `connectrpc.com/cors`'s with payday's own added. The methods are
+// every one payday's HTTP handlers take and the ones an app's own route is
+// written with (`PUT`, `PATCH`, `DELETE`); `HEAD`, which the file handler
+// takes, a browser sends without asking. The request headers are connect's,
+// `authorization`, the page package's `payday-` headers (the store a call is
+// for, whom a page at a shared device represents and when a queued write was
+// made, why a call is made) and what a page asks a file with. A page reads
+// the gRPC-Web status, and the `ETag`, `Content-Range` and `Accept-Ranges` of
+// a file.
+//
+// After payday's, the header this server reads the caller's account from
+// (`paydirt-tenant` unless the app names another, which the web config's
+// `account_header` adds): a page on a named origin may send the headers this
+// server reads.
+const ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
+const ALLOW_HEADERS: &str = "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Grpc-Timeout, X-Grpc-Web, X-User-Agent, authorization, payday-identity, payday-presence, payday-subject, payday-recorded, payday-reason-bin, Range, If-None-Match, paydirt-tenant";
+/// The account header this server reads unless the app names another.
+pub const ACCOUNT_HEADER: &str = "paydirt-tenant";
+const EXPOSE_HEADERS: &str =
+    "Grpc-Status, Grpc-Message, Grpc-Status-Details-Bin, ETag, Content-Range, Accept-Ranges";
+const MAX_AGE: &str = "7200";
+
+/// The web listener's answer to a page on another origin, as payday's
+/// `web.Cors` gives it. A request from an origin the configuration names is
+/// answered with that origin, the exposed headers and credentials (a session
+/// is a cookie), and varies by origin; `OPTIONS` from one is the preflight,
+/// answered here with the lists above. `OPTIONS` from any other origin, or
+/// none, is answered `204` with nothing allowed, which a browser reads as the
+/// origin refused; anything else from it goes on with no cross-origin header.
+#[derive(Clone)]
+struct Cors {
+    origins: Arc<[HeaderValue]>,
+    allow_headers: HeaderValue,
+}
+async fn cors(
+    axum::extract::State(Cors {
+        origins,
+        allow_headers,
+    }): axum::extract::State<Cors>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    use axum::http::{StatusCode, header};
+    let named = req
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|o| origins.contains(o))
+        .cloned();
+    let preflight = req.method() == Method::OPTIONS;
+    let mut res = if preflight {
+        let mut res = Response::new(Body::empty());
+        *res.status_mut() = StatusCode::NO_CONTENT;
+        res
+    } else {
+        next.run(req).await
+    };
+    if let Some(origin) = named {
+        let h = res.headers_mut();
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        h.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static(EXPOSE_HEADERS),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
+        h.append(header::VARY, HeaderValue::from_static("Origin"));
+        if preflight {
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static(ALLOW_METHODS),
+            );
+            h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, allow_headers);
+            h.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static(MAX_AGE),
+            );
+        }
+    }
+    res
+}
 
 #[derive(Clone, Debug)]
 pub struct PeerCertificate(pub String);
@@ -51,6 +134,10 @@ pub struct Web {
     pub listen: SocketAddr,
     pub origins: Vec<String>,
     pub tls: Option<Tls>,
+    /// The account header the app reads when it is not `paydirt-tenant`
+    /// (`PAYDIRT_ACCOUNT_HEADER`): a page on a named origin may send it too.
+    #[serde(skip)]
+    pub account_header: Option<String>,
 }
 #[derive(Deserialize, Default)]
 pub struct Serving {
@@ -151,23 +238,23 @@ impl Host {
                     }
                     origins.push(HeaderValue::from_str(&origin)?);
                 }
-                let cors = CorsLayer::new()
-                    .allow_origin(origins)
-                    .allow_methods([Method::POST, Method::GET, Method::OPTIONS])
-                    .allow_headers(tower_http::cors::AllowHeaders::mirror_request())
-                    // A page reads the `ETag` an upload is answered with, which
-                    // is its digest, and the `Content-Range` and
-                    // `Accept-Ranges` of a download, as payday's `web.Cors`
-                    // lets it; it asks with `Range` and `If-None-Match`,
-                    // which the mirrored request headers allow.
-                    .expose_headers([
-                        HeaderName::from_static("grpc-status"),
-                        HeaderName::from_static("grpc-message"),
-                        HeaderName::from_static("grpc-status-details-bin"),
-                        HeaderName::from_static("etag"),
-                        HeaderName::from_static("content-range"),
-                        HeaderName::from_static("accept-ranges"),
-                    ]);
+                let mut allow_headers = ALLOW_HEADERS.to_owned();
+                if let Some(name) = web.account_header.filter(|h| h != ACCOUNT_HEADER) {
+                    if name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        || axum::http::HeaderName::from_bytes(name.as_bytes()).is_err()
+                    {
+                        return Err("web account header must be a lowercase header name".into());
+                    }
+                    allow_headers = format!("{allow_headers}, {name}");
+                }
+                let state = Cors {
+                    origins: origins.into(),
+                    allow_headers: HeaderValue::from_str(&allow_headers)?,
+                };
+                let cors = middleware::from_fn_with_state(state, cors);
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
             .transpose()?;
@@ -246,6 +333,12 @@ impl Host {
     /// independent of this address.
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.listeners[0].socket.local_addr()
+    }
+
+    /// Actual address of the web listener, when there is one, including the
+    /// port assigned when its `listen` has port zero.
+    pub fn web_addr(&self) -> Option<std::io::Result<SocketAddr>> {
+        self.listeners.get(1).map(|l| l.socket.local_addr())
     }
 
     pub async fn serve(self, stop: Stop) -> Result<()> {

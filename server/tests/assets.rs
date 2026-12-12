@@ -43,13 +43,6 @@ struct Served {
     store: Arc<Store>,
 }
 
-fn free_port() -> SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
-
 async fn served(upload_limit: u64) -> Served {
     served_with(upload_limit, None).await
 }
@@ -68,14 +61,14 @@ async fn served_with(upload_limit: u64, deadline_ms: Option<u64>) -> Served {
     );
     let door = Arc::new(Admits::default());
     let handler = Handler::new(store.clone(), door.clone());
-    let web = free_port();
     let host = Host::bind_with_routes(
         "127.0.0.1:0".parse().unwrap(),
         Serving {
             web: Some(Web {
-                listen: web,
+                listen: "127.0.0.1:0".parse().unwrap(),
                 origins: vec!["http://localhost:5173".into()],
                 tls: None,
+                account_header: None,
             }),
             deadline_ms,
             ..Default::default()
@@ -87,6 +80,7 @@ async fn served_with(upload_limit: u64, deadline_ms: Option<u64>) -> Served {
     .await
     .unwrap();
     let primary = host.local_addr().unwrap();
+    let web = host.web_addr().unwrap().unwrap();
     tokio::spawn(Workers::default().run(
         Lease::Local,
         std::future::pending(),
