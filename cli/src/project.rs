@@ -170,8 +170,8 @@ fn cargo(report: &mut Report, path: PathBuf, template: &str) -> Result<()> {
 const SANDBOX_PAGE: &[(&str, &str, &str)] = &[
     (
         "@lesomnus/payday",
-        "0.1.10",
-        "sandbox/sandbox.js starts the server with its mode, env and reset",
+        "0.1.12",
+        "sandbox/sandbox.js starts the server with its mode, env and reset, and a page reaches its files with box.assets",
     ),
     (
         "@lesomnus/grpc-dgram",
@@ -574,13 +574,13 @@ mod tests {
         let err = sandbox_floors(root.path()).unwrap_err().to_string();
         assert!(
             err.starts_with(
-                "sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.10: "
+                "sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.12: "
             ),
             "{err}"
         );
         assert!(err.ends_with("Run `paydirt upgrade`, then `npm install` in sandbox/"));
 
-        write("^0.1.10");
+        write("^0.1.12");
         let installed = dir.join("node_modules/@lesomnus/grpc-dgram/package.json");
         fs::write(&installed, r#"{"version":"0.1.0"}"#).unwrap();
         let err = sandbox_floors(root.path()).unwrap_err().to_string();
@@ -620,7 +620,7 @@ mod tests {
         )
         .unwrap();
         let after: Value = serde_json::from_str(&report.edits[0].after).unwrap();
-        assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.1.10");
+        assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.1.12");
         assert_eq!(after["dependencies"]["@lesomnus/grpc-dgram"], "0.1.1");
     }
 }

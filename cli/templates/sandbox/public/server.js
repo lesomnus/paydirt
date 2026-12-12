@@ -7,12 +7,15 @@
 //
 // The database is SQLite in a worker of its own (`database.js`), which this
 // worker starts and the page never sees. The start's `env` is the server's
-// configuration, read by the Rust side (`src/worker.rs`).
+// configuration, read by the Rust side (`src/worker.rs`). The files are kept
+// by this worker, which holds their directory until it is gone or closes the
+// server.
 import init, { AppServer } from "./pkg/app.js";
 
 const GOODBYE = new Uint8Array(0);
 const ports = new Set();
 let started;
+let server;
 let answered = false;
 let gone = false;
 
@@ -60,9 +63,11 @@ async function boot({ app, env, readyTimeoutMs }) {
     await init({ module_or_path: app });
     const nonce = new Uint32Array(1);
     do { crypto.getRandomValues(nonce); } while (!nonce[0]);
-    const server = new AppServer(JSON.stringify(env ?? {}), nonce[0]);
-    await database(server.storage());
-    return server;
+    const s = await AppServer.start(JSON.stringify(env ?? {}), nonce[0]);
+    server = s;
+    if (gone) bury();
+    await database(s.storage());
+    return s;
   })();
   if (!(readyTimeoutMs > 0)) return up;
   let timer;
@@ -129,6 +134,8 @@ function bury() {
   gone = true;
   for (const port of ports) farewell(port);
   ports.clear();
+  // The files' directory, let go of for the next server.
+  try { server?.close(); } catch { /* already closed */ }
 }
 
 function farewell(port) {

@@ -22,17 +22,17 @@ use std::time::Duration;
 /// says `said` either way; closes `closed`; holds what runs inside to
 /// `deadline`; and keeps what it saw.
 #[derive(Default)]
-struct Chain {
+pub(super) struct Chain {
     tenant: Option<Tenant>,
     said: Said,
     closed: Option<&'static str>,
     deadline: Option<Duration>,
     calls: AtomicUsize,
-    seen: Mutex<Vec<String>>,
+    pub(super) seen: Mutex<Vec<String>>,
 }
 
 /// Go's `as(tenant, …)`: a caller of `tenant`.
-fn as_(tenant: Tenant) -> Chain {
+pub(super) fn as_(tenant: Tenant) -> Chain {
     Chain {
         tenant: Some(tenant),
         ..Default::default()
@@ -99,7 +99,7 @@ impl Door for Chain {
     }
 }
 
-fn serve(s: Store, door: impl Door + 'static) -> Handler {
+pub(super) fn serve(s: Store, door: impl Door + 'static) -> Handler {
     Handler::new(Arc::new(s), Arc::new(door))
 }
 
@@ -157,7 +157,7 @@ fn header<'a>(h: &'a HeaderMap, k: &str) -> &'a str {
 }
 
 /// The code and message of a Connect error's JSON.
-fn refusal(b: &[u8]) -> (String, String) {
+pub(super) fn refusal(b: &[u8]) -> (String, String) {
     let v: Value =
         serde_json::from_slice(b).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(b)));
     (
@@ -166,7 +166,7 @@ fn refusal(b: &[u8]) -> (String, String) {
     )
 }
 
-fn id(t: &Tenant) -> String {
+pub(super) fn id(t: &Tenant) -> String {
     crate::format_id(t).unwrap()
 }
 
@@ -332,7 +332,7 @@ impl futures_util::io::AsyncRead for Unread {
 }
 
 /// The namespaces `stores` holds anything in.
-async fn namespaces(stores: &MemStores) -> Vec<String> {
+pub(super) async fn namespaces(stores: &MemStores) -> Vec<String> {
     use futures_util::StreamExt;
     let n = flob::as_namespacer(stores as &dyn Stores).expect("memory names its namespaces");
     n.namespaces().map(|r| r.unwrap()).collect().await
@@ -957,7 +957,7 @@ async fn test_handler_answers_a_panic_in_the_transfer() {
     )));
 }
 
-fn ask_of(digest: &str, size: i64) -> String {
+pub(super) fn ask_of(digest: &str, size: i64) -> String {
     json!({"ref": {"digest": digest, "size": size}}).to_string()
 }
 

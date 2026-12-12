@@ -1,4 +1,4 @@
-// The app's own sandbox file, which starts the server with `@lesomnus/payday/sandbox` 0.1.10
+// The app's own sandbox file, which starts the server with `@lesomnus/payday/sandbox` 0.1.12
 // from the app's `sandbox/node_modules` -- not the pinned Payday this tree links for the rest.
 import { start as open } from "../rust/sandbox.js";
 import { app } from "./client.js";
