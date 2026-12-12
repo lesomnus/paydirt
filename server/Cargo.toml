@@ -12,7 +12,6 @@ hyper = {version="1",features=["server","http1","http2"]}
 hyper-util = {version="0.1",features=["server-auto","tokio","service"]}
 tower = {version="0.5",features=["util"]}
 futures-util = {version="0.3",features=["io"]}
-tower-http = {version="0.6",features=["cors"]}
 tokio = {version="1",features=["net","macros","time","rt","sync"]}
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
