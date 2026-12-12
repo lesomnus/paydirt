@@ -51,6 +51,11 @@ fn free_port() -> SocketAddr {
 }
 
 async fn served() -> Served {
+    served_reading(None).await.unwrap()
+}
+
+/// [served], with the app reading its account from `account` when it names one.
+async fn served_reading(account: Option<&str>) -> Result<Served, String> {
     let stores: Arc<dyn flob::Stores> = Arc::new(flob::MemStores::new());
     let store = Arc::new(Store::new(stores, Options::default()).unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -78,6 +83,7 @@ async fn served() -> Served {
                 listen: web,
                 origins: vec![NAMED.into()],
                 tls: None,
+                account_header: account.map(str::to_owned),
             }),
             ..Default::default()
         },
@@ -86,18 +92,18 @@ async fn served() -> Served {
         app,
     )
     .await
-    .unwrap();
+    .map_err(|e| e.to_string())?;
     let primary = host.local_addr().unwrap();
     tokio::spawn(Workers::default().run(
         Lease::Local,
         std::future::pending(),
         move |stop| async move { host.serve(stop).await.map_err(|e| e.to_string()) },
     ));
-    Served {
+    Ok(Served {
         primary: format!("http://{primary}"),
         web: format!("http://{web}"),
         seen,
-    }
+    })
 }
 
 /// What a browser asks before a request from `origin` that is not a simple
@@ -164,7 +170,8 @@ async fn a_named_origin_is_answered_with_paydays_lists() {
             Some(
                 "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Grpc-Timeout, \
                  X-Grpc-Web, X-User-Agent, authorization, payday-identity, payday-presence, \
-                 payday-subject, payday-recorded, payday-reason-bin, Range, If-None-Match"
+                 payday-subject, payday-recorded, payday-reason-bin, Range, If-None-Match, \
+                 paydirt-tenant"
             ),
             "{asked:?}"
         );
@@ -415,5 +422,49 @@ async fn a_page_may_send_every_header_the_page_package_sends() {
             allowed.contains(&name),
             "{at} sends {name}, and a page on a named origin is refused it at the preflight; if it is no header, it goes in NOT_HEADERS"
         );
+    }
+}
+
+/// A page on a named origin may send the headers this server reads: the
+/// account header, `paydirt-tenant` unless the app names another, and then
+/// that one as well. Nothing it did not name is allowed.
+#[tokio::test]
+async fn a_page_may_send_the_account_header_this_server_reads() {
+    let s = served().await;
+    let (_, headers) = preflight(&s, "POST", &["paydirt-tenant"]).await;
+    assert!(
+        headers.contains(&"paydirt-tenant".to_owned()),
+        "{headers:?}"
+    );
+    assert!(
+        !headers.contains(&"x-acme-account".to_owned()),
+        "{headers:?}"
+    );
+    assert!(!headers.contains(&"x-not-payday".to_owned()), "{headers:?}");
+
+    let s = served_reading(Some("x-acme-account")).await.unwrap();
+    let (_, headers) = preflight(&s, "POST", &["x-acme-account"]).await;
+    assert!(
+        headers.contains(&"x-acme-account".to_owned()),
+        "{headers:?}"
+    );
+    assert!(
+        headers.contains(&"paydirt-tenant".to_owned()),
+        "{headers:?}"
+    );
+    assert!(!headers.contains(&"x-not-payday".to_owned()), "{headers:?}");
+
+    // Named twice is listed once.
+    let s = served_reading(Some("paydirt-tenant")).await.unwrap();
+    let (_, headers) = preflight(&s, "POST", &[]).await;
+    assert_eq!(headers.iter().filter(|h| *h == "paydirt-tenant").count(), 1);
+}
+
+/// An account header that is not a lowercase header name is refused when the
+/// listener is configured, rather than sent to a browser.
+#[tokio::test]
+async fn an_account_header_that_is_no_header_name_is_refused() {
+    for bad in ["", "X-Acme", "x acme", "x-acme\r\nset-cookie: a=b"] {
+        assert!(served_reading(Some(bad)).await.is_err(), "{bad:?}");
     }
 }

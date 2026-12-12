@@ -252,6 +252,13 @@ limit, the role policy, the tenant policy and the app's interceptors. A refusal 
 answered as Connect's JSON error. The transfer is outside `deadline_ms` and
 `max_message_bytes`; `max_upload_size` holds an upload. The web listener lets a
 page read `ETag`, `Content-Range` and `Accept-Ranges`, as payday's `web.Cors` does.
+A page on a named origin may send the headers this server reads: the request
+headers payday's `web.Cors` allows and the account header, `paydirt-tenant` or
+the one `PAYDIRT_ACCOUNT_HEADER` names. An existing app whose pages on another
+origin send a custom account header adds, where its `src/main.rs` reads
+`PAYDIRT_ACCOUNT_HEADER`, the line that sets `web.account_header` on
+`config.serving.web` (as the current `src/main.rs` template does), and makes
+`config` mutable there.
 A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later.
 
 An app made before this with no such field needs nothing: what is generated names

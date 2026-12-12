@@ -264,7 +264,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("{}", result);
         return Ok(());
     }
-    let config = Config::load()?;
+    let mut config = Config::load()?;
     let addr = match std::env::var(paydirt::environment::PAYDIRT_LISTEN) {
         Ok(addr) => addr.parse()?,
         Err(std::env::VarError::NotPresent) => config.listen,
@@ -306,6 +306,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )?);
     }
     if let Ok(header) = std::env::var(paydirt::environment::PAYDIRT_ACCOUNT_HEADER) {
+        // A page on a named origin may send the account header this server reads.
+        if let Some(web) = config.serving.web.as_mut() {
+            web.account_header = Some(header.clone());
+        }
         db = db.with_account_header(header)?;
     }
     use paydirt::spin::{Lease, Placement};

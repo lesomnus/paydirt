@@ -76,6 +76,7 @@ async fn served_with(upload_limit: u64, deadline_ms: Option<u64>) -> Served {
                 listen: web,
                 origins: vec!["http://localhost:5173".into()],
                 tls: None,
+                account_header: None,
             }),
             deadline_ms,
             ..Default::default()
