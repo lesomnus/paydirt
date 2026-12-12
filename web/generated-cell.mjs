@@ -11,6 +11,7 @@ import { createClient,Code } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 
 import {operatorScenario} from "./generated-operator.mjs";
+import {operatorSearchCases} from "./generated-operator-search.mjs";
 import { exerciseTenancy } from "./generated-tenancy.mjs";
 import {queryScenario} from "./generated-query.js";
 import {goReference} from "./compare-queries.mjs";
@@ -151,6 +152,7 @@ try {
         await exerciseMove(robots,cell,own,foreign,opts("represented"),opts("reader"),primary.id,other.id);
         await exerciseTenancy(services,createConnectTransport({baseUrl,useBinaryFormat:true}),primary,other,allowedSet);
         await operatorScenario(app,process.env.CELL_PROJECT,{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},primary);
+        if(engine==="sqlite")await operatorSearchCases(app,env);
         console.log(engine,"served the user-written Move and enforced the dispatched method grant");
       }
       console.log(engine,"served Cell CRUD and enforced tenant scope using only the app entity declaration");

@@ -62,8 +62,10 @@ struct PastExpiry {
 struct Operator {actor:String,tenant:String,address:String}
 /// The search engine that keeps this deployment's index (payday's
 /// docs/guide/search.md §12): a name an adapter registered
-/// (`paydirt::search::register_engine`), and its options. None named is no
-/// engine, and a search reads each type's List.
+/// (`paydirt::search::register_engine`) -- `opensearch`, which this binary
+/// links (`paydirt::search::opensearch`), or one the app registers itself --
+/// and its options. None named is no engine, and a search reads each type's
+/// List.
 #[derive(Deserialize, Default)]
 struct Search {
     #[serde(default)]
@@ -269,7 +271,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let broker = config.watch.connect(&url).await?;
     // The engine the deployment names, and none for none: whether a write is
     // queued for it, whether the loop that keeps its index runs, and what a
-    // search asks are all decided by this one value.
+    // search asks are all decided by this one value. OpenSearch is linked in
+    // and registered here, so that `"engine": "opensearch"` names it.
+    paydirt::search::opensearch::register()?;
     let engine = paydirt::search::named_engine(&config.search.engine, config.search.options.clone()).await?;
     let search = engine.is_some();
     let store = open(&url, search)?.with_outbox(config.watch.outbox);

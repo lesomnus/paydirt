@@ -237,13 +237,13 @@ notify_test.go	387	TestNotifySharesTheBusinessTransaction	verified	store/sqlite+
 notify_test.go	439	TestNotifyListenReconcilesCreationReceiptsAndPolicyRevocation	verified	connect/postgres+nats	web/generated-replicas.mjs#L86	-
 notify_test.go	497	TestNotifyCrossReplicaListen	verified	connect/postgres+nats	web/generated-replicas.mjs#L86	-
 notify_test.go	563	TestNotifyPolicyReadsTheBusinessTransaction	verified	store/sqlite+postgres	runtime/tests/notify_policy.rs#L61	-
-opensearch_test.go	113	TestOpenSearchFindsWhatACallSavedAtOnce	tracked			134
-opensearch_test.go	235	TestOpenSearchDownIsUnavailableAndWritesGoOn	tracked			134
-opensearch_test.go	281	TestOpenSearchReindexesWithoutInterruption	tracked			134
-opensearch_test.go	356	TestOpenSearchForgetsAValueCleared	tracked			134
-opensearch_test.go	403	TestOpenSearchAnswersNoRowItsReadWouldNot	tracked			134
-opensearch_test.go	462	TestOpenSearchLiteralModesAreTheSearchWithNoEngine	tracked			134
-opensearch_test.go	512	TestOpenSearchPutsOffARowItCannotHold	tracked			134
+opensearch_test.go	113	TestOpenSearchFindsWhatACallSavedAtOnce	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L371	-
+opensearch_test.go	235	TestOpenSearchDownIsUnavailableAndWritesGoOn	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L514	-
+opensearch_test.go	281	TestOpenSearchReindexesWithoutInterruption	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L561	-
+opensearch_test.go	356	TestOpenSearchForgetsAValueCleared	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L632	-
+opensearch_test.go	403	TestOpenSearchAnswersNoRowItsReadWouldNot	tracked	native/opensearch	src/search/opensearch/tests.rs#L689	134
+opensearch_test.go	462	TestOpenSearchLiteralModesAreTheSearchWithNoEngine	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L676	-
+opensearch_test.go	512	TestOpenSearchPutsOffARowItCannotHold	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L725	-
 outbox_test.go	74	TestABrokerIsNamedAndNotDefaulted	verified	connect/sqlite	web/generated-replicas.mjs#L132	-
 outbox_test.go	101	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqlite	runtime/tests/outbox.rs#L96	-
 outbox_test.go	125	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L118	-
@@ -300,11 +300,11 @@ pastsay_test.go	367	TestAnEventFromBeforeThePastIsSaidAsItWasWritten	verified	co
 pastwriter_test.go	162	TestThePastIsWrittenByThePackageAlone	verified	connect/sqlite+postgres	web/generated-past-ops.js#L25	-
 pastwriter_test.go	253	TestThePastIsWrittenWhereverItsWriterIs	verified	connect/sqlite+postgres	web/generated-past-ops.js#L14	-
 pastwriter_test.go	341	TestNothingThePastIsWrittenWithWritesItByHand	verified	store/sqlite+postgres	runtime/tests/reference_cases/history.rs#L194	-
-pdcmd_search_test.go	46	TestSearchIsACommand	tracked			134
-pdcmd_search_test.go	63	TestSearchFlagsAreTheRequest	tracked			134
-pdcmd_search_test.go	111	TestSearchSaysWhenTheAnswerIsNotTheWholeOfIt	tracked			134
-pdcmd_search_test.go	129	TestSearchFormats	tracked			134
-pdcmd_search_test.go	194	TestSearchSaysADeploymentServesNone	tracked			134
+pdcmd_search_test.go	46	TestSearchIsACommand	verified	cli/native	web/generated-operator-search.mjs#L55	-
+pdcmd_search_test.go	63	TestSearchFlagsAreTheRequest	verified	cli/native	web/generated-operator-search.mjs#L70	-
+pdcmd_search_test.go	111	TestSearchSaysWhenTheAnswerIsNotTheWholeOfIt	verified	cli/native	web/generated-operator-search.mjs#L98	-
+pdcmd_search_test.go	129	TestSearchFormats	verified	cli/native	web/generated-operator-search.mjs#L110	-
+pdcmd_search_test.go	194	TestSearchSaysADeploymentServesNone	verified	cli/native	web/generated-operator-search.mjs#L142	-
 pdcmd_test.go	67	TestTheTreeIsWhatTheSchemaDeclared	verified	cli/native	tests/fleet/operator-types.rs#L46	-
 pdcmd_test.go	116	TestACommandTravelsTheWholeStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L55	-
 pdcmd_test.go	141	TestTheDefaultFormatIsReadable	verified	connect/sqlite+postgres	web/generated-operator.mjs#L35	-

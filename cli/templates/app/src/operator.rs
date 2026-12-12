@@ -1,5 +1,7 @@
 #[path="display.rs"]
 mod display;
+#[path = "operator_search.rs"]
+mod search;
 use __APP_CRATE__::{proto, transport::POLICIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, MessageDescriptor};
@@ -245,6 +247,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
             let (client, config, _guard) = connect()?;
             return handler(&client, &config, tail).await;
         }
+        crate::tree::Command::Search => return search::run(tree, tail, connect).await,
     };
     let policy = &policies[entity];
     let meta = &policy.methods[rpc];

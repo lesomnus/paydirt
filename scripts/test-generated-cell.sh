@@ -36,6 +36,13 @@ node generated-cell.mjs
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --bin fleet operator
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --lib catalog_sentences
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test pages --test search
+# payday's OpenSearch cases, against the cluster payday's own wrapper starts (nori, the security
+# plugin, an account narrowed to its prefix); PDTEST_OPENSEARCH already set names one instead.
+if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" || -n "${PDTEST_OPENSEARCH:-}" ]]; then
+  opensearch=()
+  [[ -n "${PDTEST_OPENSEARCH:-}" ]] || opensearch=("$PAYDIRT_GO_CHECKOUT/scripts/with-opensearch.sh")
+  "${opensearch[@]}" cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test opensearch
+fi
 node generated-replicas.mjs
 cargo test --manifest-path "$repo/Cargo.toml" -p paydirt-store --features sqlite,postgres --test notify_policy --test past_expiry
 
