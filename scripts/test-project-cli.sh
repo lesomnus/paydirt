@@ -52,7 +52,7 @@ if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
 grep -Fq 'sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.1' "$work/diag"
 rm -rf sandbox/node_modules sandbox/sandbox.js
 touch sandbox/client.js sandbox/modules.js sandbox/link.ts
-sed -i 's|"@lesomnus/grpc-dgram": "^0.1.1"|"@lesomnus/grpc-dgram": "0.1.0"|' sandbox/package.json
+sed -i 's|"@lesomnus/grpc-dgram": "^0.1.2"|"@lesomnus/grpc-dgram": "0.1.0"|' sandbox/package.json
 grep -Fq '"@lesomnus/grpc-dgram": "0.1.0"' sandbox/package.json
 (cd sandbox && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$work/sandbox"
 if "$bin" sandbox init 2>"$work/diag"; then exit 1; fi
