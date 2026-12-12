@@ -11,9 +11,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use connectrpc::{ConnectError, ErrorCode, client::ClientConfig};
 use fleet::{
     router,
-    services::app::{PairingServiceClient, RobotServiceClient, TenantServiceClient},
+    services::app::{HolderServiceClient, PairingServiceClient, RobotServiceClient, TenantServiceClient},
     storage::check_assets,
-    transport::{Database, MODEL, POLICIES},
+    transport::{ADMISSION_SCHEMA, Database, MODEL, POLICIES},
 };
 use paydirt::asset::{self, Asset, Store, flob, handler::Handler};
 use paydirt_store::{Call, Scope};
@@ -26,13 +26,21 @@ use std::sync::{
 
 type Transport = connectrpc::client::ServiceTransport<connectrpc::ConnectRpcService>;
 
+const DESCRIPTORS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/generated/storage/descriptors.binpb"
+));
+
 /// A deployment of this app keeping its files in `assets`, with a member of
-/// `acme` and a second tenant, `other`, nobody of the test's is in.
+/// `acme` and a second tenant, `other`, nobody of the test's is in; `admin`,
+/// a holder of `acme`. With `trail`, the trail keeps each write's value.
 struct Built {
     fixture: paydirt_test::Fixture,
     tenant: [u8; 16],
     other: [u8; 16],
+    holder: [u8; 16],
     assets: Arc<Store>,
+    trail: bool,
 }
 
 /// Clients of a server of the app, as the member.
@@ -40,6 +48,7 @@ struct Served {
     robots: RobotServiceClient<Transport>,
     pairings: PairingServiceClient<Transport>,
     tenants: TenantServiceClient<Transport>,
+    holders: HolderServiceClient<Transport>,
 }
 
 fn build() -> Built {
@@ -53,12 +62,15 @@ fn build_on(stores: Arc<dyn flob::Stores>) -> Built {
 fn build_with(stores: Arc<dyn flob::Stores>, config: asset::Config) -> Built {
     let fixture = paydirt_test::Fixture::new().unwrap();
     let (tenant, other) = (paydirt_test::id(1, 300), paydirt_test::id(1, 301));
+    let holder = paydirt_test::id(2, 302);
     let assets = config.on(stores).unwrap();
     let b = Built {
         fixture,
         tenant,
         other,
+        holder,
         assets,
+        trail: false,
     };
     b.fixture
         .store(MODEL, POLICIES)
@@ -66,17 +78,68 @@ fn build_with(stores: Arc<dyn flob::Stores>, config: asset::Config) -> Built {
         .seed(vec![
             ("app.Tenant".into(), json!({"id":STANDARD.encode(tenant),"alias":"acme"})),
             ("app.Tenant".into(), json!({"id":STANDARD.encode(other),"alias":"other"})),
+            (
+                "app.Holder".into(),
+                json!({"id":STANDARD.encode(holder),"tenant":{"id":STANDARD.encode(tenant)},"alias":"admin"}),
+            ),
         ])
         .unwrap();
     b
 }
 
+/// [build], with the trail keeping the value of each write: what keeps the
+/// most.
+fn keeping() -> Built {
+    Built {
+        trail: true,
+        ..build()
+    }
+}
+
 impl Built {
     /// A server whose caller sees `tenants`: the member's own tenant alone,
     /// or several.
+    fn store(&self) -> paydirt_store::Store {
+        let store = self.fixture.store(MODEL, POLICIES).unwrap();
+        if !self.trail {
+            return store;
+        }
+        store
+            .with_trail(
+                serde_json::from_value(json!({"default":"value"})).unwrap(),
+                DESCRIPTORS,
+                ADMISSION_SCHEMA,
+            )
+            .unwrap()
+    }
+
+    /// The trail's lines of the row `id`, in the order they were written.
+    fn trail_of(&self, id: &Value) -> Vec<Value> {
+        let audit = self
+            .fixture
+            .store(MODEL, POLICIES)
+            .unwrap()
+            .call(
+                &Scope::Internal,
+                Call {
+                    entity: "app.Audit".into(),
+                    method: "List".into(),
+                    request: json!({}),
+                },
+            )
+            .unwrap();
+        audit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|line| line["objectId"] == *id)
+            .cloned()
+            .collect()
+    }
+
     fn database(&self, tenants: Option<Vec<[u8; 16]>>) -> Database {
         let mut db = Database::from_store(
-            self.fixture.store(MODEL, POLICIES).unwrap(),
+            self.store(),
             &json!({"member":hex::encode(self.tenant),"outsider":hex::encode(self.other)})
                 .to_string(),
         )
@@ -106,7 +169,8 @@ impl Built {
         Served {
             robots: RobotServiceClient::new(transport.clone(), config.clone()),
             pairings: PairingServiceClient::new(transport.clone(), config.clone()),
-            tenants: TenantServiceClient::new(transport, config),
+            tenants: TenantServiceClient::new(transport.clone(), config.clone()),
+            holders: HolderServiceClient::new(transport, config),
         }
     }
 
@@ -195,15 +259,19 @@ fn violated(err: &ConnectError) -> Vec<String> {
     vs
 }
 
-/// TestAFileGoesUpIsWrittenOnARowAndComesDown: written on a robot by its
-/// digest through the served chain, read back with the size and the URL the
-/// server wrote -- not the URL the request said -- and downloaded by it.
+/// TestAFileGoesUpIsWrittenOnARowAndComesDown: uploaded over HTTP, written
+/// on a robot by its digest through the served chain, read back with the size
+/// and the URL the server wrote -- not the URL the request said -- and
+/// downloaded over HTTP by it.
 #[tokio::test]
 async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
     let b = build();
     let s = b.served();
+    let h = b.files(None);
     let content = "how to keep a robot";
-    let mut sent = b.uploaded_for(b.tenant, content).await;
+    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    assert_eq!(status, 201, "{body}");
+    let mut sent = uploaded(&body);
     sent["ref"]["url"] = json!("https://elsewhere.example/manual.pdf");
     sent["name"] = json!("manual.pdf");
     sent["mediaType"] = json!("application/pdf");
@@ -230,13 +298,15 @@ async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
     );
     assert_eq!(manual["name"], "manual.pdf");
     assert_eq!(manual["mediaType"], "application/pdf");
-    assert_eq!(
-        b.download(b.tenant, manual["ref"]["url"].as_str().unwrap()).await.as_deref(),
-        Some(content)
-    );
+    let (status, _, body) = send(&h, "GET", manual["ref"]["url"].as_str().unwrap(), &[MEMBER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, content);
 
-    // A size the request says is held to the store's.
-    let mut wrong = b.uploaded_for(b.tenant, content).await;
+    // A size the request says is held to the store's: a wrong one is not
+    // kept, it is refused. The same bytes again are the same answer.
+    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    assert_eq!(status, 200, "{body}");
+    let mut wrong = uploaded(&body);
     wrong["ref"]["size"] = json!((content.len() + 1).to_string());
     let err = s
         .robots
@@ -250,11 +320,13 @@ async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
 
 /// TestAFileOfAnotherTenantIsClaimedByItsDigest: a digest uploaded under
 /// another tenant's namespace is taken into this one's by a row that names it,
-/// whether a row of the other refers to it or not.
+/// whether a row of the other refers to it or not; until then it is not
+/// downloaded from this tenant's.
 #[tokio::test]
 async fn a_file_of_another_tenant_is_claimed_by_its_digest() {
     let b = build();
     let s = b.served();
+    let h = b.files(None);
     let uploaded = b.uploaded_for(b.other, "other's, uploaded").await;
     let held = b.uploaded_for(b.other, "other's, held").await;
     b.assets
@@ -263,7 +335,8 @@ async fn a_file_of_another_tenant_is_claimed_by_its_digest() {
         .unwrap();
     for (what, a) in [("uploaded", uploaded), ("held", held)] {
         let url = b.url(b.tenant, &a);
-        assert_eq!(b.download(b.tenant, &url).await, None, "{what}");
+        let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
+        assert_eq!(status, 404, "{what}: {body}");
         let v = row(s
             .robots
             .add(request(json!({"tenant":b.tenant_ref(),"alias":format!("arm-{what}"),"manual":a})))
@@ -271,10 +344,9 @@ async fn a_file_of_another_tenant_is_claimed_by_its_digest() {
             .unwrap()
             .into_owned());
         assert_eq!(v["manual"]["ref"]["url"], url, "{what}");
-        assert_eq!(
-            b.download(b.tenant, &url).await,
-            Some(format!("other's, {what}"))
-        );
+        let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
+        assert_eq!(status, 200, "{what}: {body}");
+        assert_eq!(body, format!("other's, {what}"));
     }
 }
 
@@ -322,12 +394,11 @@ async fn a_caller_of_several_tenants_claims_in_the_rows_tenant() {
 }
 
 /// TestAFileWrittenInTheCallIsKeptAsARef: `embedded` is stored in the row's
-/// tenant's namespace, and the row keeps the `ref` to it and none of its
-/// bytes. (Go reads the trail too; the trail is written below the gate, from
-/// the claimed request.)
+/// tenant's namespace, and the row -- and so the trail -- keeps the `ref` to
+/// it and none of its bytes.
 #[tokio::test]
 async fn a_file_written_in_the_call_is_kept_as_a_ref() {
-    let b = build();
+    let b = keeping();
     let s = b.served();
     let content = "a file small enough to send in the call, and findable";
     let v = row(s
@@ -356,12 +427,32 @@ async fn a_file_written_in_the_call_is_kept_as_a_ref() {
     assert!(got["manual"].get("embedded").is_none());
     assert!(!got.to_string().contains(&STANDARD.encode(content)));
     assert_eq!(got["manual"]["name"], "note.txt");
-    assert_eq!(
-        b.download(b.tenant, got["manual"]["ref"]["url"].as_str().unwrap())
-            .await
-            .as_deref(),
-        Some(content)
+
+    let lines = b.trail_of(&v["id"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let (patch, value) = (bytes_at(&lines[0], "patch"), bytes_at(&lines[0], "value"));
+    assert!(!patch.contains(content) && !value.contains(content), "the trail holds the bytes");
+    assert!(
+        patch.contains(got["manual"]["ref"]["digest"].as_str().unwrap()),
+        "the trail does not say what the row refers to"
     );
+
+    let (status, _, body) = send(
+        &b.files(None),
+        "GET",
+        got["manual"]["ref"]["url"].as_str().unwrap(),
+        &[MEMBER],
+        nothing(),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, content);
+}
+
+/// The bytes of the trail line's `part`, as text where they are.
+fn bytes_at(line: &Value, part: &str) -> String {
+    let b = STANDARD.decode(line[part].as_str().unwrap_or_default()).unwrap();
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// flob stores that count how often a namespace is used: whether a write
@@ -449,11 +540,11 @@ fn document(entries: Vec<Value>) -> Value {
 }
 
 /// TestAnApplyWritesTheFileItClaimed: a document that writes the column is
-/// claimed, and what is stored is the file the claim answered, not the one
-/// the document said. (Go reads the trail too; see above.)
+/// claimed, and what is stored -- and what the trail records the document as
+/// -- is the file the claim answered, not the one the document said.
 #[tokio::test]
 async fn an_apply_writes_the_file_it_claimed() {
-    let b = build();
+    let b = keeping();
     let s = b.served();
     let v = row(s
         .robots
@@ -476,6 +567,17 @@ async fn an_apply_writes_the_file_it_claimed() {
     assert_eq!(v["manual"]["ref"]["size"], json!("the manual, applied".len().to_string()));
     assert_eq!(v["manual"]["name"], "manual.pdf");
     assert!(!v.to_string().contains("elsewhere.example"));
+    let lines = b.trail_of(&v["id"]);
+    let applied = lines
+        .iter()
+        .find(|l| l["action"] == "/app.RobotService/Apply")
+        .unwrap_or_else(|| panic!("the Apply is not on the trail: {lines:?}"));
+    let patch = bytes_at(applied, "patch");
+    assert!(
+        patch.contains(&b.url(b.tenant, &a)),
+        "the trail records a document the server did not store"
+    );
+    assert!(!patch.contains("elsewhere.example"));
 
     // A file nobody uploaded is refused at the field.
     let err = s
@@ -644,6 +746,40 @@ async fn a_file_is_the_tenants_of_its_row_however_far_away() {
     assert_eq!(err.code, ErrorCode::NotFound, "{err}");
 }
 
+/// TestAPersonalFileIsNotOnTheTrail: a holder's portrait is declared
+/// personal, and the trail keeps that it was written and none of it -- its
+/// digest, its name -- at the level that keeps the most.
+#[tokio::test]
+async fn a_personal_file_is_not_on_the_trail() {
+    let b = keeping();
+    let s = b.served();
+    let mut portrait = b.uploaded_for(b.tenant, "a face").await;
+    portrait["name"] = json!("kim-somebody.png");
+    let id = json!(STANDARD.encode(b.holder));
+    let v = row(s
+        .holders
+        .patch(request(json!({"ref":{"id":id},"portrait":portrait,"dateUpdatedForce":true})))
+        .await
+        .unwrap()
+        .into_owned());
+    assert_eq!(v["portrait"]["ref"]["url"], b.url(b.tenant, &portrait));
+
+    let lines = b.trail_of(&id);
+    let patched = lines
+        .iter()
+        .find(|l| l["action"] == "/app.HolderService/Patch")
+        .unwrap_or_else(|| panic!("the Patch is not on the trail: {lines:?}"));
+    assert_eq!(patched["fields"], json!([17]));
+    for part in ["patch", "value"] {
+        let text = bytes_at(patched, part);
+        assert!(
+            !text.contains(portrait["ref"]["digest"].as_str().unwrap()),
+            "the trail holds the portrait's digest"
+        );
+        assert!(!text.contains("kim-somebody"), "the trail holds the portrait's name");
+    }
+}
+
 /// TestAWriteBehindTheGateIsNotClaimed: the gate claims what a caller's
 /// request sets, and a write that does not pass it is stored as it was
 /// written.
@@ -675,6 +811,71 @@ async fn a_write_behind_the_gate_is_not_claimed() {
         .unwrap()
         .unwrap();
     assert!(!kept.reference().unwrap().url.is_empty());
+}
+
+/// TestAFileARowLetGoOfStays: a row erased for good lets go of its file, and
+/// the file is downloaded all the same. Nothing of the server removes a file
+/// no row refers to.
+#[tokio::test]
+async fn a_file_a_row_let_go_of_stays() {
+    let b = build();
+    let s = b.served();
+    let a = b.uploaded_for(b.tenant, "a manual of a robot about to go").await;
+    let v = row(s
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm","manual":a})))
+        .await
+        .unwrap()
+        .into_owned());
+    b.fixture
+        .store(MODEL, POLICIES)
+        .unwrap()
+        .call(
+            &Scope::Internal,
+            Call {
+                entity: "app.Robot".into(),
+                method: "Erase".into(),
+                request: json!({"id":v["id"]}),
+            },
+        )
+        .unwrap();
+    let (status, _, body) = send(
+        &b.files(None),
+        "GET",
+        v["manual"]["ref"]["url"].as_str().unwrap(),
+        &[MEMBER],
+        nothing(),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, "a manual of a robot about to go");
+}
+
+/// TestATenantEmptiedIsNotListed: a tenant that leaves is emptied, and its
+/// namespace is no more.
+#[tokio::test]
+async fn a_tenant_emptied_is_not_listed() {
+    use flob::Namespacer;
+    use futures_util::StreamExt;
+    let stores = Arc::new(flob::MemStores::new());
+    let b = build_on(stores.clone());
+    let s = b.served();
+    let a = b.uploaded_for(b.tenant, "a manual of a tenant that leaves").await;
+    s.robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm","manual":a})))
+        .await
+        .unwrap();
+    b.uploaded_for(b.tenant, "an upload of a tenant that leaves").await;
+
+    let listed = async || -> Vec<String> { stores.namespaces().map(Result::unwrap).collect().await };
+    assert!(listed().await.contains(&asset::namespace_of(&b.tenant)));
+
+    let n = b.assets.empty(&b.tenant).await.unwrap();
+    assert_eq!(n, 2, "the manual and the upload no row refers to");
+    for v in listed().await {
+        assert_ne!(v, asset::namespace_of(&b.tenant));
+        assert!(!v.contains(&id(b.tenant)), "{v}");
+    }
 }
 
 /// TestNoDirectoryIsNoStart, as the server's own check: a schema with a file

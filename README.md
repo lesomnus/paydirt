@@ -1,6 +1,6 @@
 # Paydirt
 
-Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `4092fb9`](https://github.com/lesomnus/payday/tree/4092fb99c0a65c8b77612dfeb6d3d4a279856070).
+Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `35f81e3`](https://github.com/lesomnus/payday/tree/35f81e3c4dc63605541849c49d6e547b869d87a5).
 
 ## Create an app
 
@@ -30,7 +30,7 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 
 ## What is tested
 
-- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 659 reference app cases.
+- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 653 reference app cases.
 - **Schema and storage.** CI compares all 46 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
@@ -69,7 +69,7 @@ The server reads its start values from `env`, by the names in `paydirt::environm
 | `PAYDIRT_SEEDS` | Rows for an empty database: a JSON array of `{"entity": ..., "row": ...}`. |
 | `PAYDAY_SANDBOX_DIR` | Payday's. Absent or empty keeps the database and the files in memory. |
 
-The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `4092fb9`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
+The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `35f81e3`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
 
 ## Run the original Robot fixture
 
