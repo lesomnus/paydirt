@@ -101,3 +101,30 @@ async fn postgres_singleton_hands_off_its_dedicated_session() {
         h.await.unwrap().unwrap();
     }
 }
+/// A reindex holds its name on the lease until what it held is dropped, and a
+/// second process asking for it waits until then (payday's search §13).
+#[cfg(feature = "search-index")]
+#[tokio::test]
+async fn a_search_reindex_holds_the_lease_until_dropped() {
+    use paydirt::search::Lease as _;
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        return;
+    };
+    let lease = |n| Lease::Postgres {
+        dsn: url.clone(),
+        retry: Duration::from_millis(n),
+    };
+    let (first, second) = (lease(50), lease(50));
+    let held = first.hold("paydirt.test.reindex").await.unwrap();
+    let waiting = tokio::spawn(async move {
+        let _held = second.hold("paydirt.test.reindex").await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "held twice at once");
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("never held once released")
+        .unwrap();
+    assert!(Lease::Local.hold("paydirt.test.reindex").await.is_ok());
+}

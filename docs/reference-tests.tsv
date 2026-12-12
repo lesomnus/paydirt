@@ -478,7 +478,7 @@ search_test.go	509	TestSearchHoldsALyingEngineToTheReadPath	tracked			134
 search_test.go	580	TestSearchByFragmentsOfAnUnreadableRowTellsNothing	tracked			134
 search_test.go	685	TestSearchMatchesTheRowAsTheCallerReadsIt	tracked	connect/sqlite+postgres	web/generated-search.mjs#L108	134
 search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	tracked	connect/sqlite+postgres	web/generated-search.mjs#L117	134
-search_test.go	785	TestSearchFailsWithItsEngine	tracked			134
+search_test.go	785	TestSearchFailsWithItsEngine	verified	connect/sqlite	tests/fleet/search.rs#L263	-
 search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	tracked			134
 search_test.go	859	TestSearchWithNoFrameFindsNothing	tracked	connect/sqlite+postgres	web/generated-search.mjs#L135	134
 search_test.go	897	TestSearchAsARepresentedCaller	tracked			134
@@ -490,41 +490,41 @@ search_unread_test.go	278	TestSearchAsksNoMoreRoundsForARowItsScopeHides	tracked
 search_unread_test.go	362	TestSearchTellsOfARowALayerHidesToACallerWhoPadsItsCandidates	tracked			134
 search_unread_test.go	486	TestSearchTellsOfARowAScopeHidesOnALayersWord	tracked			134
 search_unread_test.go	548	TestSearchAtItsCapSaysThereMayBeMore	tracked			134
-search_unread_test.go	617	TestSearchAsksNoEngineAboutATypeItsScopeNarrows	tracked			134
+search_unread_test.go	617	TestSearchAsksNoEngineAboutATypeItsScopeNarrows	verified	connect/sqlite	tests/fleet/search.rs#L384	-
 search_unread_test.go	674	TestSearchAsksAnEngineAboutASetOnlyForACallerOfEverySet	tracked			134
 search_unread_test.go	737	TestSearchReadsATypeItsScopeNarrowsAsWithNoEngine	tracked			134
-search_unread_test.go	772	TestSearchTakesNoWordOfAnEngineAboutWhetherThereIsMore	tracked			134
+search_unread_test.go	772	TestSearchTakesNoWordOfAnEngineAboutWhetherThereIsMore	verified	connect/sqlite	tests/fleet/search.rs#L341	-
 search_unread_test.go	836	TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough	tracked			134
 search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead	tracked			134
-search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	tracked			134
+search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	verified	connect/sqlite	tests/fleet/search.rs#L294	-
 search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	verified	connect/tls-sqlite	web/generated-serving.mjs#L82	-
-searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	tracked			134
-searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked			134
-searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	tracked			134
-searchindex_test.go	414	TestIndexWhileTheEngineIsDown	tracked			134
-searchindex_test.go	463	TestIndexAWholeTenant	tracked			134
-searchindex_test.go	507	TestIndexMadeAgainFromTheRowsAnswersAsBefore	tracked			134
+searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L710	-
+searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L746	134
+searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L901	-
+searchindex_test.go	414	TestIndexWhileTheEngineIsDown	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1007	134
+searchindex_test.go	463	TestIndexAWholeTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1062	-
+searchindex_test.go	507	TestIndexMadeAgainFromTheRowsAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1176	-
 searchindex_test.go	557	TestIndexNoEngineNoLoop	tracked			134
-searchindex_test.go	583	TestIndexVersions	tracked			134
+searchindex_test.go	583	TestIndexVersions	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1116	-
 searchindex_test.go	639	TestIndexFilledByTheLoopShowsNothingUnreadable	tracked			134
 searchkept_test.go	61	TestIndexARowPutBackWhileTheLoopReadsItErasedIsFound	tracked			134
-searchkept_test.go	97	TestIndexARowPutBackUnderALoopWhoseClockRunsAheadIsFound	tracked			134
+searchkept_test.go	97	TestIndexARowPutBackUnderALoopWhoseClockRunsAheadIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1226	-
 searchkept_test.go	122	TestIndexACallerCannotChooseAVersion	tracked			134
 searchkept_test.go	150	TestReindexAFillDoesNotOutliveATenantErasedWhole	tracked			134
-searchkept_test.go	194	TestReindexAPutOnItsWayAcrossBeginIsRemoved	tracked			134
-searchkept_test.go	280	TestIndexAnEngineNamedAgainMakesWhatItMissed	tracked			134
-searchkept_test.go	333	TestIndexARollingDeployToNoEngineKeepsTheMark	tracked			134
-searchkept_test.go	401	TestIndexTheMarkIsOneLineAtOneKey	tracked			134
-searchqueue_test.go	98	TestEveryWriteOfASearchedRowIsALine	tracked			134
-searchqueue_test.go	178	TestAWriteThatIsNotCommittedLeavesNoLine	tracked			134
-searchqueue_test.go	292	TestRecordAndRecordErasedAreLinesToo	tracked			134
-searchqueue_test.go	326	TestAWholeTenantIsOneLine	tracked			134
-searchqueue_test.go	346	TestNoEngineNoLine	tracked			134
-searchqueue_test.go	381	TestTheQueueIsTakenOldestFirst	tracked			134
-searchqueue_test.go	508	TestTheQueuesClockIsTheDatabases	tracked			134
-searchqueue_test.go	553	TestTheQueueGivesHalfABatchToEach	tracked			134
-searchreindex_test.go	38	TestASavedRowIsFoundAtOnce	tracked			134
-searchreindex_test.go	98	TestASaveIsNeverFailedByTheEngine	tracked			134
+searchkept_test.go	194	TestReindexAPutOnItsWayAcrossBeginIsRemoved	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1257	-
+searchkept_test.go	280	TestIndexAnEngineNamedAgainMakesWhatItMissed	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1372	-
+searchkept_test.go	333	TestIndexARollingDeployToNoEngineKeepsTheMark	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1437	134
+searchkept_test.go	401	TestIndexTheMarkIsOneLineAtOneKey	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1339	-
+searchqueue_test.go	98	TestEveryWriteOfASearchedRowIsALine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L190	-
+searchqueue_test.go	178	TestAWriteThatIsNotCommittedLeavesNoLine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L283	-
+searchqueue_test.go	292	TestRecordAndRecordErasedAreLinesToo	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L371	-
+searchqueue_test.go	326	TestAWholeTenantIsOneLine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L420	-
+searchqueue_test.go	346	TestNoEngineNoLine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L449	-
+searchqueue_test.go	381	TestTheQueueIsTakenOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L512	-
+searchqueue_test.go	508	TestTheQueuesClockIsTheDatabases	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L620	-
+searchqueue_test.go	553	TestTheQueueGivesHalfABatchToEach	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L665	-
+searchreindex_test.go	38	TestASavedRowIsFoundAtOnce	verified	connect/sqlite	tests/fleet/search.rs#L189	-
+searchreindex_test.go	98	TestASaveIsNeverFailedByTheEngine	verified	connect/sqlite	tests/fleet/search.rs#L225	-
 searchreindex_test.go	137	TestARolledBackOrRefusedWriteIsNeverIndexed	tracked			134
 searchreindex_test.go	186	TestAWriteBeneathTheServersInACallIsIndexedToo	tracked			134
 searchreindex_test.go	229	TestAReindexWhileTheAppIsWrittenTo	tracked			134
@@ -532,7 +532,7 @@ searchreindex_test.go	286	TestAReindexThatFailsLeavesTheOldIndex	tracked			134
 searchreindex_test.go	330	TestTheLoopMakesTheIndexAsItStarts	tracked			134
 searchreindex_test.go	394	TestAReindexAnswersAsBefore	tracked			134
 searchreindex_test.go	429	TestAnIndexMadeAgainShowsNothingUnreadable	tracked			134
-searchreindex_test.go	474	TestTheStatusOfAnIndex	tracked			134
+searchreindex_test.go	474	TestTheStatusOfAnIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1479	-
 searchreindex_test.go	533	TestAnEngineWithoutTheAbilitiesInTheApp	tracked			134
 secret_test.go	22	TestASecretIsNotAnsweredWith	verified	connect/sqlite+postgres	web/generated-cell.mjs#L103	-
 secret_test.go	63	TestASecretThatIsNotBytesIsNotAnsweredWith	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-

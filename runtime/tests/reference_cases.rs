@@ -1271,8 +1271,11 @@ fn count_sql(url: &str, sql: &str) -> i64 {
             .unwrap()
             .n;
     }
+    let mut db = diesel::SqliteConnection::establish(url).unwrap();
+    // A loop may be writing beside the count.
+    db.batch_execute("PRAGMA busy_timeout = 10000").unwrap();
     diesel::sql_query(sql)
-        .get_result::<Count>(&mut diesel::SqliteConnection::establish(url).unwrap())
+        .get_result::<Count>(&mut db)
         .unwrap()
         .n
 }
@@ -2238,3 +2241,6 @@ mod queries;
 
 #[path = "reference_cases/history.rs"]
 mod history;
+
+#[path = "reference_cases/search.rs"]
+mod search;

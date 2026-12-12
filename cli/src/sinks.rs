@@ -103,6 +103,7 @@ pub fn generate(work: &Path) -> Result<()> {
     let mut search_fields = String::new();
     let mut search_bounds = Vec::new();
     let mut search_arms = String::new();
+    let mut ref_arms = String::new();
     let mut search_stack = String::new();
     // Read resources have service contracts but no ORM entity or SQL sink. Their
     // provider owns filtering, pagination and authorization of each snapshot.
@@ -454,26 +455,47 @@ pub fn generate(work: &Path) -> Result<()> {
         )?;
 
         let layer = name.replace('.', "__").to_snake_case();
-        if searched
-            .iter()
-            .any(|n| n["entity"] == name.as_str() && n.get("list").is_some())
-        {
-            let (input, output) = types.get("list").ok_or("missing List message types")?;
-            let input = message_path(input, "crate::proto");
-            let output = message_path(output, "crate::proto");
-            let select = input
-                .strip_suffix("ListRequest")
-                .ok_or("a List asked by no ListRequest")?
-                .to_owned()
-                + "Select";
+        if let Some(n) = searched.iter().find(|n| {
+            n["entity"] == name.as_str() && (n.get("list").is_some() || n.get("get").is_some())
+        }) {
             let at = search_bounds.len();
             writeln!(search_fields, "pub {layer}: T{at},")?;
             search_bounds.push(format!("T{at}: {svc}"));
             writeln!(search_stack, "{layer}: stack.{layer}(),")?;
-            writeln!(
-                search_arms,
-                "{name:?} => {{ let req={input} {{ after, size, select: ::buffa::MessageField::some({select} {{ all: Some(true), ..Default::default() }}), ..Default::default() }}; let bytes=req.encode_to_bytes(); let view={input}::decode_view(&bytes).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; let reply=self.{layer}.list(ctx,ServiceRequest::from_parts(&view,&bytes)).await?; let wire=reply.body.encode(::connectrpc::CodecFormat::Proto)?; let page={output}::decode_from_slice(&wire).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search response\"))?; crate::resource::Page::of({name:?},&page.items,page.next) }}"
-            )?;
+            if n.get("list").is_some() {
+                let (input, output) = types.get("list").ok_or("missing List message types")?;
+                let input = message_path(input, "crate::proto");
+                let output = message_path(output, "crate::proto");
+                let select = input
+                    .strip_suffix("ListRequest")
+                    .ok_or("a List asked by no ListRequest")?
+                    .to_owned()
+                    + "Select";
+                writeln!(
+                    search_arms,
+                    "{name:?} => {{ let req={input} {{ after, size, select: ::buffa::MessageField::some({select} {{ all: Some(true), ..Default::default() }}), ..Default::default() }}; let bytes=req.encode_to_bytes(); let view={input}::decode_view(&bytes).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; let reply=self.{layer}.list(ctx,ServiceRequest::from_parts(&view,&bytes)).await?; let wire=reply.body.encode(::connectrpc::CodecFormat::Proto)?; let page={output}::decode_from_slice(&wire).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search response\"))?; crate::resource::Page::of({name:?},&page.items,page.next) }}"
+                )?;
+            }
+            // A row an engine named is read back by key as the caller: a List
+            // filtered by refs where it has one, and its Get otherwise.
+            if n["listByRef"] == true {
+                let (input, output) = types.get("list").ok_or("missing List message types")?;
+                let input = message_path(input, "crate::proto");
+                let output = message_path(output, "crate::proto");
+                let size = n["listPage"].as_u64().unwrap_or(1).max(1);
+                writeln!(
+                    ref_arms,
+                    "{name:?} => {{ let filters: Vec<_> = ids.iter().map(|id| ::serde_json::json!({{\"ref\": {{\"id\": crate::resource::encoded(id)}}}})).collect(); let mut items = Vec::new(); let mut after = String::new(); loop {{ let mut req: {input} = ::serde_json::from_value(::serde_json::json!({{\"filters\": filters, \"select\": {{\"all\": true}}}})).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; req.after = after.clone(); req.size = {size}; let bytes=req.encode_to_bytes(); let view={input}::decode_view(&bytes).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; let reply=self.{layer}.list(ctx.clone(),ServiceRequest::from_parts(&view,&bytes)).await?; let wire=reply.body.encode(::connectrpc::CodecFormat::Proto)?; let page={output}::decode_from_slice(&wire).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search response\"))?; items.extend(page.items); if page.next.is_empty() {{ break; }} if page.next == after {{ return Err(::connectrpc::ConnectError::internal(\"search: the List of {name} answered the cursor it was asked with\")); }} after = page.next; }} crate::resource::Page::of({name:?},&items,String::new()) }}"
+                )?;
+            } else if n.get("get").is_some() {
+                let (input, output) = types.get("get").ok_or("missing Get message types")?;
+                let input = message_path(input, "crate::proto");
+                let output = message_path(output, "crate::proto");
+                writeln!(
+                    ref_arms,
+                    "{name:?} => {{ let mut items = Vec::new(); for id in &ids {{ let req: {input} = ::serde_json::from_value(::serde_json::json!({{\"ref\":{{\"id\":crate::resource::encoded(id)}}}})).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; let bytes=req.encode_to_bytes(); let view={input}::decode_view(&bytes).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; match self.{layer}.get(ctx.clone(),ServiceRequest::from_parts(&view,&bytes)).await {{ Ok(reply) => {{ let wire=reply.body.encode(::connectrpc::CodecFormat::Proto)?; items.push({output}::decode_from_slice(&wire).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search response\"))?); }} Err(e) if matches!(e.code, ::connectrpc::ErrorCode::NotFound | ::connectrpc::ErrorCode::PermissionDenied) => {{}} Err(e) => return Err(e), }} }} crate::resource::Page::of({name:?},&items,String::new()) }}"
+                )?;
+            }
         }
         writeln!(
             next_methods,
@@ -510,6 +532,11 @@ pub fn generate(work: &Path) -> Result<()> {
         )?;
         writeln!(published, "\"{name}Service\" => {install},")?;
     }
+    let search_table = if searched.is_empty() {
+        "None".to_owned()
+    } else {
+        format!("Some(include_str!({:?}))", crate::search::FILE)
+    };
     let search = if searched.is_empty() {
         "None".to_owned()
     } else {
@@ -534,6 +561,18 @@ pub fn generate(work: &Path) -> Result<()> {
                         match entity {{
                             {search_arms}
                             _ => Err(::connectrpc::ConnectError::internal(format!("search: {{entity}} is read by no List"))),
+                        }}
+                    }})
+                }}
+                fn refs<'a>(&'a self, ctx: RequestContext, entity: &'a str, ids: Vec<[u8; 16]>)
+                    -> ::futures_util::future::BoxFuture<'a, Result<crate::resource::Page, ::connectrpc::ConnectError>> {{
+                    Box::pin(async move {{
+                        #[allow(unused_imports)] use buffa::{{Message, HasMessageView}};
+                        #[allow(unused_imports)] use connectrpc::Encodable;
+                        let _ = (&ctx, &ids);
+                        match entity {{
+                            {ref_arms}
+                            _ => Err(::connectrpc::ConnectError::internal(format!("search: {{entity}} is read back by no List or Get"))),
                         }}
                     }})
                 }}
@@ -571,6 +610,9 @@ pub fn generate(work: &Path) -> Result<()> {
         /// the base and layers explicitly, including a stack without a DB Sink.
         /// It mounts the cross-entity ResourceService too, whose search reads each
         /// type through this stack.
+        /// The search table (`search.json`), which the loop keeping an engine's
+        /// index reads rows by; none when nothing declares a search.
+        pub const SEARCH_TABLE: Option<&str> = {search_table};
         pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {{
             use server::Server;
             let search = {search};

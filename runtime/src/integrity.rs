@@ -895,13 +895,21 @@ impl Transaction<'_> {
             .policies
             .get(name)
             .ok_or_else(|| Fault::invalid("unknown audit kind"))?;
-        if policy.entity["trail"].get("off").is_some() {
-            return Ok(0);
-        }
         let domain = policy.entity["domain"]
             .as_u64()
             .and_then(|n| u8::try_from(n).ok())
             .ok_or_else(|| Fault::invalid("expected a domain"))?;
+        if policy.entity["trail"].get("off").is_some() {
+            let objects: Vec<_> = objects
+                .iter()
+                .copied()
+                .filter(|o| paydirt::has_domain(o, domain))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            self.search_recorded(entity, &objects)?;
+            return Ok(0);
+        }
         if self.trail.and_then(|r| r.keys.as_ref()).is_none() {
             return Err(Fault::precondition("record requires digest keys"));
         }
@@ -934,6 +942,8 @@ impl Transaction<'_> {
             self.sign_write(entity, row.as_ref(), &mut line)?;
             self.insert(&audit, &line)?;
         }
+        let objects: Vec<_> = objects.into_iter().collect();
+        self.search_recorded(entity, &objects)?;
         Ok(objects.len())
     }
 }

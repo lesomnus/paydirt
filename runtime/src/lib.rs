@@ -35,6 +35,7 @@ mod past_facts;
 mod past_values;
 mod relations;
 pub mod resource;
+pub mod search;
 pub mod secrets;
 mod seen;
 mod session;
@@ -217,6 +218,7 @@ pub struct Store {
     inputs: Inputs,
     admission: Option<admission::Rules>,
     outbox: bool,
+    search: bool,
     committed: Option<paydirt::watch::Event>,
     namer: Box<dyn naming::Namer>,
     db: Connection,
@@ -245,6 +247,7 @@ impl Store {
             inputs: Inputs::default(),
             namer: Box::new(naming::names),
             outbox: true,
+            search: false,
             committed: None,
             db,
             session: None,
@@ -389,6 +392,7 @@ impl Store {
         let mut changes = Vec::new();
         self.committed = None;
         let mut written = access::Subjects::new();
+        let mut searched = Vec::new();
         let result = self.db.transaction(|db| {
             let mut seen = seen::Seen::default();
             let mut tx = Transaction {
@@ -399,6 +403,7 @@ impl Store {
                 seen: Some(&mut seen),
                 changes: &mut changes,
                 outbox: self.outbox,
+                searched: self.search.then_some(&mut searched),
                 trail: self.trail.as_ref(),
                 resources: self.resources.as_ref(),
                 topic_policy: self.topic_policy.as_deref(),
@@ -447,6 +452,9 @@ pub struct Transaction<'a> {
     seen: Option<&'a mut seen::Seen>,
     changes: &'a mut Vec<paydirt::watch::Change>,
     outbox: bool,
+    /// The lines this transaction put on the search queue, when the
+    /// deployment has an engine; none when it has none.
+    searched: Option<&'a mut Vec<paydirt::search::Stale>>,
     inputs: &'a Inputs,
     namer: &'a dyn naming::Namer,
     db: &'a mut dyn Driver,

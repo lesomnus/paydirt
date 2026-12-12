@@ -29,6 +29,7 @@ impl Transaction<'_> {
             )?;
         }
         self.changed(e, row, method)?;
+        self.search_written(e, row)?;
         let policy = self
             .policies
             .get(&e.name)
@@ -175,6 +176,7 @@ impl Transaction<'_> {
             seen: None,
             changes: self.changes,
             outbox: self.outbox,
+            searched: self.searched.as_deref_mut(),
             trail: self.trail,
             resources: self.resources,
             topic_policy: self.topic_policy,

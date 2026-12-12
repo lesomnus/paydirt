@@ -106,6 +106,8 @@ pub(crate) struct Session {
     origin: Option<Call>,
     pub seen: crate::seen::Seen,
     changes: Vec<paydirt::watch::Change>,
+    /// The lines its writes put on the search queue.
+    searched: Vec<paydirt::search::Stale>,
     pub id: String,
     pub frame: Frame,
     pub failed: Option<Fault>,
@@ -240,6 +242,7 @@ impl Store {
                     operations: Default::default(),
                     seen: Default::default(),
                     changes: Vec::new(),
+                    searched: Vec::new(),
                     id,
                     frame,
                     failed: None,
@@ -265,6 +268,7 @@ impl Store {
                         seen: None,
                         changes: &mut session.changes,
                         outbox: false,
+                        searched: None,
                         trail: self.trail.as_ref(),
                         resources: None,
                         topic_policy: None,
@@ -293,7 +297,11 @@ impl Store {
                 if let Some(err) = failed {
                     return Err(err);
                 }
-                if session.changes.is_empty() {
+                let searched: Vec<_> = crate::search::noted(&session.searched)
+                    .into_iter()
+                    .map(|v| serde_json::json!({"type":v.of,"id":paydirt::format_id(&v.object),"at":v.at}))
+                    .collect();
+                if session.changes.is_empty() && searched.is_empty() {
                     return Ok(Value::Null);
                 }
                 let event = paydirt::watch::Event {
@@ -310,6 +318,9 @@ impl Store {
                 let mut receipt =
                     serde_json::to_value(event).map_err(|e| Fault::internal(e.to_string()))?;
                 receipt["writtenSubjects"] = serde_json::json!(written);
+                if !searched.is_empty() {
+                    receipt["searched"] = serde_json::json!(searched);
+                }
                 Ok(receipt)
             }
         }
@@ -366,6 +377,7 @@ impl Store {
             seen: (!session.frame.tenant.is_empty()).then_some(&mut session.seen),
             changes: &mut session.changes,
             outbox: self.outbox,
+            searched: self.search.then_some(&mut session.searched),
             trail: self.trail.as_ref(),
             resources: self.resources.as_ref(),
             topic_policy: self.topic_policy.as_deref(),
@@ -430,6 +442,7 @@ impl Store {
                     seen: None,
                     changes: tx.changes,
                     outbox: tx.outbox,
+                    searched: tx.searched.as_deref_mut(),
                     trail: tx.trail,
                     resources: tx.resources,
                     topic_policy: tx.topic_policy,

@@ -112,43 +112,59 @@ impl Transaction<'_> {
         if let Scope::Granted {
             sets: Some(sets), ..
         } = self.scope
+            && let Some(f) = self.set_field(e)
         {
-            let group = e
-                .fields
+            let ids: Vec<_> = sets
                 .iter()
-                .find(|f| f.number == 3 && !f.target.is_empty() && f.is_column());
-            let is_set = self.model.entities.iter().any(|entity| {
-                entity
-                    .fields
-                    .iter()
-                    .any(|f| f.number == 3 && f.target == e.name && f.is_column())
-            });
-            if let Some(f) = group.or_else(|| is_set.then(|| e.key().ok()).flatten()) {
-                let ids: Vec<_> = sets
-                    .iter()
-                    .map(|id| q.param(Bind::Bytes(id.clone()), self.db.dialect()))
-                    .collect();
-                if ids.is_empty() {
-                    parts.push("1=0".into());
-                } else {
-                    parts.push(format!(
-                        "{alias}.{} IN ({})",
-                        quote(&f.column()),
-                        ids.join(",")
-                    ));
-                }
+                .map(|id| q.param(Bind::Bytes(id.clone()), self.db.dialect()))
+                .collect();
+            if ids.is_empty() {
+                parts.push("1=0".into());
+            } else {
+                parts.push(format!(
+                    "{alias}.{} IN ({})",
+                    quote(&f.column()),
+                    ids.join(",")
+                ));
             }
         }
         let Some(ids) = self.scope.tenants() else {
             return Ok(parts);
         };
+        parts.extend(self.tenant_clause(e, ids, q, alias)?);
+        Ok(parts)
+    }
+    /// The column a caller's sets narrow `e` by: its set at field 3, or its
+    /// own key where it is the set others are in; none for an entity in no set.
+    pub(crate) fn set_field<'e>(&self, e: &'e Entity) -> Option<&'e Field> {
+        let group = e
+            .fields
+            .iter()
+            .find(|f| f.number == 3 && !f.target.is_empty() && f.is_column());
+        let is_set = self.model.entities.iter().any(|entity| {
+            entity
+                .fields
+                .iter()
+                .any(|f| f.number == 3 && f.target == e.name && f.is_column())
+        });
+        group.or_else(|| is_set.then(|| e.key().ok()).flatten())
+    }
+    /// The rows of `e` in one of `ids`, by its tenant path; none for an
+    /// entity in no tenant.
+    pub(crate) fn tenant_clause(
+        &self,
+        e: &Entity,
+        ids: &[Vec<u8>],
+        q: &mut Query,
+        alias: &str,
+    ) -> Result<Option<String>> {
         let p = &self
             .policies
             .get(&e.name)
             .ok_or_else(|| Fault::denied("entity has no scope declaration"))?
             .entity;
         if p.get("global").is_some() {
-            return Ok(parts);
+            return Ok(None);
         }
         let paths: Vec<&str> = if p.get("tenant").is_some() {
             vec![&e.key]
@@ -174,8 +190,7 @@ impl Transaction<'_> {
         }
         let mut any = Vec::new();
         if ids.is_empty() {
-            parts.push("1=0".into());
-            return Ok(parts);
+            return Ok(Some("1=0".into()));
         }
         for path in paths {
             let name = self.tenant_path(e, path, alias, 0)?;
@@ -185,8 +200,7 @@ impl Transaction<'_> {
                 .collect();
             any.push(format!("{name} IN ({})", vs.join(",")));
         }
-        parts.push(format!("({})", any.join(" OR ")));
-        Ok(parts)
+        Ok(Some(format!("({})", any.join(" OR "))))
     }
     pub(crate) fn resolved(&mut self, f: &Field, input: &Value) -> Result<Bind> {
         if f.target.is_empty() {
@@ -731,6 +745,7 @@ impl Transaction<'_> {
                 Ok(Value::Null)
             }
             "$resource_visible" => self.visible_resource(e, req),
+            "$search_narrowing" => self.search_narrowing(e),
             "$expire_past" => self.expire_history(req),
             "$begin_event" => self.begin_event(e, req),
             "$event_facts" => self.event_facts(e, &req["event"], req),

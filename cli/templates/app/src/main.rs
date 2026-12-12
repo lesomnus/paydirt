@@ -60,6 +60,36 @@ struct PastExpiry {
 }
 #[derive(Deserialize)]
 struct Operator {actor:String,tenant:String,address:String}
+/// The search engine that keeps this deployment's index (payday's
+/// docs/guide/search.md §12): a name an adapter registered
+/// (`paydirt::search::register_engine`), and its options. None named is no
+/// engine, and a search reads each type's List.
+#[derive(Deserialize, Default)]
+struct Search {
+    #[serde(default)]
+    engine: String,
+    #[serde(default)]
+    options: paydirt::search::Options,
+}
+/// Whether app.json names a search engine, for the commands that write
+/// without serving: every write of a searched row then puts a line on the
+/// queue its index is kept from, whatever wrote it.
+fn names_engine() -> Result<bool, Box<dyn Error>> {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default)]
+        search: Search,
+    }
+    match fs::read("app.json") {
+        Ok(bytes) => Ok(!serde_json::from_slice::<Only>(&bytes)?.search.engine.is_empty()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+/// The store every write of this process goes through.
+fn open(url: &str, search: bool) -> paydirt_store::Result<paydirt_store::Store> {
+    __APP_CRATE__::resource::record(paydirt_store::Store::open(url, MODEL, POLICIES)?)?.with_search(search)
+}
 #[derive(Deserialize)]
 struct Config {
     operator:Option<Operator>,
@@ -72,6 +102,8 @@ struct Config {
     meter: Option<Meter>,
     notification_expiry_ms: Option<u64>,
     past_expiry: Option<PastExpiry>,
+    #[serde(default)]
+    search: Search,
 
     grant_source: Option<grants::Source>,
     #[serde(default)]
@@ -133,7 +165,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         #[derive(Deserialize)]
         struct Expiry {window:paydirt_store::past_expiry::Window,#[serde(default)]dry_run:bool}
         let req:Expiry=serde_json::from_str(config)?;
-        let mut store=__APP_CRATE__::resource::record(paydirt_store::Store::open(&url,MODEL,POLICIES)?)?;
+        let mut store=open(&url,names_engine()?)?;
         println!("{}",serde_json::to_string(&store.expire_past(paydirt::parse_id(tenant).ok_or("invalid tenant UUID")?,&req.window,req.dry_run)?)?);
         return Ok(());
     }
@@ -143,7 +175,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         struct Record { action: String, ids: Vec<String>, #[serde(default)] erased:bool }
         let req:Record=serde_json::from_str(request)?;
         let ids=req.ids.iter().map(|v|paydirt::parse_id(v).ok_or("invalid row UUID")).collect::<Result<Vec<_>,_>>()?;
-        let mut store=__APP_CRATE__::resource::record(paydirt_store::Store::open(&url,MODEL,POLICIES)?)?;
+        let mut store=open(&url,names_engine()?)?;
         let archive=paydirt_store::archive_files::Archive::verification_from_environment()?;
         println!("{}",store.transaction(&paydirt_store::Scope::Internal,|tx|tx.record_objects_with_archive(entity,&ids,&req.action,req.erased,archive.as_ref()))?);
         return Ok(());
@@ -167,7 +199,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let result=match args.as_slice(){
             [cmd] if cmd=="trail-receipts"=>serde_json::to_value(vault.trail_receipts()?)?,
             _ if args[0]=="trail-pass" && (args.len()==1 || args[1..]==["--dry-run"])=>{
-                let mut store=__APP_CRATE__::resource::record(paydirt_store::Store::open(&url,MODEL,POLICIES)?)?;
+                let mut store=open(&url,names_engine()?)?;
                 serde_json::to_value(store.sweep_trail(&vault,args.len()==2)?)?
             }
             _=>return Err("expected trail-pass [--dry-run] or trail-receipts".into()),
@@ -180,7 +212,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let archive=Archive::from_environment;
         let vault=archive(paydirt::environment::PAYDIRT_ARCHIVE_DIR,paydirt::environment::PAYDIRT_ARCHIVE_KEY)?;
         let export=std::env::var_os(paydirt::environment::PAYDIRT_EXPORT_DIR).map(|_|archive(paydirt::environment::PAYDIRT_EXPORT_DIR,paydirt::environment::PAYDIRT_EXPORT_KEY)).transpose()?;
-        let mut store=__APP_CRATE__::resource::record(paydirt_store::Store::open(&url,MODEL,POLICIES)?)?;
+        let mut store=open(&url,names_engine()?)?;
         if command=="trail-read"{
             let tenant=paydirt::parse_id(argument).ok_or("invalid tenant identifier")?;
             println!("{}",serde_json::to_string(&store.read_tenant_trail(&vault,tenant)?)?);
@@ -210,9 +242,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         };
         let config = Config::load()?;
         let broker = config.watch.connect(&url).await?;
-        let mut store =
-            __APP_CRATE__::resource::record(paydirt_store::Store::open(&url, MODEL, POLICIES)?)?
-                .with_outbox(config.watch.outbox);
+        let mut store = open(&url, !config.search.engine.is_empty())?.with_outbox(config.watch.outbox);
         let call = paydirt_store::Call {
             entity: entity.clone(),
             method: method.clone(),
@@ -237,9 +267,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let principals = std::env::var(paydirt::environment::PAYDIRT_PRINCIPALS).unwrap_or_else(|_| "{}".into());
     let broker = config.watch.connect(&url).await?;
-    let store =
-        __APP_CRATE__::resource::record(paydirt_store::Store::open(&url, MODEL, POLICIES)?)?
-            .with_outbox(config.watch.outbox);
+    // The engine the deployment names, and none for none: whether a write is
+    // queued for it, whether the loop that keeps its index runs, and what a
+    // search asks are all decided by this one value.
+    let engine = paydirt::search::named_engine(&config.search.engine, config.search.options.clone()).await?;
+    let search = engine.is_some();
+    let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?
         .with_broker(broker.clone())
         .allow_general_writes(config.allow_general_writes);
@@ -264,8 +297,51 @@ async fn main() -> Result<(), Box<dyn Error>> {
         db = db.with_account_header(header)?;
     }
     use paydirt::spin::{Lease, Placement};
-    let mut workers = __APP_CRATE__::workers(&db)?;
+    let lease = match config.worker_lease.as_deref() {
+        None | Some("local") => Lease::Local,
+        Some("postgres") => Lease::Postgres {
+            dsn: url.clone(),
+            retry: Duration::from_secs(1),
+        },
+        Some(v) => return Err(format!("unknown worker lease {v}").into()),
+    };
     let declared:paydirt_store::Policies=serde_json::from_str(POLICIES)?;
+    let table = paydirt::search::Names::parse(__APP_CRATE__::storage::SEARCH_TABLE.unwrap_or("[]"))?;
+    let source = |url: &str| -> Result<Arc<paydirt_store::search::Source>, String> {
+        let store = paydirt_store::Store::open(url, MODEL, POLICIES).map_err(|e| e.to_string())?;
+        Ok(Arc::new(paydirt_store::search::Source::new(store, table.clone()).map_err(|e| e.to_string())?))
+    };
+    // The loop that keeps the engine's index from the queue, under the lease
+    // as one process at a time; and what a call wrote, indexed before it answers.
+    let indexer = match engine {
+        Some(engine) => {
+            let rows = source(&url)?;
+            let mut x = paydirt::search::Indexer::new(rows.clone(), rows, engine);
+            x.shape = paydirt::search::shape_of(&table);
+            x.lease = Some(Arc::new(lease.clone()));
+            db = db.with_search(paydirt::search::Fresh::new(x.clone()), Default::default());
+            Some(x)
+        }
+        None => None,
+    };
+    let mut workers = __APP_CRATE__::workers(&db)?;
+    if let Some(x) = indexer {
+        workers.add(paydirt::search::INDEXER_NAME, Placement::Singleton, move |stop| {
+            let x = x.clone();
+            async move { x.spin(stop.cancelled()).await }
+        })?;
+    } else if declared.values().any(|p| p.entity["own"] == "OWN_SEARCH_STALE") {
+        // With no engine, every process says so on the queue, for one named
+        // again to know what it missed.
+        let queue = source(&url)?;
+        workers.add(paydirt::search::UNKEPT_NAME, Placement::Everywhere, move |stop| {
+            let queue = queue.clone();
+            async move {
+                paydirt::search::unkept(queue, paydirt::search::stderr(), stop.cancelled()).await;
+                Ok(())
+            }
+        })?;
+    }
     let has_retention=declared.values().any(|p|p.application["notify"]["keep"]["days"].as_u64().is_some_and(|days|days>0));
     if let Some(ms) = config.notification_expiry_ms.or(has_retention.then_some(3_600_000)) {
         if ms == 0 {
@@ -345,7 +421,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let url=url.clone();
             let window=expiry.window.clone();
             async move {
-                let mut store=__APP_CRATE__::resource::record(paydirt_store::Store::open(&url,MODEL,POLICIES).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                let mut store=open(&url,search).map_err(|e|e.to_string())?;
                 loop {
                     if stop.stopped(){return Ok(())}
                     match store.expire_all_past(|_|Ok(window.clone())) {
@@ -360,14 +436,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(source) = config.grant_source {
         grants::register(&mut workers, &url, source)?;
     }
-    let lease = match config.worker_lease.as_deref() {
-        None | Some("local") => Lease::Local,
-        Some("postgres") => Lease::Postgres {
-            dsn: url,
-            retry: Duration::from_secs(1),
-        },
-        Some(v) => return Err(format!("unknown worker lease {v}").into()),
-    };
     let routes = router(db.clone(), config.service_name.clone());
     let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, routes::http(&db))
         .await
