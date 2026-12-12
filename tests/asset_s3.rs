@@ -1,12 +1,13 @@
-//! The file handler on S3 (flob's `S3Stores`, MinIO on the test node):
+//! The file handler on S3 (flob's `S3Stores`, on versitygw in CI):
 //! asked about first, sent straight to the bucket by a `PUT` the store
 //! signed, and downloaded from it by a URL it signed -- payday#447, which Go
 //! tried against MinIO in the pull request that brought it in, and
 //! `asset/assetclient/direct_test.go` against a fake bucket.
 //!
 //! `PAYDIRT_TEST_S3` is `http://<key>:<secret>@<host:port>/<bucket>`, and the
-//! bucket must exist. Without it every test is skipped, so CI, which has no
-//! service, does not run them.
+//! bucket must exist; `scripts/versitygw.sh start` starts one and prints it.
+//! Without it every test is skipped, unless `PAYDIRT_TEST_S3_REQUIRE` is set,
+//! as CI sets it: then a missing service fails the test.
 #![cfg(not(target_arch = "wasm32"))]
 
 use paydirt::asset::{
@@ -53,6 +54,9 @@ fn config(test: &str, direct_add: flob::S3DirectAdd) -> Option<flob::S3Config> {
 }
 
 fn skip(test: &str) {
+    if std::env::var_os("PAYDIRT_TEST_S3_REQUIRE").is_some_and(|v| !v.is_empty()) {
+        panic!("{test}: PAYDIRT_TEST_S3_REQUIRE is set and PAYDIRT_TEST_S3 is not");
+    }
     eprintln!("{test}: skipped, PAYDIRT_TEST_S3 is not set");
 }
 

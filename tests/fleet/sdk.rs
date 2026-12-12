@@ -4,6 +4,13 @@
 //! in (`/session`) and uploads and downloads files (`/assets/`), as payday's
 //! `internal/apptest/testsrv` does: files in memory, a megabyte at most. The
 //! database is SQLite unless `PAYDIRT_SDK_DSN` names a PostgreSQL one.
+//!
+//! `PAYDIRT_SDK_S3` (`http://<key>:<secret>@<host:port>/<bucket>`, as
+//! `scripts/versitygw.sh start` prints it) keeps the files in that bucket
+//! instead, under a prefix of this process's own, and a page then sends and
+//! reads them straight from the bucket. `PAYDIRT_SDK_WEB` names a page origin:
+//! the server is then one listener for Connect and HTTP, printed twice, and a
+//! web listener for that origin, printed third.
 use axum::{
     Json, Router,
     extract::State,
@@ -97,8 +104,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         holders: Arc::new(holders),
     };
     let sessions = issuer.sessions.clone();
+    let stores: Arc<dyn flob::Stores> = match std::env::var("PAYDIRT_SDK_S3") {
+        Ok(raw) if !raw.is_empty() => Arc::new(flob::S3Stores::new(s3(&raw)?)?),
+        _ => Arc::new(flob::MemStores::new()),
+    };
     let files = paydirt::asset::Store::new(
-        Arc::new(flob::MemStores::new()),
+        stores,
         Options {
             upload_limit: 1 << 20,
             ..Default::default()
@@ -124,9 +135,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     .then(|| "admin".to_owned()),
             )
         });
-    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let rpc = connectrpc::Server::bind("127.0.0.1:0").await?;
-    println!("{}\n{}", rpc.local_addr()?, http.local_addr()?);
     let (routes, files) = serve(db, "sdk".into());
     let mut app = Router::new()
         .route("/session", get(which).post(signin).delete(end))
@@ -134,7 +142,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(files) = files {
         app = app.merge(asset_routes(files));
     }
+    if let Ok(origin) = std::env::var("PAYDIRT_SDK_WEB") {
+        let host = paydirt_server::Host::bind_with_routes(
+            "127.0.0.1:0".parse()?,
+            paydirt_server::Serving {
+                web: Some(paydirt_server::Web {
+                    listen: "127.0.0.1:0".parse()?,
+                    origins: vec![origin],
+                    tls: None,
+                    account_header: None,
+                }),
+                ..Default::default()
+            },
+            "sdk",
+            routes,
+            app,
+        )
+        .await?;
+        let primary = host.local_addr()?;
+        let web = host.web_addr().ok_or("no web listener")??;
+        println!("{primary}\n{primary}\n{web}");
+        return paydirt::spin::Workers::default()
+            .run(
+                paydirt::spin::Lease::Local,
+                std::future::pending(),
+                move |stop| async move { host.serve(stop).await.map_err(|e| e.to_string()) },
+            )
+            .await
+            .map_err(Into::into);
+    }
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let rpc = connectrpc::Server::bind("127.0.0.1:0").await?;
+    println!("{}\n{}", rpc.local_addr()?, http.local_addr()?);
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     tokio::select! {v=rpc.serve(routes)=>v?,v=axum::serve(http,app)=>v?};
     Ok(())
+}
+
+/// The bucket `raw` names, under a prefix of this process's own: path-style,
+/// in us-east-1, which is what `scripts/versitygw.sh` serves.
+fn s3(raw: &str) -> Result<flob::S3Config, Box<dyn std::error::Error + Send + Sync>> {
+    let (scheme, rest) = raw.split_once("://").ok_or("PAYDIRT_SDK_S3: scheme://")?;
+    let (auth, rest) = rest.split_once('@').ok_or("PAYDIRT_SDK_S3: key:secret@")?;
+    let (key, secret) = auth.split_once(':').ok_or("PAYDIRT_SDK_S3: key:secret")?;
+    let (host, bucket) = rest.split_once('/').ok_or("PAYDIRT_SDK_S3: host/bucket")?;
+    Ok(flob::S3Config {
+        endpoint: format!("{scheme}://{host}"),
+        bucket: bucket.trim_end_matches('/').to_owned(),
+        prefix: format!("sdk-{}", paydirt::format_id(&paydirt::mint(1)).unwrap()),
+        path_style: true,
+        credentials: Some(Arc::new(flob::Credentials {
+            access_key_id: key.to_owned(),
+            secret_access_key: secret.to_owned(),
+            ..Default::default()
+        })),
+        direct_add: flob::S3DirectAdd::Probe,
+        ..Default::default()
+    })
 }

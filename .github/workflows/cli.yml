@@ -8,7 +8,7 @@ permissions:
 jobs:
   external-app:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     services:
       nats:
         image: nats:2
@@ -75,6 +75,18 @@ jobs:
           PAYDAY_CHECKOUT: ${{ github.workspace }}/upstream-go
       - name: Check both upstream Rekor witnesses against the Rust notary
         run: python3 scripts/test-rekor.py upstream-go
+      # The S3 service the file store's S3 cases run on: versitygw, a release
+      # binary pinned by version and SHA-256 and checked on every use.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/versitygw/versitygw_v1.12.0_Linux_x86_64.tar.gz
+          key: versitygw-1.12.0-15b44981a0e50e3c
+      - name: Start the S3 service
+        run: scripts/versitygw.sh start "$RUNNER_TEMP/versitygw" | tee -a "$GITHUB_ENV"
+      - name: Hold the file store to a bucket
+        run: cargo test --locked -p paydirt --features assets-s3 --test asset_s3
+        env:
+          PAYDIRT_TEST_S3_REQUIRE: "1"
       - name: Build the pinned Go reference server
         working-directory: upstream-go
         run: go build -o "$RUNNER_TEMP/payday-reference" ./internal/apptest/testsrv
@@ -89,6 +101,8 @@ jobs:
           NATS_URL: nats://127.0.0.1:4222
           PAYDIRT_GO_REFERENCE: ${{ runner.temp }}/payday-reference
           DATABASE_URL: postgres://postgres:paydirt@127.0.0.1:5432/paydirt
+          PAYDIRT_SDK_S3: ${{ env.PAYDIRT_TEST_S3 }}
+          PAYDIRT_S3_DIR: ${{ runner.temp }}/versitygw
       - run: scripts/test-upgrades.sh
         env:
           DATABASE_URL: postgres://postgres:paydirt@127.0.0.1:5432/paydirt

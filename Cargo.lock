@@ -1086,7 +1086,7 @@ dependencies = [
 [[package]]
 name = "flob"
 version = "0.1.0"
-source = "git+https://github.com/lesomnus/flob.rs?rev=ae23bc3656a1fed2652a9d5eed712aaf72b1c061#ae23bc3656a1fed2652a9d5eed712aaf72b1c061"
+source = "git+https://github.com/lesomnus/flob.rs?rev=2486ed8311b3bd847037543925541d4df169d6ae#2486ed8311b3bd847037543925541d4df169d6ae"
 dependencies = [
  "blocking",
  "bytes",
