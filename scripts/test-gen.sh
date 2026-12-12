@@ -16,7 +16,7 @@ option features.field_presence = IMPLICIT;
 message Part {
   int32 id = 1 [(orm.field) = {key: true}];
   string description = 4;
-  option (orm.message) = {rpc: {crud: true}};
+  option (orm.message) = {rpc: {add: {}, get: {}, patch: {}, apply: {}, erase: {}}};
 }
 PROTO
 refuses() {

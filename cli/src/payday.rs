@@ -18,6 +18,9 @@ pub struct Schema {
     pub(crate) go_package: String,
 }
 
+// Payday's options and wire types, shipped into every app's `payday/`.
+static LIBRARY: include_dir::Dir = include_dir::include_dir!("$CARGO_MANIFEST_DIR/upstream/proto");
+
 const OWN: &[(&str, &str)] = &[
     ("access", include_str!("../upstream/payday/access.proto")),
     (
@@ -53,8 +56,6 @@ impl Schema {
     }
 
     pub fn entities(&self, work: &Path, overlays: &mut BTreeSet<PathBuf>) -> Result<()> {
-        static LIBRARY: include_dir::Dir =
-            include_dir::include_dir!("$CARGO_MANIFEST_DIR/upstream/proto");
         let mut shipped = BTreeSet::new();
         fn library(
             dir: &include_dir::Dir,
@@ -158,6 +159,7 @@ impl Schema {
                     let field = match name {
                         "notification_receipt" => "receipt",
                         "entitlement" => "domain",
+                        "searchstale" => "queue",
                         other => other,
                     };
                     let n = options[field]
@@ -188,8 +190,10 @@ impl Schema {
         let overlay = PathBuf::from("payday").join(format!("{name}.ext.proto"));
         let content = if overlays.remove(&overlay) {
             let base = work.join("original.proto");
+            let overlay = work.join("ext").join(overlay);
             fs::write(&base, source)?;
-            merge(&base, &work.join("ext").join(overlay), true)?
+            overlays_word(&base, &overlay)?;
+            merge(&base, &overlay, true)?
         } else {
             source.to_owned()
         };
@@ -206,6 +210,7 @@ impl Schema {
                 out.push_str(&format!("option go_package = {:?};", self.go_package));
             } else if let Some(local) = line
                 .strip_prefix("import \"payday/")
+                .filter(|rest| !options_file(rest))
                 .or_else(|| line.strip_prefix("import \"notify/"))
             {
                 out.push_str(&format!(
@@ -234,6 +239,11 @@ const OPTIONAL: &[(&str, &str, &str)] = &[
         "entitlements",
     ),
     (
+        "searchstale",
+        include_str!("../upstream/search/searchstale.proto"),
+        "search",
+    ),
+    (
         "notification",
         include_str!("../upstream/notify/notification.proto"),
         "notify",
@@ -249,6 +259,18 @@ const OPTIONAL: &[(&str, &str, &str)] = &[
         "notify",
     ),
 ];
+
+// An import of `payday/<name>` stays where every app imports it when it names a
+// file of the options module that is not also an entity, such as `asset.proto`
+// that an overlay imports to give payday's entity a file. An entity's import of
+// another entity moves with the copies.
+fn options_file(rest: &str) -> bool {
+    let name = rest.split('"').next().unwrap_or_default();
+    let stem = name.strip_suffix(".proto").unwrap_or(name);
+    LIBRARY.get_file(format!("payday/{name}")).is_some()
+        && !OWN.iter().any(|&(own, _)| own == stem)
+        && !OPTIONAL.iter().any(|&(optional, _, _)| optional == stem)
+}
 
 fn numbered(source: &str, original: u64, domain: u64) -> Result<String> {
     if !(1..=255).contains(&domain) {
@@ -298,6 +320,58 @@ fn methods(text: &str) -> BTreeSet<&str> {
         .filter_map(|l| l.trim_start().strip_prefix("rpc "))
         .filter_map(|l| l.split(['(', ' ']).next())
         .collect()
+}
+
+// What an overlay says of an option payday's entity says too is the overlay's
+// word (payday#315), so that an overlay of Holder or Tenant can set its page.
+// protobuf-merge keeps the base's value of such an option and names each one
+// under `-strict`; put the overlay's value where the base's was before the
+// merge. protoc-gen-pd's CheckOverlay refuses what an overlay may not change.
+fn overlays_word(base: &Path, overlay: &Path) -> Result<()> {
+    let result = Command::new("protobuf-merge")
+        .arg("-strict")
+        .arg(base)
+        .arg(overlay)
+        .output()
+        .map_err(|e| format!("merging schema overlay: {e}"))?;
+    if result.status.success() {
+        return Ok(());
+    }
+    let mut text = fs::read_to_string(base)?;
+    let mut edits = Vec::new();
+    for conflict in String::from_utf8_lossy(&result.stderr)
+        .lines()
+        .filter_map(|l| l.strip_prefix("  - "))
+    {
+        // Any other conflict is the merge's to report.
+        let Some(rest) = conflict.strip_prefix("option-value: ") else {
+            return Ok(());
+        };
+        let edit = (|| {
+            let (detail, at) = rest.rsplit_once("; the base's is kept) at ")?;
+            let (was, now) = detail.split_once(" (base ")?.1.split_once(", overlay ")?;
+            let mut at = at.rsplitn(3, ':');
+            let column: usize = at.next()?.parse().ok()?;
+            let line: usize = at.next()?.parse().ok()?;
+            let start = text
+                .split_inclusive('\n')
+                .take(line.checked_sub(1)?)
+                .map(str::len)
+                .sum::<usize>()
+                + column.checked_sub(1)?;
+            text.get(start..)?
+                .starts_with(was)
+                .then(|| (start..start + was.len(), now.to_owned()))
+        })()
+        .ok_or_else(|| format!("unexpected protobuf-merge conflict: {conflict}"))?;
+        edits.push(edit);
+    }
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    for (range, now) in edits {
+        text.replace_range(range, &now);
+    }
+    fs::write(base, text)?;
+    Ok(())
 }
 
 fn merge(base: &Path, overlay: &Path, user: bool) -> Result<String> {

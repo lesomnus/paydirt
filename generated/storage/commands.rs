@@ -58,40 +58,6 @@ async fn dispatch(
                 .await?;
             emit(serde_json::to_value(res.into_owned())?)?;
         }
-        ("app.Audit", "Apply") => {
-            let res = call_unary::<
-                _,
-                proto::r#app::r#AuditApplyRequest,
-                <proto::r#app::r#Audit as buffa::HasMessageView>::View<'static>,
-            >(
-                    client,
-                    config,
-                    "app.AuditService",
-                    "Apply",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
-        ("app.Audit", "Erase") => {
-            let res = call_unary::<
-                _,
-                proto::r#app::r#AuditRef,
-                <proto::r#app::r#AuditEraseResponse as buffa::HasMessageView>::View<
-                    'static,
-                >,
-            >(
-                    client,
-                    config,
-                    "app.AuditService",
-                    "Erase",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
         ("app.Audit", "Get") => {
             let res = call_unary::<
                 _,
@@ -120,22 +86,6 @@ async fn dispatch(
                     config,
                     "app.AuditService",
                     "List",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
-        ("app.Audit", "Patch") => {
-            let res = call_unary::<
-                _,
-                proto::r#app::r#AuditPatchRequest,
-                <proto::r#app::r#Audit as buffa::HasMessageView>::View<'static>,
-            >(
-                    client,
-                    config,
-                    "app.AuditService",
-                    "Patch",
                     serde_json::from_value(request)?,
                     Default::default(),
                 )
@@ -234,22 +184,6 @@ async fn dispatch(
                     config,
                     "app.HolderService",
                     "Add",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
-        ("app.Holder", "Apply") => {
-            let res = call_unary::<
-                _,
-                proto::r#app::r#HolderApplyRequest,
-                <proto::r#app::r#Holder as buffa::HasMessageView>::View<'static>,
-            >(
-                    client,
-                    config,
-                    "app.HolderService",
-                    "Apply",
                     serde_json::from_value(request)?,
                     Default::default(),
                 )
@@ -514,22 +448,6 @@ async fn dispatch(
                     config,
                     "app.TenantService",
                     "Add",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
-        ("app.Tenant", "Apply") => {
-            let res = call_unary::<
-                _,
-                proto::r#app::r#TenantApplyRequest,
-                <proto::r#app::r#Tenant as buffa::HasMessageView>::View<'static>,
-            >(
-                    client,
-                    config,
-                    "app.TenantService",
-                    "Apply",
                     serde_json::from_value(request)?,
                     Default::default(),
                 )

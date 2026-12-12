@@ -233,3 +233,53 @@ fn formerly_postgres() {
         std::panic::resume_unwind(e);
     }
 }
+
+// What is owed's `held_by` and the access record's `subjects` became lists of
+// identifiers (`type: TYPE_UUID`), and a row written before is read as it was.
+fn identifier_list(url: &str) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let model = |kind: &str| {
+        json!({"version":1,"entities":[{"name":"catalog.Part","key":"id","fields":[
+            {"name":"id","json":"id","number":1,"kind":"INT32"},
+            {"name":"held","json":"held","number":2,"kind":kind,"collection":"list"}
+        ],"indexes":[]}]})
+        .to_string()
+    };
+    let held = json!([STANDARD.encode(paydirt::mint(1))]);
+    let mut db = Store::open(url, &model("BYTES"), "{}").unwrap();
+    db.call(&Scope::Internal, call("Add", json!({"id":1,"held":held})))
+        .unwrap();
+    drop(db);
+    let mut db = Store::open(url, &model("UUID"), "{}").unwrap();
+    let row = db
+        .call(&Scope::Internal, call("Get", json!({"ref":{"id":1}})))
+        .unwrap();
+    assert_eq!(row["held"], held);
+}
+#[cfg(feature = "sqlite")]
+#[test]
+fn identifier_list_sqlite() {
+    let tmp = tempfile::tempdir().unwrap();
+    identifier_list(tmp.path().join("held.db").to_str().unwrap());
+}
+#[cfg(feature = "postgres")]
+#[test]
+fn identifier_list_postgres() {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        return;
+    };
+    let schema = format!("held_{}", hex::encode(paydirt::mint(1)));
+    let mut conn = diesel::PgConnection::establish(&url).unwrap();
+    conn.batch_execute(&format!("CREATE SCHEMA {schema}"))
+        .unwrap();
+    let scoped = format!(
+        "{url}{}options=-csearch_path%3D{schema}",
+        if url.contains('?') { "&" } else { "?" }
+    );
+    let run = std::panic::catch_unwind(|| identifier_list(&scoped));
+    conn.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .unwrap();
+    if let Err(e) = run {
+        std::panic::resume_unwind(e);
+    }
+}

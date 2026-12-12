@@ -39,7 +39,7 @@ export async function operatorScenario(app,workspace,env,primary){
   const userJson=run(["holder","get",named,"-o","json"]);assert(userJson.indexOf('"id"')<userJson.indexOf('"alias"'));assert.equal(JSON.parse(userJson).tenant.id,idText);
   assert.equal(run(["holder","get",named,"-o","name"]),holder.id);
   const standard=run(["holder","get",named,"-o","table"]);assert(standard.startsWith("ALIAS\tAGE\n") && standard.includes("reference-holder"));
-  assert(run(["holder","get",named,"-o","wide"]).includes(holder.id));
+  const wide=run(["holder","get",named,"-o","wide"]);assert(wide.startsWith("ALIAS\tAGE\tID\n") && wide.includes(holder.id));
   assert.throws(()=>run(["holder","get",named,"-o","missing-format"]),e=>e.stderr.includes("missing-format"));
   assert.throws(()=>run(["holder","get",named],{PAYDIRT_TOKEN:"unknown"}),e=>/unauthenticated/i.test(e.stderr));
   const stdin=execFileSync(app,["holder","add","-","-o","json"],{cwd:workspace,env,input:JSON.stringify({tenant:{id:idText},alias:"stdin-holder",name:"Dave"}),encoding:"utf8"});
@@ -70,11 +70,11 @@ export async function operatorScenario(app,workspace,env,primary){
   assert.throws(()=>run(["robot","add","--tz","Missing/Zone","{}"]),e=>/--tz/.test(e.stderr));
   assert.equal(run(["cell","get",add.id,"-o","template={{.id}} {{.alias}}"]),add.id+" cli");
   assert.match(run(["cell","get",add.id,"-o","prototext"]),/alias:\s*"cli"/);
-  assert.equal(JSON.parse(run(["cell","patch",add.id,'alias: "text-edit"',"--in","prototext","-o","json"])).alias,"text-edit");
+  const text=JSON.parse(run(["robot","add",JSON.stringify({alias:"cli-text",tenant:idText}),"-o","json"]));assert.equal(JSON.parse(run(["robot","patch",text.id,'alias: "text-edit" date_updated_force: true',"--in","prototext","-o","json"])).alias,"text-edit");
   assert.match(run(["robot","--help"]),/move/);
   const batch=JSON.parse(run(["robot","addmany",JSON.stringify({items:[{tenant:{id:idText},alias:"cli-batch"}]}),"-o","json"]));
   assert.equal(batch.items[0].alias,"cli-batch");
-  assert.equal(JSON.parse(run(["cell","patch",add.id,'{"alias":"cli-edit"}',"-o","json"])).alias,"cli-edit");
+  assert.equal(JSON.parse(run(["robot","patch",batch.items[0].id,'{"alias":"cli-edit","dateUpdatedForce":true}',"-o","json"])).alias,"cli-edit");
   assert.equal(JSON.parse(run(["cell","erase",add.id,"-o","protojson"])).erased,true);
   assert.throws(()=>run(["cell","get",add.id]),e=>e.status!==0 && /not.?found/i.test(e.stderr));
   const stdout=JSON.parse(run(["robot","ls","--size","1","--order","alias","-o","protojson"]));

@@ -25,7 +25,7 @@ const provider=createServer(async(req,res)=>{
    let body="";for await(const part of req)body+=part;
    const token=JSON.parse(body).token;if(!["opaque","narrow","expired"].includes(token))return send(404,{code:"not_found"});
    return send(200,{tenant:"fleet",alias:"read",grant:{anyTenant:true,anySet:true,anyAction:token!=="narrow",actions:[]},
-       dateExpires:new Date(Date.now()+(token==="expired"?-3600000:3600000)).toISOString()});
+       dateExpired:new Date(Date.now()+(token==="expired"?-3600000:3600000)).toISOString()});
  }
  send(404,{})
 });

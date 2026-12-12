@@ -42,20 +42,6 @@ pub trait HolderServiceLayer<N: HolderService>: Send + Sync + 'static {
     > + Send {
         next.patch(ctx, request)
     }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::HolderApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Holder,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.apply(ctx, request)
-    }
     fn erase<'a>(
         &'a self,
         next: &'a N,
@@ -146,19 +132,6 @@ for HolderServiceOverlay<N, L> {
     > + Send {
         self.layer.patch(&self.next, ctx, request)
     }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::HolderApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Holder,
-            > + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.apply(&self.next, ctx, request)
-    }
     fn erase<'a>(
         &'a self,
         ctx: ::connectrpc::RequestContext,
@@ -248,22 +221,6 @@ impl HolderService for HolderServiceUnimplemented {
             Err(
                 ::connectrpc::ConnectError::unimplemented(
                     concat!(stringify!(HolderService), ".", stringify!(patch)),
-                ),
-            )
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::HolderApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::app::Holder>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(HolderService), ".", stringify!(apply)),
                 ),
             )
         }

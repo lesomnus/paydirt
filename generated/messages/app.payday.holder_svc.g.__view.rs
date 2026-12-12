@@ -2513,340 +2513,6 @@ impl ::serde::Serialize for HolderPatchRequestOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
-pub struct HolderApplyRequestView<'a> {
-    /// Field 1: `ref`
-    pub r#ref: ::buffa::MessageFieldView<super::super::__buffa::view::HolderRefView<'a>>,
-    /// Field 2: `patch`
-    pub patch: ::buffa::MessageFieldView<
-        super::super::super::patch::__buffa::view::PatchView<'a>,
-    >,
-    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
-}
-impl<'a> ::buffa::MessageView<'a> for HolderApplyRequestView<'a> {
-    type Owned = super::super::HolderApplyRequest;
-    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
-        <Self as ::buffa::MessageView>::decode_view_ctx(
-            buf,
-            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
-        )
-    }
-    fn decode_view_with_ctx(
-        buf: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
-    }
-    fn merge_view_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        cur: &'a [u8],
-        before_tag: &'a [u8],
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
-        let _ = ctx;
-        #[allow(unused_variables)]
-        let view = self;
-        let mut cur = cur;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __sub_ctx = ctx.descend()?;
-                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.r#ref.as_mut() {
-                    Some(existing) => {
-                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
-                    }
-                    None => {
-                        view.r#ref = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::HolderRefView as ::buffa::MessageView>::decode_view_ctx(
-                                sub,
-                                __sub_ctx,
-                            )?,
-                        );
-                    }
-                }
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __sub_ctx = ctx.descend()?;
-                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.patch.as_mut() {
-                    Some(existing) => {
-                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
-                    }
-                    None => {
-                        view.patch = ::buffa::MessageFieldView::set(
-                            <super::super::super::patch::__buffa::view::PatchView as ::buffa::MessageView>::decode_view_ctx(
-                                sub,
-                                __sub_ctx,
-                            )?,
-                        );
-                    }
-                }
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
-                let span_len = before_tag.len() - cur.len();
-                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
-            }
-        }
-        ::core::result::Result::Ok(cur)
-    }
-    fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::HolderApplyRequest, ::buffa::DecodeError> {
-        self.to_owned_from_source(None)
-    }
-    #[allow(clippy::useless_conversion, clippy::needless_update)]
-    fn to_owned_from_source(
-        &self,
-        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::HolderApplyRequest, ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::alloc::string::ToString as _;
-        let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::HolderApplyRequest {
-            r#ref: match self.r#ref.as_option() {
-                Some(v) => {
-                    ::buffa::MessageField::<
-                        super::super::HolderRef,
-                    >::some(v.to_owned_from_source(__buffa_src)?)
-                }
-                None => ::buffa::MessageField::none(),
-            },
-            patch: match self.patch.as_option() {
-                Some(v) => {
-                    ::buffa::MessageField::<
-                        super::super::super::patch::Patch,
-                    >::some(v.to_owned_from_source(__buffa_src)?)
-                }
-                None => ::buffa::MessageField::none(),
-            },
-            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
-            ..::core::default::Default::default()
-        })
-    }
-}
-impl<'a> ::buffa::ViewEncode<'a> for HolderApplyRequestView<'a> {
-    #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u32;
-        if self.r#ref.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.r#ref.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        if self.patch.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.patch.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        size += self.__buffa_unknown_fields.encoded_len() as u32;
-        size
-    }
-    #[allow(clippy::needless_borrow)]
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::bytes::BufMut,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if self.r#ref.is_set() {
-            ::buffa::types::put_len_delimited_header(1u32, __cache.consume_next(), buf);
-            self.r#ref.write_to(__cache, buf);
-        }
-        if self.patch.is_set() {
-            ::buffa::types::put_len_delimited_header(2u32, __cache.consume_next(), buf);
-            self.patch.write_to(__cache, buf);
-        }
-        self.__buffa_unknown_fields.write_to(buf);
-    }
-}
-/// Serializes this view as protobuf JSON.
-///
-/// Implicit-presence fields with default values are omitted, `required`
-/// fields are always emitted, explicit-presence (`optional`) fields are
-/// emitted only when set, bytes fields are base64-encoded, and enum
-/// values are their proto name strings.
-///
-/// This impl uses `serialize_map(None)` because the number of emitted
-/// fields depends on default-omission rules; serializers that require
-/// known map lengths (e.g. `bincode`) will return a runtime error.
-/// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for HolderApplyRequestView<'__a> {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        use ::serde::ser::SerializeMap as _;
-        let mut __map = __s.serialize_map(::core::option::Option::None)?;
-        {
-            if let ::core::option::Option::Some(__v) = self.r#ref.as_option() {
-                __map.serialize_entry("ref", __v)?;
-            }
-        }
-        {
-            if let ::core::option::Option::Some(__v) = self.patch.as_option() {
-                __map.serialize_entry("patch", __v)?;
-            }
-        }
-        __map.end()
-    }
-}
-impl<'a> ::buffa::MessageName for HolderApplyRequestView<'a> {
-    const PACKAGE: &'static str = "app";
-    const NAME: &'static str = "HolderApplyRequest";
-    const FULL_NAME: &'static str = "app.HolderApplyRequest";
-    const TYPE_URL: &'static str = "type.googleapis.com/app.HolderApplyRequest";
-}
-::buffa::impl_default_view_instance!(HolderApplyRequestView);
-::buffa::impl_view_reborrow!(HolderApplyRequestView);
-/** Self-contained, `'static` owned view of a `HolderApplyRequest` message.
-
- Wraps [`::buffa::OwnedView`]`<`[`HolderApplyRequestView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
-
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`HolderApplyRequestView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
-#[derive(Clone, Debug)]
-pub struct HolderApplyRequestOwnedView(
-    ::buffa::OwnedView<HolderApplyRequestView<'static>>,
-);
-impl HolderApplyRequestOwnedView {
-    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
-    ///
-    /// The view borrows directly from the buffer's data; the buffer is
-    /// retained inside the returned handle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
-    /// protobuf data.
-    pub fn decode(
-        bytes: ::buffa::bytes::Bytes,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            HolderApplyRequestOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
-    }
-    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
-    /// max message size).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
-    /// exceeds the configured limits.
-    pub fn decode_with_options(
-        bytes: ::buffa::bytes::Bytes,
-        opts: &::buffa::DecodeOptions,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            HolderApplyRequestOwnedView(
-                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
-            ),
-        )
-    }
-    /// Build from an owned message via an encode → decode round-trip.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
-    /// somehow invalid (should not happen for well-formed messages).
-    pub fn from_owned(
-        msg: &super::super::HolderApplyRequest,
-    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            HolderApplyRequestOwnedView(::buffa::OwnedView::from_owned(msg)?),
-        )
-    }
-    /// Borrow the full [`HolderApplyRequestView`] with its lifetime tied to `&self`.
-    #[must_use]
-    pub fn view(&self) -> &HolderApplyRequestView<'_> {
-        self.0.reborrow()
-    }
-    /// Convert to the owned message type.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if re-materializing preserved unknown fields
-    /// fails (e.g. the unknown-field limit is exceeded).
-    pub fn to_owned_message(
-        &self,
-    ) -> ::core::result::Result<super::super::HolderApplyRequest, ::buffa::DecodeError> {
-        self.0.to_owned_message()
-    }
-    /// The underlying bytes buffer.
-    #[must_use]
-    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
-        self.0.bytes()
-    }
-    /// Consume the handle, returning the underlying bytes buffer.
-    #[must_use]
-    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
-        self.0.into_bytes()
-    }
-    /// Field 1: `ref`
-    #[must_use]
-    pub fn r#ref(
-        &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::HolderRefView<'_>> {
-        &self.0.reborrow().r#ref
-    }
-    /// Field 2: `patch`
-    #[must_use]
-    pub fn patch(
-        &self,
-    ) -> &::buffa::MessageFieldView<
-        super::super::super::patch::__buffa::view::PatchView<'_>,
-    > {
-        &self.0.reborrow().patch
-    }
-}
-impl ::core::convert::From<::buffa::OwnedView<HolderApplyRequestView<'static>>>
-for HolderApplyRequestOwnedView {
-    fn from(inner: ::buffa::OwnedView<HolderApplyRequestView<'static>>) -> Self {
-        HolderApplyRequestOwnedView(inner)
-    }
-}
-impl ::core::convert::From<HolderApplyRequestOwnedView>
-for ::buffa::OwnedView<HolderApplyRequestView<'static>> {
-    fn from(wrapper: HolderApplyRequestOwnedView) -> Self {
-        wrapper.0
-    }
-}
-impl ::core::convert::AsRef<::buffa::OwnedView<HolderApplyRequestView<'static>>>
-for HolderApplyRequestOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<HolderApplyRequestView<'static>> {
-        &self.0
-    }
-}
-impl ::buffa::HasMessageView for super::super::HolderApplyRequest {
-    type View<'a> = HolderApplyRequestView<'a>;
-    type ViewHandle = HolderApplyRequestOwnedView;
-}
-impl ::serde::Serialize for HolderApplyRequestOwnedView {
-    fn serialize<__S: ::serde::Serializer>(
-        &self,
-        __s: __S,
-    ) -> ::core::result::Result<__S::Ok, __S::Error> {
-        ::serde::Serialize::serialize(&self.0, __s)
-    }
-}
-#[derive(Clone, Debug, Default)]
 pub struct HolderEraseResponseView<'a> {
     /// Erased is whether this call is the one that erased the row.
     ///
@@ -3141,6 +2807,19 @@ pub struct HolderListRequestView<'a> {
     ///
     /// Field 4: `reverse`
     pub reverse: bool,
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    pub select: ::buffa::MessageFieldView<
+        super::super::__buffa::view::HolderSelectView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for HolderListRequestView<'a> {
@@ -3191,6 +2870,27 @@ impl<'a> ::buffa::MessageView<'a> for HolderListRequestView<'a> {
                 )?;
                 view.reverse = ::buffa::types::decode_bool(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.select.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.select = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::HolderSelectView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -3236,6 +2936,14 @@ impl<'a> ::buffa::MessageView<'a> for HolderListRequestView<'a> {
             size: self.size,
             after: self.after.to_string(),
             reverse: self.reverse,
+            select: match self.select.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::HolderSelect,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3264,6 +2972,14 @@ impl<'a> ::buffa::ViewEncode<'a> for HolderListRequestView<'a> {
         if self.reverse {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.select.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.select.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -3287,6 +3003,10 @@ impl<'a> ::buffa::ViewEncode<'a> for HolderListRequestView<'a> {
         }
         if self.reverse {
             ::buffa::types::put_bool_field(4u32, self.reverse, buf);
+        }
+        if self.select.is_set() {
+            ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
+            self.select.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3321,6 +3041,11 @@ impl<'__a> ::serde::Serialize for HolderListRequestView<'__a> {
         }
         if self.reverse {
             __map.serialize_entry("reverse", &self.reverse)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.select.as_option() {
+                __map.serialize_entry("select", __v)?;
+            }
         }
         __map.end()
     }
@@ -3453,6 +3178,22 @@ impl HolderListRequestOwnedView {
     #[must_use]
     pub fn reverse(&self) -> bool {
         self.0.reborrow().reverse
+    }
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    #[must_use]
+    pub fn select(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::HolderSelectView<'_>> {
+        &self.0.reborrow().select
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<HolderListRequestView<'static>>>
@@ -4216,13 +3957,15 @@ impl ::serde::Serialize for HolderFilterOwnedView {
 }
 #[derive(Clone, Debug, Default)]
 pub struct HolderWatchRequestView<'a> {
-    /// Which rows to watch, in the same words List takes them: what is watched is
-    /// what that list would answer with, now and afterwards.
+    /// Which rows to watch, each named by its filter's ref. A filter that names
+    /// no row is refused, though List takes it: what a stream is about is the
+    /// rows its filters name, resolved once when it opens, and not what a List
+    /// of the same filters would answer later. The first message is that List's
+    /// answer now.
     ///
-    /// Required, and bounded the way a List is -- for a heavier reason. A list
-    /// runs its filters once; a watch runs them again for every write that touches
-    /// the entity, for as long as the stream is open. A watch with no filters is
-    /// the whole table, forever, which is the one shape that has no cap at all.
+    /// Required, and bounded as a List's filters are. A watch with no filters
+    /// would be the whole table, forever, which is the one shape that has no cap
+    /// at all.
     ///
     /// Field 1: `filters`
     pub filters: ::buffa::RepeatedView<
@@ -4476,13 +4219,15 @@ impl HolderWatchRequestOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Which rows to watch, in the same words List takes them: what is watched is
-    /// what that list would answer with, now and afterwards.
+    /// Which rows to watch, each named by its filter's ref. A filter that names
+    /// no row is refused, though List takes it: what a stream is about is the
+    /// rows its filters name, resolved once when it opens, and not what a List
+    /// of the same filters would answer later. The first message is that List's
+    /// answer now.
     ///
-    /// Required, and bounded the way a List is -- for a heavier reason. A list
-    /// runs its filters once; a watch runs them again for every write that touches
-    /// the entity, for as long as the stream is open. A watch with no filters is
-    /// the whole table, forever, which is the one shape that has no cap at all.
+    /// Required, and bounded as a List's filters are. A watch with no filters
+    /// would be the whole table, forever, which is the one shape that has no cap
+    /// at all.
     ///
     /// Field 1: `filters`
     #[must_use]
@@ -4823,7 +4568,7 @@ pub struct HolderWatchItemView<'a> {
     /// Field 1: `id`
     pub id: ::core::option::Option<&'a [u8]>,
     /// The row as it is now, and **absent when it is no longer one this caller may
-    /// see**: erased, or moved out of the filters this stream named.
+    /// see** as a write to it left it: erased, or out of this caller's sight.
     ///
     /// Absence is the whole of how a removal is said. There is no flag for it, and
     /// there is deliberately no way to tell those two apart -- a stream that
@@ -4831,7 +4576,8 @@ pub struct HolderWatchItemView<'a> {
     /// about rows that stopped being theirs, which is the thing the wall is for.
     ///
     /// It is only ever said about a row this stream has already carried. One that
-    /// never matched is not news.
+    /// never matched is not news. And only of a row a write touched: a row that
+    /// left this caller's sight because what they may see changed is not said.
     ///
     /// Field 2: `value`
     pub value: ::buffa::MessageFieldView<super::super::__buffa::view::HolderView<'a>>,
@@ -5117,7 +4863,7 @@ impl HolderWatchItemOwnedView {
         self.0.reborrow().id
     }
     /// The row as it is now, and **absent when it is no longer one this caller may
-    /// see**: erased, or moved out of the filters this stream named.
+    /// see** as a write to it left it: erased, or out of this caller's sight.
     ///
     /// Absence is the whole of how a removal is said. There is no flag for it, and
     /// there is deliberately no way to tell those two apart -- a stream that
@@ -5125,7 +4871,8 @@ impl HolderWatchItemOwnedView {
     /// about rows that stopped being theirs, which is the thing the wall is for.
     ///
     /// It is only ever said about a row this stream has already carried. One that
-    /// never matched is not news.
+    /// never matched is not news. And only of a row a write touched: a row that
+    /// left this caller's sight because what they may see changed is not said.
     ///
     /// Field 2: `value`
     #[must_use]

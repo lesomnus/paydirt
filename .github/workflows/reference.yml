@@ -8,7 +8,7 @@ permissions:
 jobs:
   reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
-          ref: 53acc135cc084adafda524e882f19275c0d0cc96
+          ref: 4092fb99c0a65c8b77612dfeb6d3d4a279856070
           path: upstream-go
       - uses: actions/setup-go@v5
         with:
@@ -31,10 +31,10 @@ jobs:
             upstream-go/go.sum
             upstream-go/internal/apptest/go.sum
       - run: python3 scripts/reference-tests.py upstream-go
-      - name: Run Go reference including PostgreSQL-only cases
-        working-directory: upstream-go/internal/apptest
+      - name: Run Go reference including PostgreSQL, SpiceDB and OpenSearch cases
+        working-directory: upstream-go
         env:
           PDTEST_POSTGRES: postgres://postgres:paydirt@127.0.0.1:5432/reference?sslmode=disable
         run: |
-          go test -json ./cmd -count=1 | tee "$RUNNER_TEMP/reference.jsonl"
+          ./scripts/with-spicedb.sh ./scripts/with-opensearch.sh bash -c 'go test -C internal/apptest -json ./cmd -count=1 > "$RUNNER_TEMP/reference.jsonl"'
       - run: python3 scripts/reference-tests.py upstream-go --go-json "$RUNNER_TEMP/reference.jsonl"

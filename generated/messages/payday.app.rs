@@ -35,7 +35,7 @@
 /// so that something could be added to it without every app that set it having
 /// to change, and \[App.past\] is the first thing that was, \[App.domains\] the
 /// second, \[App.notify\] the third, \[App.meters\] the fourth, \[App.entitlements\]
-/// the fifth, \[App.accounts\] the sixth.
+/// the fifth, \[App.accounts\] the sixth, \[App.search\] the seventh.
 ///
 /// Setting it on more than one package is refused. Two answers to "where do
 /// payday's entities go" is the thing this exists to avoid, and getting two of
@@ -150,6 +150,27 @@ pub struct App {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub accounts: ::buffa::MessageField<Accounts>,
+    /// Search opts this app into a queue of the rows whose search documents are
+    /// stale, kept in its own database and written in the transaction of each
+    /// write, and says the domain of the one entity it is kept in (payday#379):
+    ///
+    /// ```text
+    /// option (payday.app) = {search: {queue: 44}};
+    /// ```
+    ///
+    /// `pd gen` then writes payday's `SearchStale` into the app at that domain,
+    /// and takes it out again when this goes. It is for an app whose deployments
+    /// keep a search engine's index: a committed write is then always heard of
+    /// by what keeps the index, and one rolled back leaves nothing. An app whose
+    /// search reads each type's List needs none, and declaring a search
+    /// (`(payday.entity).search`) asks for none. See \[Search\].
+    ///
+    /// Field 7: `search`
+    #[serde(
+        rename = "search",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub search: ::buffa::MessageField<Search>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -163,6 +184,7 @@ impl ::core::fmt::Debug for App {
             .field("meters", &self.meters)
             .field("entitlements", &self.entitlements)
             .field("accounts", &self.accounts)
+            .field("search", &self.search)
             .finish()
     }
 }
@@ -239,6 +261,14 @@ impl ::buffa::Message for App {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.search.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.search.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -272,6 +302,10 @@ impl ::buffa::Message for App {
         if self.accounts.is_set() {
             ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
             self.accounts.write_to(__cache, buf);
+        }
+        if self.search.is_set() {
+            ::buffa::types::put_len_delimited_header(7u32, __cache.consume_next(), buf);
+            self.search.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -350,6 +384,17 @@ impl ::buffa::Message for App {
                     ctx,
                 )?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.search.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -364,6 +409,7 @@ impl ::buffa::Message for App {
         self.meters.clear();
         self.entitlements = ::buffa::MessageField::none();
         self.accounts = ::buffa::MessageField::none();
+        self.search = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -394,6 +440,153 @@ pub const __APP_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/payday.App",
     to_json: ::buffa::type_registry::any_to_json::<App>,
     from_json: ::buffa::type_registry::any_from_json::<App>,
+    is_wkt: false,
+};
+/// Search is the domain of the one table an app's search queue is kept in: one
+/// row for each write of a row whose search document is stale (payday#379).
+///
+/// # Why the app numbers it
+///
+/// For the reason \[Past\] says: a table an app opts into is numbered by the app,
+/// because payday cannot fix a number for it without taking that number from
+/// every app that already spent it. The generator finds it by its `own:`
+/// marker, never by its number.
+///
+/// A domain like any other: 7..247, and one no other entity of the app's
+/// declares, the past's, the notifications', the entitlements' and the two of
+/// \[Domains\] included. Chosen once and never changed, since an identifier
+/// carries it for as long as anything names the row.
+///
+/// # Why it is opt-in, and not part of declaring a search
+///
+/// Because a queue nobody drains is a table that only grows. A search with no
+/// engine reads each type's List and keeps nothing, and an app whose
+/// deployments never run an engine would carry a table, a recorder and a write
+/// in every transaction for no reader. So an app that will be deployed with an
+/// engine says so here, and `pd gen` refuses it in an app that declares no
+/// search, which would queue nothing.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Search {
+    /// Queue is the domain of `SearchStale`.
+    ///
+    /// Field 1: `queue`
+    #[serde(
+        rename = "queue",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub queue: u32,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Search {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Search").field("queue", &self.queue).finish()
+    }
+}
+impl Search {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/payday.Search";
+}
+::buffa::impl_default_instance!(Search);
+impl ::buffa::MessageName for Search {
+    const PACKAGE: &'static str = "payday";
+    const NAME: &'static str = "Search";
+    const FULL_NAME: &'static str = "payday.Search";
+    const TYPE_URL: &'static str = "type.googleapis.com/payday.Search";
+}
+impl ::buffa::Message for Search {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if self.queue != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.queue) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.queue != 0u32 {
+            ::buffa::types::put_uint32_field(1u32, self.queue, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.queue = ::buffa::types::decode_uint32(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.queue = 0u32;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Search {
+    const PROTO_FQN: &'static str = "payday.Search";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Search {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SEARCH_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/payday.Search",
+    to_json: ::buffa::type_registry::any_to_json::<Search>,
+    from_json: ::buffa::type_registry::any_from_json::<Search>,
     is_wkt: false,
 };
 /// Accounts is the holder field that names the account a holder is a

@@ -132,7 +132,7 @@ pub fn add(args: &[String]) -> Result<()> {
         extra = "list:{order:[{field:{name:\"date_created\"}},{field:{name:\"id\"}}],by:[{name:\"ref\"}],size:20,max:100} watch:{}";
         version = "  google.protobuf.Timestamp date_updated=13 [(orm.field)={version:{}}];\n";
     }
-    source.push_str(&format!("\nmessage {name} {{\n  bytes id=1 [(orm.field)={{type:TYPE_UUID,key:true,default:\"\"}}];\n{tenant}  string alias=4;\n{version}  google.protobuf.Timestamp date_erased=14 [(orm.field)={{erased:{{}}}}];\n  google.protobuf.Timestamp date_created=15 [(orm.field)={{immutable:true,default:\"\"}}];\n  option (orm.message)={{rpc:{{crud:true}} {index}}};\n  option (payday.entity)={{domain:{domain} {scope} {extra}}};\n}}\n"));
+    source.push_str(&format!("\nmessage {name} {{\n  bytes id=1 [(orm.field)={{type:TYPE_UUID,key:true,default:\"\"}}];\n{tenant}  string alias=4;\n{version}  google.protobuf.Timestamp date_erased=14 [(orm.field)={{erased:{{}}}}];\n  google.protobuf.Timestamp date_created=15 [(orm.field)={{immutable:true,default:\"\"}}];\n  option (orm.message)={{rpc:{{add:{{}} get:{{}} patch:{{}} apply:{{}} erase:{{}}}} {index}}};\n  option (payday.entity)={{domain:{domain} {scope} {extra}}};\n}}\n"));
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     temp.write_all(source.as_bytes())?;
     temp.persist(&path)?;

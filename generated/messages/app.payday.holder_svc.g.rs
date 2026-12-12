@@ -1596,170 +1596,6 @@ pub const __HOLDER_PATCH_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct HolderApplyRequest {
-    /// Field 1: `ref`
-    #[serde(
-        rename = "ref",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
-    )]
-    pub r#ref: ::buffa::MessageField<HolderRef>,
-    /// Field 2: `patch`
-    #[serde(
-        rename = "patch",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
-    )]
-    pub patch: ::buffa::MessageField<super::patch::Patch>,
-    #[serde(skip)]
-    #[doc(hidden)]
-    pub __buffa_unknown_fields: ::buffa::UnknownFields,
-}
-impl ::core::fmt::Debug for HolderApplyRequest {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("HolderApplyRequest")
-            .field("ref", &self.r#ref)
-            .field("patch", &self.patch)
-            .finish()
-    }
-}
-impl HolderApplyRequest {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
-    ///
-    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/app.HolderApplyRequest";
-}
-::buffa::impl_default_instance!(HolderApplyRequest);
-impl ::buffa::MessageName for HolderApplyRequest {
-    const PACKAGE: &'static str = "app";
-    const NAME: &'static str = "HolderApplyRequest";
-    const FULL_NAME: &'static str = "app.HolderApplyRequest";
-    const TYPE_URL: &'static str = "type.googleapis.com/app.HolderApplyRequest";
-}
-impl ::buffa::Message for HolderApplyRequest {
-    /// Returns the total encoded size in bytes.
-    ///
-    /// The result is a `u32`; the protobuf specification requires all
-    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
-    /// compliant message will never overflow this type.
-    #[allow(clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u32;
-        if self.r#ref.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.r#ref.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        if self.patch.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.patch.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
-                    + inner_size;
-        }
-        size += self.__buffa_unknown_fields.encoded_len() as u32;
-        size
-    }
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::bytes::BufMut,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if self.r#ref.is_set() {
-            ::buffa::types::put_len_delimited_header(1u32, __cache.consume_next(), buf);
-            self.r#ref.write_to(__cache, buf);
-        }
-        if self.patch.is_set() {
-            ::buffa::types::put_len_delimited_header(2u32, __cache.consume_next(), buf);
-            self.patch.write_to(__cache, buf);
-        }
-        self.__buffa_unknown_fields.write_to(buf);
-    }
-    fn merge_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        buf: &mut impl ::buffa::bytes::Buf,
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::bytes::Buf as _;
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.r#ref.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.patch.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            _ => {
-                self.__buffa_unknown_fields
-                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
-            }
-        }
-        ::core::result::Result::Ok(())
-    }
-    fn clear(&mut self) {
-        self.r#ref = ::buffa::MessageField::none();
-        self.patch = ::buffa::MessageField::none();
-        self.__buffa_unknown_fields.clear();
-    }
-}
-impl ::buffa::ExtensionSet for HolderApplyRequest {
-    const PROTO_FQN: &'static str = "app.HolderApplyRequest";
-    fn unknown_fields(&self) -> &::buffa::UnknownFields {
-        &self.__buffa_unknown_fields
-    }
-    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
-        &mut self.__buffa_unknown_fields
-    }
-}
-impl ::buffa::json_helpers::ProtoElemJson for HolderApplyRequest {
-    fn serialize_proto_json<S: ::serde::Serializer>(
-        v: &Self,
-        s: S,
-    ) -> ::core::result::Result<S::Ok, S::Error> {
-        ::serde::Serialize::serialize(v, s)
-    }
-    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
-        d: D,
-    ) -> ::core::result::Result<Self, D::Error> {
-        <Self as ::serde::Deserialize>::deserialize(d)
-    }
-}
-#[doc(hidden)]
-pub const __HOLDER_APPLY_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/app.HolderApplyRequest",
-    to_json: ::buffa::type_registry::any_to_json::<HolderApplyRequest>,
-    from_json: ::buffa::type_registry::any_from_json::<HolderApplyRequest>,
-    is_wkt: false,
-};
-#[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
-#[serde(default)]
 pub struct HolderEraseResponse {
     /// Erased is whether this call is the one that erased the row.
     ///
@@ -1941,6 +1777,21 @@ pub struct HolderListRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub reverse: bool,
+    /// Which fields of each row to answer with, and which edges filled and how
+    /// deep, as a Get's select says it. Unset is what a list answers without
+    /// one. Each row is read as a Get of it with this select would read it, each
+    /// edge through what the caller may see of its entity; a list costs one
+    /// read for the rows and one for each edge selected, at any depth, however
+    /// many rows the page holds.
+    ///
+    /// Field 6 in every entity: 5 is the order's, declared or not.
+    ///
+    /// Field 6: `select`
+    #[serde(
+        rename = "select",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub select: ::buffa::MessageField<HolderSelect>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1952,6 +1803,7 @@ impl ::core::fmt::Debug for HolderListRequest {
             .field("size", &self.size)
             .field("after", &self.after)
             .field("reverse", &self.reverse)
+            .field("select", &self.select)
             .finish()
     }
 }
@@ -1997,6 +1849,14 @@ impl ::buffa::Message for HolderListRequest {
         if self.reverse {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.select.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.select.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -2019,6 +1879,10 @@ impl ::buffa::Message for HolderListRequest {
         }
         if self.reverse {
             ::buffa::types::put_bool_field(4u32, self.reverse, buf);
+        }
+        if self.select.is_set() {
+            ::buffa::types::put_len_delimited_header(6u32, __cache.consume_next(), buf);
+            self.select.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2063,6 +1927,17 @@ impl ::buffa::Message for HolderListRequest {
                 )?;
                 self.reverse = ::buffa::types::decode_bool(buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.select.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2075,6 +1950,7 @@ impl ::buffa::Message for HolderListRequest {
         self.size = 0i32;
         self.after.clear();
         self.reverse = false;
+        self.select = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2471,13 +2347,15 @@ pub const __HOLDER_FILTER_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct HolderWatchRequest {
-    /// Which rows to watch, in the same words List takes them: what is watched is
-    /// what that list would answer with, now and afterwards.
+    /// Which rows to watch, each named by its filter's ref. A filter that names
+    /// no row is refused, though List takes it: what a stream is about is the
+    /// rows its filters name, resolved once when it opens, and not what a List
+    /// of the same filters would answer later. The first message is that List's
+    /// answer now.
     ///
-    /// Required, and bounded the way a List is -- for a heavier reason. A list
-    /// runs its filters once; a watch runs them again for every write that touches
-    /// the entity, for as long as the stream is open. A watch with no filters is
-    /// the whole table, forever, which is the one shape that has no cap at all.
+    /// Required, and bounded as a List's filters are. A watch with no filters
+    /// would be the whole table, forever, which is the one shape that has no cap
+    /// at all.
     ///
     /// Field 1: `filters`
     #[serde(
@@ -2782,7 +2660,7 @@ pub struct HolderWatchItem {
     )]
     pub id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
     /// The row as it is now, and **absent when it is no longer one this caller may
-    /// see**: erased, or moved out of the filters this stream named.
+    /// see** as a write to it left it: erased, or out of this caller's sight.
     ///
     /// Absence is the whole of how a removal is said. There is no flag for it, and
     /// there is deliberately no way to tell those two apart -- a stream that
@@ -2790,7 +2668,8 @@ pub struct HolderWatchItem {
     /// about rows that stopped being theirs, which is the thing the wall is for.
     ///
     /// It is only ever said about a row this stream has already carried. One that
-    /// never matched is not news.
+    /// never matched is not news. And only of a row a write touched: a row that
+    /// left this caller's sight because what they may see changed is not said.
     ///
     /// Field 2: `value`
     #[serde(

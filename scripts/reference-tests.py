@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = "53acc135cc084adafda524e882f19275c0d0cc96"
+REVISION = "4092fb99c0a65c8b77612dfeb6d3d4a279856070"
 PACKAGE = "github.com/lesomnus/payday/internal/apptest/cmd"
 DECLARATION = re.compile(r"^func\s+(Test\w+)\s*\(\s*\w+\s+\*testing\.T\s*\)")
 ENVIRONMENTS = {

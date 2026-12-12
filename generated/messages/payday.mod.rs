@@ -8,8 +8,10 @@ include!("payday.notify.rs");
 include!("payday.past.rs");
 include!("payday.read_resource.rs");
 include!("payday.access.rs");
+include!("payday.asset.rs");
 include!("payday.grant.rs");
 include!("payday.watch.rs");
+include!("payday.resource.rs");
 include!("payday.token.rs");
 #[allow(
     non_camel_case_types,
@@ -36,8 +38,10 @@ pub mod __buffa {
         include!("payday.past.__view.rs");
         include!("payday.read_resource.__view.rs");
         include!("payday.access.__view.rs");
+        include!("payday.asset.__view.rs");
         include!("payday.grant.__view.rs");
         include!("payday.watch.__view.rs");
+        include!("payday.resource.__view.rs");
         include!("payday.token.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
@@ -45,6 +49,7 @@ pub mod __buffa {
             include!("payday.entity.__view_oneof.rs");
             include!("payday.meter.__view_oneof.rs");
             include!("payday.app.__view_oneof.rs");
+            include!("payday.asset.__view_oneof.rs");
             include!("payday.grant.__view_oneof.rs");
         }
     }
@@ -54,6 +59,7 @@ pub mod __buffa {
         include!("payday.entity.__oneof.rs");
         include!("payday.meter.__oneof.rs");
         include!("payday.app.__oneof.rs");
+        include!("payday.asset.__oneof.rs");
         include!("payday.grant.__oneof.rs");
     }
     pub mod ext {
@@ -69,6 +75,7 @@ pub mod __buffa {
         reg.register_json_any(super::entity::__TRAIL_JSON_ANY);
         reg.register_json_any(super::entity::trail::__RECORDED_JSON_ANY);
         reg.register_json_any(super::entity::trail::__OFF_JSON_ANY);
+        reg.register_json_any(super::entity::__SEARCH_JSON_ANY);
         reg.register_json_any(super::entity::__COLUMN_JSON_ANY);
         reg.register_json_any(super::entity::__FORMER_JSON_ANY);
         reg.register_json_any(super::entity::__GLOBAL_JSON_ANY);
@@ -84,6 +91,7 @@ pub mod __buffa {
         reg.register_json_any(super::meter::__SUM_JSON_ANY);
         reg.register_json_any(super::meter::__WHERE_JSON_ANY);
         reg.register_json_any(super::__APP_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_JSON_ANY);
         reg.register_json_any(super::__ACCOUNTS_JSON_ANY);
         reg.register_json_any(super::__PAST_JSON_ANY);
         reg.register_json_any(super::__DOMAINS_JSON_ANY);
@@ -99,6 +107,8 @@ pub mod __buffa {
         reg.register_json_any(super::__EVENT_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__READ_RESOURCE_JSON_ANY);
         reg.register_json_any(super::__ACCESS_DETAIL_JSON_ANY);
+        reg.register_json_any(super::__ASSET_JSON_ANY);
+        reg.register_json_any(super::asset::__REF_JSON_ANY);
         reg.register_json_any(super::__ENTITLEMENT_GRANT_JSON_ANY);
         reg.register_json_any(super::entitlement_grant::__UNLIMITED_JSON_ANY);
         reg.register_json_any(super::__GRANT_WATCH_REQUEST_JSON_ANY);
@@ -108,6 +118,10 @@ pub mod __buffa {
         reg.register_json_any(super::__GRANT_LIST_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__WATCH_REQUEST_JSON_ANY);
         reg.register_json_any(super::__WATCH_EVENT_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_HIT_JSON_ANY);
+        reg.register_json_any(super::__SEARCH_INCOMPLETE_JSON_ANY);
         reg.register_json_any(super::__TOKEN_INTROSPECT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TOKEN_INTROSPECT_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GRANT_JSON_ANY);
@@ -136,6 +150,10 @@ pub use self::__buffa::view::MeterOwnedView;
 pub use self::__buffa::view::AppView;
 #[doc(inline)]
 pub use self::__buffa::view::AppOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::AccountsView;
 #[doc(inline)]
@@ -191,6 +209,10 @@ pub use self::__buffa::view::AccessDetailView;
 #[doc(inline)]
 pub use self::__buffa::view::AccessDetailOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::AssetView;
+#[doc(inline)]
+pub use self::__buffa::view::AssetOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::EntitlementGrantView;
 #[doc(inline)]
 pub use self::__buffa::view::EntitlementGrantOwnedView;
@@ -222,6 +244,22 @@ pub use self::__buffa::view::WatchRequestOwnedView;
 pub use self::__buffa::view::WatchEventView;
 #[doc(inline)]
 pub use self::__buffa::view::WatchEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchHitView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchHitOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchIncompleteView;
+#[doc(inline)]
+pub use self::__buffa::view::SearchIncompleteOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TokenIntrospectRequestView;
 #[doc(inline)]

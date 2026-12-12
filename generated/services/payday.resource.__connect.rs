@@ -6,6 +6,14 @@ pub type OwnedWatchRequestView = ::buffa::view::OwnedView<
 pub type OwnedWatchEventView = ::buffa::view::OwnedView<
     crate::proto::payday::__buffa::view::WatchEventView<'static>,
 >;
+///Shorthand for `OwnedView<SearchRequestView<'static>>`.
+pub type OwnedSearchRequestView = ::buffa::view::OwnedView<
+    crate::proto::payday::__buffa::view::SearchRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SearchResponseView<'static>>`.
+pub type OwnedSearchResponseView = ::buffa::view::OwnedView<
+    crate::proto::payday::__buffa::view::SearchResponseView<'static>,
+>;
 impl ::connectrpc::Encodable<crate::proto::payday::WatchEvent>
 for crate::proto::payday::__buffa::view::WatchEventView<'_> {
     fn encode(
@@ -26,6 +34,26 @@ for ::buffa::view::OwnedView<
         ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
     }
 }
+impl ::connectrpc::Encodable<crate::proto::payday::SearchResponse>
+for crate::proto::payday::__buffa::view::SearchResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::payday::SearchResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::payday::__buffa::view::SearchResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
 /// Full service name for this service.
 pub const RESOURCE_SERVICE_SERVICE_NAME: &str = "payday.ResourceService";
 /// Static [`Spec`](::connectrpc::Spec) for the server-side `Watch` RPC.
@@ -35,6 +63,15 @@ pub const RESOURCE_SERVICE_SERVICE_NAME: &str = "payday.ResourceService";
 pub const RESOURCE_SERVICE_WATCH_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/payday.ResourceService/Watch",
         ::connectrpc::StreamType::ServerStream,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `Search` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const RESOURCE_SERVICE_SEARCH_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/payday.ResourceService/Search",
+        ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// ResourceService provides operations across the application's resource types.
@@ -109,6 +146,40 @@ pub trait ResourceService: Send + Sync + 'static {
             >,
         >,
     > + Send;
+    /// Finds stored rows by a fragment of what they are found by -- the fields
+    /// each entity declares in `(payday.entity).search` -- across every type that
+    /// declares one. Each row is read back through that type's own List, or its
+    /// Get for a type with no List, as the caller would read it: a row the caller
+    /// could not read there is not answered here, and one that is answered is
+    /// the row as that type's Get answers the caller, every field selected. A
+    /// type whose List (or Get) the caller may not call is not searched.
+    /// A search reads only as a caller whose reads of each type are decided
+    /// in-process, as a call to that type's List would be: with no credential,
+    /// with a delegation, or as an account calling as itself, every type is
+    /// refused -- the refusal when the request names its types, and an empty
+    /// answer when it does not. What a deployment serves to anybody, and what a
+    /// delegation covers, is decided of the method called, and says nothing of
+    /// the Lists a search reads; so making Search public, or delegating it,
+    /// finds nothing. A server that serves no search answers Unimplemented.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn search<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, crate::proto::payday::SearchRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::payday::SearchResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
 }
 /// Extension trait for registering a service implementation with a Router.
 ///
@@ -169,6 +240,33 @@ impl<S: ResourceService> ResourceServiceExt for S {
                 }),
             )
             .with_spec(RESOURCE_SERVICE_WATCH_SPEC)
+            .route_view(
+                RESOURCE_SERVICE_SERVICE_NAME,
+                "Search",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::payday::__buffa::view::SearchRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::payday::SearchRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.search(ctx, sreq)
+                                .await?
+                                .encode::<crate::proto::payday::SearchResponse>(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(RESOURCE_SERVICE_SEARCH_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -229,6 +327,12 @@ impl<T: ResourceService> ::connectrpc::Dispatcher for ResourceServiceServer<T> {
                         .with_spec(RESOURCE_SERVICE_WATCH_SPEC),
                 )
             }
+            "Search" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(RESOURCE_SERVICE_SEARCH_SPEC),
+                )
+            }
             _ => None,
         }
     }
@@ -244,6 +348,25 @@ impl<T: ResourceService> ::connectrpc::Dispatcher for ResourceServiceServer<T> {
         };
         let _ = (&ctx, &request, &format);
         match method {
+            "Search" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::payday::SearchRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::payday::__buffa::view::SearchRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::payday::SearchRequest,
+                    >::from_parts(&req, &body);
+                    svc.search(ctx, req)
+                        .await?
+                        .encode::<crate::proto::payday::SearchResponse>(format)
+                })
+            }
             _ => ::connectrpc::dispatcher::codegen::unimplemented_unary(path),
         }
     }
@@ -428,6 +551,44 @@ where
                 &self.config,
                 RESOURCE_SERVICE_SERVICE_NAME,
                 "Watch",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the Search RPC. Sends a request to /payday.ResourceService/Search.
+    pub async fn search(
+        &self,
+        request: crate::proto::payday::SearchRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::payday::__buffa::view::SearchResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.search_with_options(request, ::connectrpc::client::CallOptions::default())
+            .await
+    }
+    /// Call the Search RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn search_with_options(
+        &self,
+        request: crate::proto::payday::SearchRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::payday::__buffa::view::SearchResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                RESOURCE_SERVICE_SERVICE_NAME,
+                "Search",
                 request,
                 options,
             )

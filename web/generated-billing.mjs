@@ -13,7 +13,7 @@ export async function billingCases(app,cwd,env,robot,primary,other){
  assert.equal(readings["apptest.robots.attested"].value,0);
  assert.equal(new Set(measurements.readings.map(r=>r.measuredAt)).size,1);
  assert.equal(run("app.Tenant","Measure",{id:otherId}).readings.find(r=>r.meter==="apptest.seats").value,1);
- const key="fleet.capacity",early={id:"YQ==",tenantId:tid,key,version:"2",limit:"5",dateExpires:"2099-01-01T00:00:00Z"};
+ const key="fleet.capacity",early={id:"YQ==",tenantId:tid,key,version:"2",limit:"5",dateExpired:"2099-01-01T00:00:00Z"};
  const later={...early,id:"Yg==",limit:"1",version:"1",dateEffective:"2020-01-01T00:00:00Z"};
  const sync=(...pages)=>run("app.Entitlement","Sync",{tenantId:tid,pages});
  const quota=(opts=own)=>robot.allowance({key,lock:true},opts);
@@ -22,7 +22,7 @@ export async function billingCases(app,cwd,env,robot,primary,other){
  assert.throws(()=>sync({items:[later],next:"unfinished"}));assert.equal((await quota()).allowsTwo,true);
  assert.equal(sync({items:[early],next:"p2"},{items:[later]}).applied,1);assert.equal((await quota()).allowsTwo,false);
  assert.equal(sync({items:[]}).forgotten,0);
- assert.equal(sync({items:[{...later,dateExpires:"2021-01-01T00:00:00Z",version:"2"}]}).applied,1);
+ assert.equal(sync({items:[{...later,dateExpired:"2021-01-01T00:00:00Z",version:"2"}]}).applied,1);
  assert.equal((await quota()).allowsTwo,true);assert.equal(sync({items:[]}).forgotten,1);
  const bad={...early,version:"3",tenantId:otherId};
  assert.equal(sync({items:[bad]}).refused,1);

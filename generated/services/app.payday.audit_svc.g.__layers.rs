@@ -28,48 +28,6 @@ pub trait AuditServiceLayer<N: AuditService>: Send + Sync + 'static {
     > + Send {
         next.get(ctx, request)
     }
-    fn patch<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditPatchRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Audit,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.patch(ctx, request)
-    }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Audit,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.apply(ctx, request)
-    }
-    fn erase<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditRef>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::AuditEraseResponse,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.erase(ctx, request)
-    }
     fn list<'a>(
         &'a self,
         next: &'a N,
@@ -112,41 +70,6 @@ for AuditServiceOverlay<N, L> {
         >,
     > + Send {
         self.layer.get(&self.next, ctx, request)
-    }
-    fn patch<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditPatchRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Audit> + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.patch(&self.next, ctx, request)
-    }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::app::Audit> + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.apply(&self.next, ctx, request)
-    }
-    fn erase<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditRef>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::AuditEraseResponse,
-            > + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.erase(&self.next, ctx, request)
     }
     fn list<'a>(
         &'a self,
@@ -193,54 +116,6 @@ impl AuditService for AuditServiceUnimplemented {
             Err(
                 ::connectrpc::ConnectError::unimplemented(
                     concat!(stringify!(AuditService), ".", stringify!(get)),
-                ),
-            )
-        }
-    }
-    fn patch<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditPatchRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::app::Audit>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(AuditService), ".", stringify!(patch)),
-                ),
-            )
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::app::Audit>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(AuditService), ".", stringify!(apply)),
-                ),
-            )
-        }
-    }
-    fn erase<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditRef>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::app::AuditEraseResponse>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(AuditService), ".", stringify!(erase)),
                 ),
             )
         }

@@ -42,20 +42,6 @@ pub trait TenantServiceLayer<N: TenantService>: Send + Sync + 'static {
     > + Send {
         next.patch(ctx, request)
     }
-    fn apply<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Tenant,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.apply(ctx, request)
-    }
     fn erase<'a>(
         &'a self,
         next: &'a N,
@@ -129,19 +115,6 @@ for TenantServiceOverlay<N, L> {
         >,
     > + Send {
         self.layer.patch(&self.next, ctx, request)
-    }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::app::Tenant,
-            > + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.apply(&self.next, ctx, request)
     }
     fn erase<'a>(
         &'a self,
@@ -217,22 +190,6 @@ impl TenantService for TenantServiceUnimplemented {
             Err(
                 ::connectrpc::ConnectError::unimplemented(
                     concat!(stringify!(TenantService), ".", stringify!(patch)),
-                ),
-            )
-        }
-    }
-    fn apply<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantApplyRequest>,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::app::Tenant>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(TenantService), ".", stringify!(apply)),
                 ),
             )
         }

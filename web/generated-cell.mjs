@@ -76,10 +76,10 @@ try {
       assert.equal(row.id[9],10); const ref=tenantRef(row.id);
       assert.equal((await cell.get({ref},own)).alias,"dock");
       await assert.rejects(cell.get({ref},foreign),e=>e.code===Code.NotFound);
-      await assert.rejects(cell.patch({ref,alias:"hidden"},foreign),e=>e.code===Code.NotFound);
+      await assert.rejects(cell.apply({ref,patch:rename("hidden")},foreign),e=>e.code===Code.NotFound);
       assert.equal((await cell.erase(ref,foreign)).erased,false);
       await assert.rejects(cell.add({tenant:tenantRef(other.id),alias:"foreign"},own),e=>e.code===Code.NotFound);
-      assert.equal((await cell.patch({ref,alias:"renamed"},own)).alias,"renamed");
+      assert.equal((await cell.apply({ref,patch:rename("renamed")},own)).alias,"renamed");
       assert.equal((await cell.erase(ref,own)).erased,true);
       await assert.rejects(cell.get({ref},own),e=>e.code===Code.NotFound);
       if(process.env.PAYDIRT_TEST_MOVE==="1"){
@@ -157,4 +157,9 @@ try {
 } finally {
   if (created) ddl("DROP SCHEMA "+schema+" CASCADE");
   await sandbox.close();
+}
+// The upstream Cell asks for an Apply and no Patch: a patch assigning its alias, field 4.
+function rename(alias){
+  const choice=(name,value)=>({case:name,value});
+  return {messageType:"app.Cell",delta:{entries:[{scope:choice("targets",{selectors:[{kind:choice("key",{kind:choice("field",{number:4})})}]}),kind:choice("assign",{value:{kind:choice("s",alias)}})}]}};
 }

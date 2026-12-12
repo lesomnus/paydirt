@@ -40,7 +40,7 @@ pub struct EntitlementGrantView<'a> {
     pub date_effective: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
     >,
-    /// DateExpires is when it ends, and every grant says one: a copy that stops
+    /// DateExpired is when it ends, and every grant says one: a copy that stops
     /// hearing from its source keeps a grant until then and not forever, and
     /// that is the one bound on how stale a copy can be. A grant meant to last
     /// says a horizon and is sent again before it comes -- the end of the paid
@@ -50,8 +50,8 @@ pub struct EntitlementGrantView<'a> {
     /// A grant whose window is empty, ending when or before it begins, is in
     /// force never: a grant taken back before it began.
     ///
-    /// Field 9: `date_expires`
-    pub date_expires: ::buffa::MessageFieldView<
+    /// Field 9: `date_expired`
+    pub date_expired: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
     >,
     pub value: ::core::option::Option<
@@ -142,12 +142,12 @@ impl<'a> ::buffa::MessageView<'a> for EntitlementGrantView<'a> {
                 )?;
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.date_expires.as_mut() {
+                match view.date_expired.as_mut() {
                     Some(existing) => {
                         ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
                     }
                     None => {
-                        view.date_expires = ::buffa::MessageFieldView::set(
+                        view.date_expired = ::buffa::MessageFieldView::set(
                             <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
@@ -243,7 +243,7 @@ impl<'a> ::buffa::MessageView<'a> for EntitlementGrantView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
-            date_expires: match self.date_expires.as_option() {
+            date_expired: match self.date_expired.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
                         ::buffa_types::google::protobuf::Timestamp,
@@ -336,9 +336,9 @@ impl<'a> ::buffa::ViewEncode<'a> for EntitlementGrantView<'a> {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.date_expires.compute_size(__cache);
+            let inner_size = self.date_expired.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -393,9 +393,9 @@ impl<'a> ::buffa::ViewEncode<'a> for EntitlementGrantView<'a> {
             ::buffa::types::put_len_delimited_header(8u32, __cache.consume_next(), buf);
             self.date_effective.write_to(__cache, buf);
         }
-        if self.date_expires.is_set() {
+        if self.date_expired.is_set() {
             ::buffa::types::put_len_delimited_header(9u32, __cache.consume_next(), buf);
-            self.date_expires.write_to(__cache, buf);
+            self.date_expired.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -444,8 +444,8 @@ impl<'__a> ::serde::Serialize for EntitlementGrantView<'__a> {
             }
         }
         {
-            if let ::core::option::Option::Some(__v) = self.date_expires.as_option() {
-                __map.serialize_entry("dateExpires", __v)?;
+            if let ::core::option::Option::Some(__v) = self.date_expired.as_option() {
+                __map.serialize_entry("dateExpired", __v)?;
             }
         }
         if let ::core::option::Option::Some(ref __ov) = self.value {
@@ -608,7 +608,7 @@ impl EntitlementGrantOwnedView {
     > {
         &self.0.reborrow().date_effective
     }
-    /// DateExpires is when it ends, and every grant says one: a copy that stops
+    /// DateExpired is when it ends, and every grant says one: a copy that stops
     /// hearing from its source keeps a grant until then and not forever, and
     /// that is the one bound on how stale a copy can be. A grant meant to last
     /// says a horizon and is sent again before it comes -- the end of the paid
@@ -618,14 +618,14 @@ impl EntitlementGrantOwnedView {
     /// A grant whose window is empty, ending when or before it begins, is in
     /// force never: a grant taken back before it began.
     ///
-    /// Field 9: `date_expires`
+    /// Field 9: `date_expired`
     #[must_use]
-    pub fn date_expires(
+    pub fn date_expired(
         &self,
     ) -> &::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
     > {
-        &self.0.reborrow().date_expires
+        &self.0.reborrow().date_expired
     }
     /// Oneof `value`.
     #[must_use]

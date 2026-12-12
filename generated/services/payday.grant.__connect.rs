@@ -106,9 +106,9 @@ pub const GRANT_SERVICE_LIST_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::serv
 /// converge on the newer, and a copy that missed some is put right by the next
 /// one it hears.
 /// So a grant is changed by sending it again at a higher version, and taken
-/// away by **ending** it: sent again with `date_expires` at the moment it ends.
+/// away by **ending** it: sent again with `date_expired` at the moment it ends.
 /// A grant the source stops listing that has not ended is kept by the copy
-/// until it does -- a copy never takes away on a guess, and `date_expires` is
+/// until it does -- a copy never takes away on a guess, and `date_expired` is
 /// what bounds how long that is. Once a grant has ended the source may stop
 /// listing it, after a while -- a day is plenty, so that a comparison begun
 /// before it ended never finds it gone -- and the copy forgets it at its next

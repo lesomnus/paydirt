@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
-          ref: 53acc135cc084adafda524e882f19275c0d0cc96
+          ref: 4092fb99c0a65c8b77612dfeb6d3d4a279856070
           path: upstream-go
       - name: Check archived contents in both directions with the upstream age library
         run: cargo test --locked -p paydirt-store --features sqlite --lib upstream_age_opens_rust_rows_and_rust_opens_go_rows -- --ignored

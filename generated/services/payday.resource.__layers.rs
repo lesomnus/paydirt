@@ -16,6 +16,20 @@ pub trait ResourceServiceLayer<N: ResourceService>: Send + Sync + 'static {
     > + Send {
         next.watch(ctx, request)
     }
+    fn search<'a>(
+        &'a self,
+        next: &'a N,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, crate::proto::payday::SearchRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::payday::SearchResponse,
+            > + Send + use<'a, Self, N>,
+        >,
+    > + Send {
+        next.search(ctx, request)
+    }
 }
 pub struct ResourceServiceOverlay<N, L> {
     pub next: N,
@@ -38,6 +52,19 @@ for ResourceServiceOverlay<N, L> {
     > + Send {
         self.layer.watch(&self.next, ctx, request)
     }
+    fn search<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, crate::proto::payday::SearchRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::payday::SearchResponse,
+            > + Send + use<'a, N, L>,
+        >,
+    > + Send {
+        self.layer.search(&self.next, ctx, request)
+    }
 }
 pub struct ResourceServiceUnimplemented;
 #[allow(refining_impl_trait)]
@@ -56,6 +83,22 @@ impl ResourceService for ResourceServiceUnimplemented {
             Err(
                 ::connectrpc::ConnectError::unimplemented(
                     concat!(stringify!(ResourceService), ".", stringify!(watch)),
+                ),
+            )
+        }
+    }
+    fn search<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, crate::proto::payday::SearchRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<crate::proto::payday::SearchResponse>,
+    > + Send {
+        let _ = (ctx, request);
+        async {
+            Err(
+                ::connectrpc::ConnectError::unimplemented(
+                    concat!(stringify!(ResourceService), ".", stringify!(search)),
                 ),
             )
         }

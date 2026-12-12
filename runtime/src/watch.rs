@@ -61,11 +61,14 @@ impl Transaction<'_> {
         let rev = self.watch_clock()?;
         let key = e.key().map_err(Fault::internal)?;
         let mut ids = Vec::new();
-        for f in fs {
+        for (i, f) in fs.iter().enumerate() {
             let row = self.lookup(
                 e,
-                f.get("ref")
-                    .ok_or_else(|| Fault::invalid("watch requires named references"))?,
+                f.get("ref").ok_or_else(|| {
+                    Fault::invalid(format!(
+                        "filters[{i}]: a watch says which rows it is about by naming them"
+                    ))
+                })?,
                 false,
             )?;
             let id = &row[&key.json];
