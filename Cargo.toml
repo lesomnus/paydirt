@@ -15,6 +15,9 @@ watch-postgres = ["dep:tokio-postgres", "dep:tokio"]
 watch-nats = ["dep:bytes", "dep:async-nats", "dep:tokio"]
 search-index = ["dep:tokio"]
 search-opensearch = ["dep:reqwest", "dep:tokio"]
+# flob's S3 store, which an app hands in (`Database::with_assets`). Its TLS is
+# rustls on ring, beside the server's aws-lc-rs: each names its provider.
+assets-s3 = ["flob/s3"]
 
 [dependencies]
 futures-util = { version = "0.3", features = ["io"] }
@@ -29,10 +32,11 @@ unicode-normalization = "0.1"
 
 serde = {version="1",features=["derive"]}
 # The files rows refer to (`asset`): payday's flob, in memory and in a
-# directory, and the Connect error a refusal is answered with.
-flob = { git = "https://github.com/lesomnus/flob.rs", rev = "ba7053183825fcc8cb87a37da4c25ded7e365c6a", default-features = false, features = ["mem", "fs"] }
+# directory, and on S3 with `assets-s3`; the Connect error a refusal is
+# answered with.
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "ae23bc3656a1fed2652a9d5eed712aaf72b1c061", default-features = false, features = ["mem", "fs"] }
 connectrpc = { version = "=0.8.2", default-features = false }
-# The file handler's core, of no server (`asset::http`).
+# The file handler's core, of no server (`asset::handler`).
 http = "1"
 httpdate = "1"
 
@@ -55,3 +59,12 @@ strip = "debuginfo"
 
 [dev-dependencies]
 tokio = {version="1",features=["macros","rt","time","net","io-util"]}
+# The S3 tests' client for the URLs a bucket signed, over HTTP. Its reqwest is
+# flob's, with no TLS provider of its own: the test names ring, flob's.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
+# On MinIO, with PAYDIRT_TEST_S3; skipped without it.
+[[test]]
+name = "asset_s3"
+required-features = ["assets-s3"]

@@ -209,6 +209,36 @@ to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
 Under the sandbox the page's files are claimed in its memory
 (`Store::in_memory`), as payday's sandbox does, and go with the page.
 
+Files on S3 are handed in by the app, as payday's `c.Assets.On(stores)`: there
+is no S3 key in `app.json`. A generated app links flob's S3 store (the
+`assets-s3` feature of `paydirt`); in `src/main.rs`, in place of
+`config.assets.store()?`:
+
+```rust
+use paydirt::asset::flob::{Credentials, S3Config, S3Stores};
+let s3 = S3Stores::new(S3Config {
+    endpoint: "https://s3.eu-west-1.amazonaws.com".into(),
+    region: "eu-west-1".into(),
+    bucket: "app-files".into(),
+    credentials: Some(std::sync::Arc::new(Credentials { /* ... */ ..Default::default() })),
+    ..Default::default()
+})?;
+let assets = Some(config.assets.on(std::sync::Arc::new(s3))?);
+```
+
+On such a store the bytes go between the client and the bucket, as payday's
+do: an upload asked about first is answered with a `PUT` the bucket signed,
+whose signature covers the file's SHA-256, its length,
+`content-type: application/octet-stream` and `if-none-match: *`, and a `GET` is
+answered `307` to a URL the bucket signed (or with the URL, for
+`Accept: application/json`). A store that signs no upload (`S3DirectAdd::Never`,
+a service that does not check the checksum, a file over 5 GiB) sends the client
+to the server's own upload path, and a `HEAD` or a download the store fails to
+sign is answered with the bytes. flob's S3 client is rustls on ring; the
+server's TLS names aws-lc-rs, and both run in one process. An app made before
+this adds `"assets-s3"` to the features of its native `paydirt` dependency to
+name the S3 store.
+
 The native server serves the files over HTTP at `path` (payday's
 `asset.NewHandler`): `POST <path><tenant>` uploads the bytes, or asks with
 `{"ref":{"digest","size"}}` where to send them, and `GET` or `HEAD
