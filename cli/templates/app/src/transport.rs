@@ -261,6 +261,8 @@ pub struct Database {
     tenant_policy: Option<Arc<TenantPolicy>>,
     account_header: String,
     resolve: Option<Arc<Resolver>>,
+    /// The store the gate claims the files a write sets in (`with_assets`).
+    assets: Option<Arc<paydirt::asset::Store>>,
     #[cfg(not(target_arch = "wasm32"))]
     queue: std::sync::mpsc::Sender<(
         Packet,
@@ -315,6 +317,7 @@ impl Database {
             account_header: "paydirt-tenant".into(),
             presence: None,
             resolve: None,
+            assets: None,
         })
     }
     #[cfg(target_arch = "wasm32")]
@@ -331,12 +334,53 @@ impl Database {
             account_header: "paydirt-tenant".into(),
             presence: None,
             resolve: None,
+            assets: None,
         })
     }
     /// Resolve an application credential to a host-registered principal.
     pub fn with_broker(mut self, broker: Option<Arc<dyn Broker>>) -> Self {
         self.broker = broker;
         self
+    }
+    /// The store the gate claims the files a write sets in: the server's, which
+    /// `assets.dir` makes, or one the app hands in. A schema with a field that
+    /// is a `payday.Asset` does not serve without one.
+    pub fn with_assets(mut self, store: Option<Arc<paydirt::asset::Store>>) -> Self {
+        self.assets = store;
+        self
+    }
+    pub fn assets(&self) -> Option<&paydirt::asset::Store> {
+        self.assets.as_deref()
+    }
+    /// The tenant of the row a write sets a file of, read through the
+    /// caller's wall outside any request's transaction: what the gate claims
+    /// the file for.
+    pub(crate) async fn asset_tenant(
+        &self,
+        ctx: &RequestContext,
+        entity: &str,
+        row: paydirt::asset::gate::Row,
+    ) -> Result<[u8; 16], ConnectError> {
+        let frame = ctx
+            .extensions()
+            .get::<Frame>()
+            .cloned()
+            .ok_or_else(|| ConnectError::unauthenticated("recognized credential required"))?;
+        let (add, index, request) = match row {
+            paydirt::asset::gate::Row::Item { index, item } => (true, index, item),
+            paydirt::asset::gate::Row::Ref(r) => (false, None, r),
+        };
+        let packet = Packet::AssetTenant { frame, entity: entity.into(), add, index, request };
+        let found = {
+            let _guard = self.lock.lock_arc().await;
+            self.send(packet).await?
+        };
+        use base64::Engine;
+        found
+            .as_str()
+            .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+            .and_then(|v| <[u8; 16]>::try_from(v).ok())
+            .ok_or_else(|| ConnectError::internal("invalid tenant of a row"))
     }
     /// The engine a search asks (payday's docs/guide/search.md §7), and what a
     /// call wrote indexed before it answers (§14).

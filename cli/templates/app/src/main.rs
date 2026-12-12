@@ -114,6 +114,9 @@ struct Config {
     service_name: String,
     #[serde(default)]
     allow_general_writes: bool,
+    /// Where the files rows refer to are kept (payday's `assets:`).
+    #[serde(default)]
+    assets: paydirt::asset::Config,
 }
 
 impl Config {
@@ -276,9 +279,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     paydirt::search::opensearch::register()?;
     let engine = paydirt::search::named_engine(&config.search.engine, config.search.options.clone()).await?;
     let search = engine.is_some();
+    // The files rows refer to: a schema with one does not serve without a
+    // store to claim it in, which `assets.dir` names.
+    let assets = config.assets.store()?;
+    __APP_CRATE__::storage::check_assets(assets.as_deref())?;
     let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?
         .with_broker(broker.clone())
+        .with_assets(assets)
         .allow_general_writes(config.allow_general_writes);
     if let Some(rate) = config.rate {
         db = db.with_rate(paydirt_server::Limiter::new(rate).map_err(|e| e as Box<dyn Error>)?);

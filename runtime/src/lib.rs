@@ -180,6 +180,10 @@ pub struct Policy {
     pub fields: BTreeMap<String, Value>,
     #[serde(default)]
     pub methods: BTreeMap<String, Value>,
+    /// The fields that hold a file (`payday.Asset`), which the gate claims as a
+    /// write sets them: each `{name, json, number, immutable}`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<Value>,
 }
 pub type Policies = BTreeMap<String, Policy>;
 /// Time and identity sources shared by all writes in a store, including nested writes.

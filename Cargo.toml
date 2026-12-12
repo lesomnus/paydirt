@@ -17,7 +17,7 @@ search-index = ["dep:tokio"]
 search-opensearch = ["dep:reqwest", "dep:tokio"]
 
 [dependencies]
-futures-util = "0.3"
+futures-util = { version = "0.3", features = ["io"] }
 futures-channel = "0.3"
 async-stream = "0.3"
 serde_json = "1"
@@ -28,6 +28,10 @@ uuid = { version = "1", features = ["v7", "js"] }
 unicode-normalization = "0.1"
 
 serde = {version="1",features=["derive"]}
+# The files rows refer to (`asset`): payday's flob, in memory and in a
+# directory, and the Connect error a refusal is answered with.
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "ba7053183825fcc8cb87a37da4c25ded7e365c6a", default-features = false, features = ["mem", "fs"] }
+connectrpc = { version = "=0.8.2", default-features = false }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 serde_yaml="0.9"

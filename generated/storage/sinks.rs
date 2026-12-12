@@ -696,6 +696,8 @@ impl<
 }
 mod sink_app_access {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -777,7 +779,8 @@ mod sink_app_access {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -836,7 +839,8 @@ mod sink_app_access {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.list(ctx.clone(), request).await {
+                let reply = next.list(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -923,6 +927,8 @@ mod sink_app_access {
 }
 mod sink_app_audit {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -1017,7 +1023,8 @@ mod sink_app_audit {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1076,7 +1083,8 @@ mod sink_app_audit {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.list(ctx.clone(), request).await {
+                let reply = next.list(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1160,6 +1168,8 @@ mod sink_app_audit {
 }
 mod sink_app_cell {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -1263,7 +1273,8 @@ mod sink_app_cell {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.add(ctx.clone(), request).await {
+                let reply = next.add(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1317,7 +1328,8 @@ mod sink_app_cell {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1374,7 +1386,8 @@ mod sink_app_cell {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.patch(ctx.clone(), request).await {
+                let reply = next.patch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1431,7 +1444,8 @@ mod sink_app_cell {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.apply(ctx.clone(), request).await {
+                let reply = next.apply(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1487,7 +1501,8 @@ mod sink_app_cell {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.erase(ctx.clone(), request).await {
+                let reply = next.erase(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1656,6 +1671,8 @@ mod sink_app_cell {
 }
 mod sink_app_holder {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -1783,7 +1800,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.add(ctx.clone(), request).await {
+                let reply = next.add(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1842,7 +1860,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1901,7 +1920,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.patch(ctx.clone(), request).await {
+                let reply = next.patch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -1957,7 +1977,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.erase(ctx.clone(), request).await {
+                let reply = next.erase(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2019,7 +2040,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.list(ctx.clone(), request).await {
+                let reply = next.list(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2083,7 +2105,8 @@ mod sink_app_holder {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.watch(ctx.clone(), request).await {
+                let reply = next.watch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2269,6 +2292,8 @@ mod sink_app_holder {
 }
 mod sink_app_robot {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -2416,7 +2441,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.add(ctx.clone(), request).await {
+                let reply = next.add(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2476,7 +2502,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.add_many(ctx.clone(), request).await {
+                let reply = next.add_many(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2535,7 +2562,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2594,7 +2622,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.patch(ctx.clone(), request).await {
+                let reply = next.patch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2653,7 +2682,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.apply(ctx.clone(), request).await {
+                let reply = next.apply(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2709,7 +2739,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.erase(ctx.clone(), request).await {
+                let reply = next.erase(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2771,7 +2802,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.list(ctx.clone(), request).await {
+                let reply = next.list(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2835,7 +2867,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.watch(ctx.clone(), request).await {
+                let reply = next.watch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -2900,7 +2933,8 @@ mod sink_app_robot {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.r#move(ctx.clone(), request).await {
+                let reply = next.r#move(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -3173,6 +3207,8 @@ mod sink_app_robot {
 }
 mod sink_app_tenant {
     use super::*;
+    #[allow(dead_code)]
+    const ASSETS: &[::paydirt::asset::gate::Field] = &[];
     pub struct Sink(pub Database);
     #[allow(refining_impl_trait)]
     impl<
@@ -3289,7 +3325,8 @@ mod sink_app_tenant {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.get(ctx.clone(), request).await {
+                let reply = next.get(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -3348,7 +3385,8 @@ mod sink_app_tenant {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.patch(ctx.clone(), request).await {
+                let reply = next.patch(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -3426,7 +3464,8 @@ mod sink_app_tenant {
                     Ok(c) => c,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
-                let response = match next.list(ctx.clone(), request).await {
+                let reply = next.list(ctx.clone(), request).await;
+                let response = match reply {
                     Ok(v) => v,
                     Err(e) => return Err(attempt.failed(&self.db, e).await),
                 };
@@ -3543,6 +3582,45 @@ mod sink_app_tenant {
             }
         }
     }
+}
+/// Every file the gate claims, by its field's full name.
+pub const ASSET_FIELDS: &[&str] = &[];
+/// Refuses to serve a schema with a file with no store to claim it in:
+/// a gate with nowhere to claim one could only refuse it, or store it
+/// unclaimed.
+pub fn check_assets(store: Option<&::paydirt::asset::Store>) -> Result<(), String> {
+    let _ = store;
+    Ok(())
+}
+/// The request `method` of `entity` sends on with the files it sets
+/// claimed, and `None` when it sets none.
+#[allow(dead_code)]
+async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(
+    db: &Database,
+    ctx: &RequestContext,
+    entity: &'static str,
+    method: &'static str,
+    fields: &'static [::paydirt::asset::gate::Field],
+    request: &M,
+) -> Result<Option<M>, ::connectrpc::ConnectError> {
+    let value = ::serde_json::to_value(request)
+        .map_err(|_| ::connectrpc::ConnectError::invalid_argument("invalid request"))?;
+    let claimed = ::paydirt::asset::gate::claim(
+            db.assets(),
+            method,
+            fields,
+            &value,
+            |row| db.asset_tenant(ctx, entity, row),
+        )
+        .await?;
+    claimed
+        .map(|v| {
+            ::serde_json::from_value(v)
+                .map_err(|_| ::connectrpc::ConnectError::internal(
+                    "invalid claimed request",
+                ))
+        })
+        .transpose()
 }
 #[derive(Clone)]
 pub struct Gate {

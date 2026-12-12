@@ -105,6 +105,9 @@ pub fn generate(work: &Path) -> Result<()> {
     let mut search_arms = String::new();
     let mut ref_arms = String::new();
     let mut search_stack = String::new();
+    // Every file the gate claims, by its field's full name: any at all is a
+    // server that does not start without a store (payday's `claims`).
+    let mut claims = Vec::new();
     // Read resources have service contracts but no ORM entity or SQL sink. Their
     // provider owns filtering, pagination and authorization of each snapshot.
     let descriptor: Value = serde_json::from_slice(&fs::read(work.join("resolved.json"))?)?;
@@ -192,6 +195,13 @@ pub fn generate(work: &Path) -> Result<()> {
         }
     }
     for (name, policy) in policies {
+        let assets: Vec<&Value> = policy["assets"].as_array().into_iter().flatten().collect();
+        claims.extend(
+            assets
+                .iter()
+                .filter_map(|a| a["name"].as_str())
+                .map(|f| format!("{name}.{f}")),
+        );
         let methods = policy["methods"].as_object().ok_or("missing methods")?;
         if methods.is_empty() {
             continue;
@@ -264,9 +274,22 @@ pub fn generate(work: &Path) -> Result<()> {
         }
         let svc = format!("crate::services::{}::{short}Service", module(package));
         let local = format!("sink_{}", name.replace('.', "__").to_snake_case());
+        let fields = assets
+            .iter()
+            .map(|a| {
+                format!(
+                    "::paydirt::asset::gate::Field{{name:{:?},json:{:?},number:{},immutable:{}}}",
+                    a["name"].as_str().unwrap_or_default(),
+                    a["json"].as_str().unwrap_or_default(),
+                    a["number"].as_u64().unwrap_or_default(),
+                    a["immutable"] == true
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         writeln!(
             out,
-            "mod {local} {{\nuse super::*;\npub struct Sink(pub Database);\n#[allow(refining_impl_trait)]\nimpl<N: {svc}> {svc}Layer<N> for Sink {{"
+            "mod {local} {{\nuse super::*;\n#[allow(dead_code)] const ASSETS: &[::paydirt::asset::gate::Field] = &[{fields}];\npub struct Sink(pub Database);\n#[allow(refining_impl_trait)]\nimpl<N: {svc}> {svc}Layer<N> for Sink {{"
         )?;
         for rpc in methods.keys() {
             if own.is_some_and(|owner| match owner {
@@ -358,6 +381,19 @@ pub fn generate(work: &Path) -> Result<()> {
                 continue;
             }
             if deployment_only {
+                // A tenant is put up with no file: there is no tenant yet for
+                // one to have been uploaded to. Said of the request, before
+                // who may put a tenant up (payday's `emitTenantRefusal`).
+                if own == Some("OWN_TENANT")
+                    && !assets.is_empty()
+                    && matches!(rpc.as_str(), "Add" | "AddMany")
+                {
+                    writeln!(
+                        gate,
+                        "{sig} {{let _=next;async move {{if let Some(e)=::paydirt::asset::gate::refuse_tenant_files({rpc:?},ASSETS,&serde_json::to_value({arg}.to_owned_message()).unwrap_or_default()){{return Err(e);}} {svc}::{fun}(&{svc}Unimplemented,ctx,{arg}).await}}}}"
+                    )?;
+                    continue;
+                }
                 writeln!(
                     gate,
                     "{sig} {{let _=next;{svc}::{fun}(&{svc}Unimplemented,ctx,{arg})}}"
@@ -414,9 +450,25 @@ pub fn generate(work: &Path) -> Result<()> {
                     "attempt.output::<{result_ty},_>(&self.db,&response.body).await?; Ok(response)"
                 )
             };
+            // The files the write sets, claimed for the tenant of the row once
+            // the call is admitted, and the write sent on with what the claims
+            // answered (payday's `internal/pdgen/claim.go`).
+            let claimable = assets
+                .iter()
+                .any(|a| rpc.starts_with("Add") || a["immutable"] != true);
+            let call = if claimable && matches!(rpc.as_str(), "Add" | "AddMany" | "Patch" | "Apply")
+            {
+                let (input_ty, _) = types.get(&snake).ok_or("missing claim message types")?;
+                let input_ty = message_path(input_ty, "crate::proto");
+                format!(
+                    "let claimed=match claim_assets(&self.db,&ctx,{name:?},{rpc:?},ASSETS,&{arg}.to_owned_message()).await{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}}; let reply=match claimed {{Some(m)=>{{use buffa::{{Message,HasMessageView}}; let bytes=m.encode_to_bytes(); let view=match {input_ty}::decode_view(&bytes){{Ok(v)=>v,Err(_)=>return Err(attempt.failed(&self.db,connectrpc::ConnectError::internal(\"invalid claimed request\")).await)}}; next.{fun}(ctx.clone(),ServiceRequest::from_parts(&view,&bytes)).await}} None=>next.{fun}(ctx.clone(),{arg}).await}};"
+                )
+            } else {
+                format!("let reply=next.{fun}(ctx.clone(),{arg}).await;")
+            };
             writeln!(
                 gate,
-                "{sig} {{async move {{{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}}; let response=match next.{fun}(ctx.clone(),{arg}).await{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
+                "{sig} {{async move {{{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}}; {call}let response=match reply{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
             )?;
             if method["server_stream"] == false && method["client_stream"] == false {
                 writeln!(
@@ -584,9 +636,44 @@ pub fn generate(work: &Path) -> Result<()> {
             crate::search::FILE
         )
     };
+    let asset_fields = claims
+        .iter()
+        .map(|c| format!("{c:?}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let refusal = if claims.is_empty() {
+        "Ok(())".to_owned()
+    } else {
+        let what = if claims.len() == 1 {
+            "is a file"
+        } else {
+            "are files"
+        };
+        format!(
+            "if store.is_some() {{ return Ok(()) }} Err({:?}.into())",
+            format!(
+                "gate: {} {what} the gate claims as a write sets it, and it was given no store to claim in: name a directory in `assets.dir`, or hand the store in with `Database::with_assets`",
+                claims.join(", ")
+            )
+        )
+    };
     writeln!(
         out,
         r#"
+        /// Every file the gate claims, by its field's full name.
+        pub const ASSET_FIELDS: &[&str] = &[{asset_fields}];
+        /// Refuses to serve a schema with a file with no store to claim it in:
+        /// a gate with nowhere to claim one could only refuse it, or store it
+        /// unclaimed.
+        pub fn check_assets(store: Option<&::paydirt::asset::Store>) -> Result<(), String> {{ let _ = store; {refusal} }}
+        /// The request `method` of `entity` sends on with the files it sets
+        /// claimed, and `None` when it sets none.
+        #[allow(dead_code)]
+        async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(db: &Database, ctx: &RequestContext, entity: &'static str, method: &'static str, fields: &'static [::paydirt::asset::gate::Field], request: &M) -> Result<Option<M>, ::connectrpc::ConnectError> {{
+            let value = ::serde_json::to_value(request).map_err(|_| ::connectrpc::ConnectError::invalid_argument("invalid request"))?;
+            let claimed = ::paydirt::asset::gate::claim(db.assets(), method, fields, &value, |row| db.asset_tenant(ctx, entity, row)).await?;
+            claimed.map(|v| ::serde_json::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
+        }}
         #[derive(Clone)] pub struct Gate {{db:Database,public:&'static [&'static str]}}
         impl Gate {{
             pub fn new(db: Database, public: &'static [&'static str]) -> Self {{Self {{db,public}}}}

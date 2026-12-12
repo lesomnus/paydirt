@@ -94,10 +94,29 @@ pub fn generate(work: &Path) -> Result<()> {
                     fields.insert(field["name"].as_str().ok_or("field name")?, value);
                 }
             }
-            policies.insert(
-                format!("{package}.{name}"),
-                json!({"entity":entity,"fields":fields,"methods":{}}),
-            );
+            // The fields that hold a file, which the gate claims as a write
+            // sets them (payday's `readAssets`): a stamped one is the app's
+            // layer's to claim, and the schemas a file is refused in were
+            // refused by protoc-gen-pd already.
+            let assets: Vec<Value> = message["field"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| {
+                    f["typeName"] == ".payday.Asset"
+                        && f["label"] != "LABEL_REPEATED"
+                        && f["options"]["[payday.field]"]["stamped"] != true
+                })
+                .map(|f| {
+                    json!({"name":f["name"],"json":f["jsonName"],"number":f["number"],
+                        "immutable":f["options"]["[orm.field]"]["immutable"]==true})
+                })
+                .collect();
+            let mut policy = json!({"entity":entity,"fields":fields,"methods":{}});
+            if !assets.is_empty() {
+                policy["assets"] = json!(assets);
+            }
+            policies.insert(format!("{package}.{name}"), policy);
         }
     }
     for file in image["file"].as_array().unwrap() {

@@ -121,7 +121,32 @@ grep -q 'app.Gauge: search: fields\[1\]: "date_created" is a time, which is comp
 sed -i 's/"alias","date_created"/"alias"/' proto/app/gauge.proto
 "$bin" gen .
 test "$(python3 -c 'import json;print(" ".join(n["entity"]+":"+n.get("list","-") for n in json.load(open("generated/storage/search.json"))))')" = 'app.Gauge:/app.GaugeService/List app.Station:-'
+# protoc-gen-pd refuses, in payday's words, a file the gate could not claim for the one
+# tenant of its row (payday#410): here, on an entity not behind the wall.
+python3 - <<'PY'
+from pathlib import Path
+p = Path("proto/app/gauge.proto")
+s = p.read_text().replace('import "payday.proto";', 'import "payday.proto";\nimport "payday/asset.proto";', 1)
+p.write_text(s.replace("message Station {", "message Station {\n  payday.Asset sheet = 30 [(orm.field) = {nullable: true}];", 1))
+PY
+if "$bin" gen . 2>../refused; then exit 1; fi
+grep -q 'app.Station.sheet: is a payday.Asset on an entity that is not behind the wall' ../refused
+# One behind it is claimed by the gate, which does not serve with no store to claim it in.
+python3 - <<'PY'
+from pathlib import Path
+p = Path("proto/app/gauge.proto")
+s = p.read_text().replace("\n  payday.Asset sheet = 30 [(orm.field) = {nullable: true}];", "", 1)
+p.write_text(s.replace("message Gauge {", "message Gauge {\n  payday.Asset sheet = 30 [(orm.field) = {nullable: true}];", 1))
+PY
+"$bin" gen .
+grep -q '"app.Gauge.sheet"' generated/storage/sinks.rs
 cargo build --quiet
+target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
+if PAYDIRT_LISTEN=127.0.0.1:0 timeout 20 "$target/debug/sample-app" 2>../unserved; then exit 1; fi
+grep -q 'gate: app.Gauge.sheet is a file the gate claims as a write sets it, and it was given no store to claim in' ../unserved
+python3 -c 'import json,pathlib;p=pathlib.Path("app.json");c=json.loads(p.read_text());c["assets"]={"database":True};p.write_text(json.dumps(c))'
+if PAYDIRT_LISTEN=127.0.0.1:0 timeout 20 "$target/debug/sample-app" 2>../unserved; then exit 1; fi
+grep -q 'assets.database: this server keeps no files' ../unserved
 cd ..
 if "$bin" new '../outside'; then exit 1; fi
 test ! -e outside

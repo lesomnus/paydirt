@@ -22,7 +22,7 @@ async function pass(threshold) {
   const tenant = id();
   const env = {...process.env, DATABASE_URL:join(directory,"db-"+threshold), PAYDIRT_LISTEN:address,
     PAYDIRT_SLOW_MS:String(threshold), PAYDIRT_PRINCIPALS:JSON.stringify({member:tenant.toString("hex")})};
-  await writeFile(join(directory,"app.json"),JSON.stringify({listen:address,service_name:"slow",watch:{broker:"memory"},allow_general_writes:true}));
+  await writeFile(join(directory,"app.json"),JSON.stringify({listen:address,service_name:"slow",watch:{broker:"memory"},allow_general_writes:true,assets:{dir:"assets"}}));
   execFileSync(binary,["app.Tenant","Add",JSON.stringify({id:tenant.toString("base64"),alias:"own"})],{cwd:directory,env,stdio:"pipe"});
   const child=spawn(binary,[],{cwd:directory,env,stdio:["ignore","ignore","pipe"]});
   const exited=new Promise(resolve=>child.once("close",resolve));

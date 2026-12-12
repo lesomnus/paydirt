@@ -115,6 +115,22 @@ fn typed(f: &Field, v: &Value) -> Result<Value> {
     value::bind(f, &v)?;
     Ok(v)
 }
+/// A file (`payday.Asset`) a document assigns: the message literal the gate
+/// put the claimed file in, as the column keeps it.
+fn asset(f: &Field, v: &Value) -> Result<Value> {
+    paydirt::asset::Asset::from_literal(v)
+        .map(|a| a.to_json())
+        .map_err(|err| {
+            Fault::validation(err.violations.into_iter().map(|v| {
+                let field = if v.field.is_empty() {
+                    f.name.clone()
+                } else {
+                    format!("{}.{}", f.name, v.field)
+                };
+                crate::Violation::new(field, v.description)
+            }))
+        })
+}
 fn test(
     test: &Value,
     observed: Option<&Value>,
@@ -275,7 +291,16 @@ impl Plan<'_> {
                     if !f.target.is_empty() {
                         return Err(Fault::unsupported("address the edge key"));
                     }
-                    self.patch[&f.json] = typed(f, &entry[op]["value"])?;
+                    self.patch[&f.json] = if matches!(f.kind.as_str(), "MESSAGE" | "JSON")
+                        && tx
+                            .policies
+                            .get(&e.name)
+                            .is_some_and(|p| p.assets.iter().any(|a| a["name"] == f.name.as_str()))
+                    {
+                        asset(f, &entry[op]["value"])?
+                    } else {
+                        typed(f, &entry[op]["value"])?
+                    };
                     self.patch
                         .as_object_mut()
                         .unwrap()
