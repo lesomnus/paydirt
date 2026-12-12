@@ -34,7 +34,7 @@ try{
    openssl(`x509 -req -in ${name}.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out ${name}.pem -days 1 -extfile ext`);
  }
  const tls={cert:"server.pem",key:"server.key"}, main=await port(),web=await port();
- const config={listen:`127.0.0.1:${main}`,service_name:"fleet-observed",watch:{broker:"memory"},allow_general_writes:true,rate:{burst:2,per_second:20},
+ const config={listen:`127.0.0.1:${main}`,service_name:"fleet-observed",watch:{broker:"memory"},allow_general_writes:true,assets:{dir:"assets"},rate:{burst:2,per_second:20},
    serving:{tls:{...tls,client_ca:"ca.pem"},deadline_ms:200,web:{listen:`127.0.0.1:${web}`,tls,origins:["https://portal.test"]},otlp_traces_endpoint:`http://127.0.0.1:${collector.address().port}/v1/traces`}};
  const id=randomBytes(16);id[6]=128;id[8]=128;id[9]=1;
  const fingerprint=new X509Certificate(await readFile(join(cwd,"client.pem"))).fingerprint256.replaceAll(":","").toLowerCase();

@@ -16,7 +16,7 @@ const tenant=()=>{const b=randomBytes(16);b[6]=128;b[8]=128;b[9]=1;return b;};
 const acme=tenant(),elsewhere=tenant(),env={...process.env,DATABASE_URL:join(cwd,"app.db"),PAYDIRT_LISTEN:"127.0.0.1:"+main,PAYDIRT_PRINCIPALS:JSON.stringify({acme:acme.toString("hex"),elsewhere:elsewhere.toString("hex")})};
 let child,status;
 const stop=async()=>{if(child){child.kill();await status;child=undefined;}};
-const settings={listen:env.PAYDIRT_LISTEN,service_name:"web-contracts",allow_general_writes:true,watch:{broker:"memory"}};
+const settings={listen:env.PAYDIRT_LISTEN,service_name:"web-contracts",allow_general_writes:true,watch:{broker:"memory"},assets:{dir:"assets"}};
 const origin="https://portal.example", route="/app.RobotService/List";
 const url=(p,path)=>"http://127.0.0.1:"+p+path;
 const call=(p,path,token,body={})=>fetch(url(p,path),{method:"POST",headers:{"content-type":"application/json","connect-protocol-version":"1","authorization":"Bearer "+token},body:JSON.stringify(body)});

@@ -129,6 +129,66 @@ impl Transaction<'_> {
         }
         Ok(Value::Null)
     }
+    /// The tenant a file a write sets is claimed for (payday's
+    /// `internal/pdgen/claim.go`): of the row an Add puts up, from the row its
+    /// first hop names and along the rest of the path, and of the row a Patch
+    /// or an Apply writes, from the row itself. Every row is read through the
+    /// wall, so a row the caller cannot see is NotFound, as the write's own
+    /// read of it answers.
+    pub(crate) fn asset_tenant(
+        &mut self,
+        entity: &str,
+        add: bool,
+        index: Option<usize>,
+        request: &Value,
+    ) -> Result<Value> {
+        let e = self.model.entity(entity).map_err(Fault::invalid)?;
+        let result = (|| {
+            if !add {
+                let row = self.lookup(e, request, false)?;
+                return self.object_tenant(e, &row);
+            }
+            let p = &self
+                .policies
+                .get(&e.name)
+                .ok_or_else(|| Fault::internal("entity has no scope declaration"))?
+                .entity;
+            let path = match p["tenanted"]["via"].as_str() {
+                Some(path) if p.get("tenant").is_none() => path.to_owned(),
+                _ if p.get("tenant").is_some() || p.get("global").is_some() => {
+                    return Err(Fault::internal("this row is put up in no tenant's files"));
+                }
+                _ => e
+                    .fields
+                    .iter()
+                    .find(|f| f.number == 2 && !f.target.is_empty())
+                    .ok_or_else(|| Fault::internal("entity has no tenant path"))?
+                    .name
+                    .clone(),
+            };
+            let (hop, rest) = path.split_once('.').unwrap_or((&path, ""));
+            let field = e.field(hop).map_err(Fault::internal)?;
+            let target = self.model.entity(&field.target).map_err(Fault::internal)?;
+            let Some(key) = request.get(&field.json).filter(|v| !v.is_null()) else {
+                let short = target.name.rsplit('.').next().unwrap_or(&target.name);
+                return Err(Fault::field(
+                    hop,
+                    &format!(
+                        "names no {short}, which the tenant a file is kept in is found through"
+                    ),
+                ));
+            };
+            let row = self.reference_row(target, key)?;
+            if rest.is_empty() {
+                return Ok(row[&target.key().map_err(Fault::internal)?.json].clone());
+            }
+            self.at(target, &row, rest)
+        })();
+        result.map_err(|err| match index {
+            Some(i) => Self::item_error(err, i, true),
+            None => err,
+        })
+    }
     pub(crate) fn object_tenant(&mut self, e: &Entity, row: &Value) -> Result<Value> {
         let p = &self.policies[&e.name].entity;
         if p.get("tenant").is_some() {

@@ -29,7 +29,7 @@ export async function operatorSearchCases(app,env){
   const token=randomBytes(24).toString("hex");
   const port=await freePort();
   const listen="127.0.0.1:"+port;
-  await writeFile(join(cwd,"app.json"),JSON.stringify({listen,service_name:"operator-search",watch:{broker:"memory"}}));
+  await writeFile(join(cwd,"app.json"),JSON.stringify({listen,service_name:"operator-search",watch:{broker:"memory"},assets:{dir:"assets"}}));
   const own={...env,DATABASE_URL:join(cwd,"search.sqlite3"),PAYDIRT_PRINCIPALS:JSON.stringify({[token]:tenant.toString("hex")}),PAYDIRT_LISTEN:listen};
   delete own.PAYDIRT_URL;delete own.PAYDIRT_TOKEN;
   execFileSync(app,["app.Tenant","Add",JSON.stringify({id:tenant.toString("base64"),alias:"acme"})],{cwd,env:own});

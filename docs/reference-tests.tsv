@@ -35,16 +35,16 @@ aftercmd_test.go	88	TestAnAppIsToldAfterAUnaryCall	tracked			140
 aftercmd_test.go	123	TestNothingIsToldOfACallThatWasNotMade	tracked			140
 aftercmd_test.go	183	TestAfterIsRefusedWhereThereIsNoOneCall	tracked			140
 aftercmd_test.go	208	TestAfterReadsAPathAsTheCommandLineDoes	tracked			140
-asset_test.go	85	TestAFileGoesUpIsWrittenOnARowAndComesDown	tracked			135
+asset_test.go	85	TestAFileGoesUpIsWrittenOnARowAndComesDown	tracked	connect/sqlite	tests/fleet/assets.rs#L185	135
 asset_test.go	136	TestAFileOfAnotherTenantIsNotClaimed	tracked			135
-asset_test.go	166	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	tracked			135
-asset_test.go	205	TestAFileWrittenInTheCallIsKeptAsARef	tracked			135
-asset_test.go	251	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	tracked			135
-asset_test.go	323	TestAnApplyWritesTheFileItClaimed	tracked			135
-asset_test.go	384	TestAnAddManyRefusalSaysWhichItemAndWhichField	tracked			135
-asset_test.go	416	TestAFileIsTheTenantsOfItsRowHoweverFarAway	tracked			135
+asset_test.go	166	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	tracked	connect/sqlite	tests/fleet/assets.rs#L268	135
+asset_test.go	205	TestAFileWrittenInTheCallIsKeptAsARef	tracked	connect/sqlite	tests/fleet/assets.rs#L312	135
+asset_test.go	251	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	verified	connect/sqlite	tests/fleet/assets.rs#L364	-
+asset_test.go	323	TestAnApplyWritesTheFileItClaimed	tracked	connect/sqlite	tests/fleet/assets.rs#L438	135
+asset_test.go	384	TestAnAddManyRefusalSaysWhichItemAndWhichField	tracked	connect/sqlite	tests/fleet/assets.rs#L497	135
+asset_test.go	416	TestAFileIsTheTenantsOfItsRowHoweverFarAway	tracked	connect/sqlite	tests/fleet/assets.rs#L537	135
 asset_test.go	495	TestAPersonalFileIsNotOnTheTrail	tracked			135
-asset_test.go	522	TestAWriteBehindTheGateIsNotClaimed	tracked			135
+asset_test.go	522	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L634	-
 assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	tracked			135
 assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	tracked			135
 assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	tracked			135
@@ -126,7 +126,7 @@ files_test.go	307	TestAFileTooLargeOrOfAnotherTypeIsNotKept	tracked			135
 files_test.go	332	TestAnUploadOutlastsTheCallTimeout	tracked			135
 files_test.go	357	TestASessionCookieIsAnsweredOnAFileRequest	tracked			135
 files_test.go	387	TestAPageOnAnotherOriginReadsTheDigest	tracked			135
-files_test.go	419	TestNoDirectoryIsNoStart	tracked			135
+files_test.go	419	TestNoDirectoryIsNoStart	tracked	cli/native	scripts/test-new.sh#L146	135
 files_test.go	442	TestTheFilesAreKeptInOnePlace	tracked			135
 files_test.go	455	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	tracked			138

@@ -67,6 +67,18 @@ pub enum Packet {
         id: String,
         frame: Frame,
     },
+    /// The tenant of the row a write puts up (`add`, from the item an Add
+    /// names, `index` its place in an AddMany) or writes (from its `ref`),
+    /// read through the caller's wall: what the gate claims a file the write
+    /// sets for. Outside any request's transaction, as the gate reads it.
+    AssetTenant {
+        frame: Frame,
+        entity: String,
+        add: bool,
+        #[serde(default)]
+        index: Option<usize>,
+        request: Value,
+    },
     AccountCall {
         id: String,
         call: Call,
@@ -191,6 +203,25 @@ impl Store {
             } => self.transaction(&Scope::Internal, |tx| {
                 tx.resolve_account(&account, bound.as_deref(), &selector)
             }),
+            Packet::AssetTenant {
+                frame,
+                entity,
+                add,
+                index,
+                request,
+            } => {
+                if frame.tenant.is_empty() {
+                    return Err(Fault::denied("an account call writes no file"));
+                }
+                let scope = Scope::Granted {
+                    tenants: frame
+                        .tenants
+                        .clone()
+                        .unwrap_or_else(|| vec![frame.tenant.clone()]),
+                    sets: frame.sets.clone(),
+                };
+                self.transaction(&scope, |tx| tx.asset_tenant(&entity, add, index, &request))
+            }
             Packet::BeginOrigin { id, frame, origin } => {
                 let result = self.handle(Packet::Begin {
                     id: id.clone(),

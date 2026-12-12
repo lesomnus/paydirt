@@ -49,7 +49,7 @@ for(const broker of ["postgres",...(process.env.NATS_URL?["nats"]:[])]){
     const policy=join(folder,"topic-policy");await writeFile(policy,"allowed");
     const env={...process.env,FLEET_TEST_TOPIC_POLICY:policy,DATABASE_URL:url.href,PAYDIRT_PRINCIPALS:JSON.stringify({member,other:other.toString("hex")})};
     const watch=broker==="nats"?{broker,dsn:proxy.url,namespace:schema}:{broker};
-    await writeFile(join(folder,"app.json"),JSON.stringify({listen:"127.0.0.1:0",service_name:"replicas",allow_general_writes:true,watch}));
+    await writeFile(join(folder,"app.json"),JSON.stringify({listen:"127.0.0.1:0",service_name:"replicas",allow_general_writes:true,watch,assets:{dir:"assets"}}));
     await promisify(execFile)(app,["app.Tenant","Add",JSON.stringify({id:id.toString("base64"),alias:"replica"})],{cwd:folder,env});
     await promisify(execFile)(app,["app.Tenant","Add",JSON.stringify({id:other.toString("base64"),alias:"elsewhere"})],{cwd:folder,env});
     const clients=[],transports=[];
@@ -133,7 +133,7 @@ async function checkWorkerDiscovery(){
   const folder=await mkdtemp(join(tmpdir(),"paydirt-workers-")),db=join(folder,"store.sqlite");
   const env={...process.env,DATABASE_URL:db,PAYDIRT_PRINCIPALS:JSON.stringify({member:id.toString("hex")})};
   const address="127.0.0.1:"+await port();
-  const configure=watch=>writeFile(join(folder,"app.json"),JSON.stringify({listen:address,service_name:"workers",allow_general_writes:true,watch}));
+  const configure=watch=>writeFile(join(folder,"app.json"),JSON.stringify({listen:address,service_name:"workers",allow_general_writes:true,watch,assets:{dir:"assets"}}));
   const tables=JSON.parse(await readFile(join(project,"generated/storage/model.json"),"utf8")).entities;
   const date="f"+tables.find(e=>e.name==="app.NotificationRecord").fields.find(f=>f.name==="date_created").number;
   const sql=statement=>JSON.parse(execFileSync("python3",["-c",`import sqlite3,sys,json

@@ -181,6 +181,41 @@ and deletion can repeat an event. Rust applications can call `Store::drain_once`
 with a custom `paydirt::watch::Broker`. Existing outbox rows without route
 metadata are delivered to matching service and key subscriptions.
 
+### Files
+
+A field that is a `payday.Asset` holds a file by digest (payday's
+`docs/guide/files.md`). The generated gate claims each file a request sets,
+after the call is admitted, for the tenant of the row: the row's first hop for an
+Add, the row itself for a Patch or an Apply, read through the caller's wall. The
+write goes on with the claimed file: the digest found in the tenant's namespace
+(or taken from the store's pool), the store's size, and a `ref.url` the server
+writes. A write behind the gate is stored as written. A tenant's Add that sets a
+file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
+gate could not claim for one tenant.
+
+The native server does not start with such a field and no store. Name a directory
+in `app.json`, or hand a store in with `Database::with_assets`
+(`paydirt::asset::Config::on` over any `paydirt::asset::flob::Stores`):
+
+```json
+"assets": {"dir": "/var/lib/app/assets", "path": "/assets/", "max_upload_size": 67108864,
+           "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
+```
+
+Every key but `dir` is optional, and zero is its default. There is no
+`database`: this server keeps no files in the app's database, and refuses the key.
+An unknown key in the block is refused too. Nothing removes a file no row refers
+to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
+Under the sandbox the page's files are claimed in its memory
+(`Store::in_memory`), as payday's sandbox does, and go with the page.
+
+An app made before this with no such field needs nothing: what is generated names
+no file unless the schema has one. Once it adds one, it needs the `assets` field
+(`None` in `Database::from_store`, `Store::in_memory()` in `Database::worker`),
+`with_assets`, `assets` and `asset_tenant` of the current `src/transport.rs`
+template, and the `assets` config field and `check_assets` call of the current
+`src/main.rs` template. Then run `paydirt upgrade` and `paydirt gen`.
+
 Run `paydirt entity list` to see names, domain numbers and scopes from the
 current schema. `paydirt buf` forwards arguments in the app's Buf workspace
 and respects `PAYDIRT_BUF`. `paydirt versions` reports the active toolchain and
