@@ -3,20 +3,23 @@
 # with the `AssetClient` of the published `@lesomnus/payday` in web/, against
 # payday's own test server and against this repository's (tests/fleet/sdk.rs).
 #
-# The suite is the file contract's, which is newer than the baseline the other
-# suites are pinned to, so it is read from a payday checkout of its own:
-# PAYDIRT_ASSETS_CHECKOUT, at 35f81e3 or later. Its generated descriptors are
-# the checkout's, for both servers. PAYDIRT_SDK_DSN, when set, is a PostgreSQL
-# database each server is started on in turn (emptied before each).
+# The suite and its generated descriptors are read from the pinned payday
+# checkout, PAYDIRT_GO_CHECKOUT (or PAYDIRT_ASSETS_CHECKOUT, a checkout of
+# another commit with the same file contract), for both servers.
+# PAYDIRT_GO_ASSETS_REFERENCE, when set, is payday's test server already built
+# from it. PAYDIRT_SDK_DSN, when set, is a PostgreSQL database each server is
+# started on in turn (emptied before each).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-ref=${PAYDIRT_ASSETS_CHECKOUT:?set PAYDIRT_ASSETS_CHECKOUT to a payday checkout with the file contract}
+ref=${PAYDIRT_ASSETS_CHECKOUT:-${PAYDIRT_GO_CHECKOUT:?set PAYDIRT_GO_CHECKOUT to the pinned Payday clone}}
 app=${CELL_PROJECT:?set CELL_PROJECT to the generated Fleet application}
 suite="$ref/internal/apptest/ts"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [[ "${PAYDIRT_SDK_DEPS_READY:-0}" != 1 ]]; then npm ci --prefix "$repo/web" --no-audit --no-fund; fi
 go_server=${PAYDIRT_GO_ASSETS_REFERENCE:-}
+# payday's test server is built on SQLite in memory: on PostgreSQL it is built here.
+if [[ -n "${PAYDIRT_SDK_DSN:-}" ]]; then go_server=; fi
 if [[ -z "$go_server" ]]; then
   go_server="$work/testsrv"
   pkg=./internal/apptest/testsrv
