@@ -209,11 +209,12 @@ to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
 Under the sandbox the page's files are claimed in its memory
 (`Store::in_memory`), as payday's sandbox does, and go with the page.
 
-An app made before this needs the `assets` field (`None` in `Database::from_store`,
-`Store::in_memory()` in `Database::worker`), `with_assets`, `assets` and
-`asset_tenant` of the current `src/transport.rs` template, and the `assets`
-config field and `check_assets` call of the current `src/main.rs` template. Then
-run `paydirt upgrade` and `paydirt gen`.
+An app made before this with no such field needs nothing: what is generated names
+no file unless the schema has one. Once it adds one, it needs the `assets` field
+(`None` in `Database::from_store`, `Store::in_memory()` in `Database::worker`),
+`with_assets`, `assets` and `asset_tenant` of the current `src/transport.rs`
+template, and the `assets` config field and `check_assets` call of the current
+`src/main.rs` template. Then run `paydirt upgrade` and `paydirt gen`.
 
 Run `paydirt entity list` to see names, domain numbers and scopes from the
 current schema. `paydirt buf` forwards arguments in the app's Buf workspace

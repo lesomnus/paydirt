@@ -657,6 +657,22 @@ pub fn generate(work: &Path) -> Result<()> {
             )
         )
     };
+    // Only a schema with a file names `Database::assets` and `asset_tenant`,
+    // which an app made before files has not got in its `src/transport.rs`.
+    let claim_assets = if claims.is_empty() {
+        String::new()
+    } else {
+        r#"        /// The request `method` of `entity` sends on with the files it sets
+        /// claimed, and `None` when it sets none.
+        #[allow(dead_code)]
+        async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(db: &Database, ctx: &RequestContext, entity: &'static str, method: &'static str, fields: &'static [::paydirt::asset::gate::Field], request: &M) -> Result<Option<M>, ::connectrpc::ConnectError> {
+            let value = ::serde_json::to_value(request).map_err(|_| ::connectrpc::ConnectError::invalid_argument("invalid request"))?;
+            let claimed = ::paydirt::asset::gate::claim(db.assets(), method, fields, &value, |row| db.asset_tenant(ctx, entity, row)).await?;
+            claimed.map(|v| ::serde_json::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
+        }
+"#
+            .to_owned()
+    };
     writeln!(
         out,
         r#"
@@ -666,15 +682,7 @@ pub fn generate(work: &Path) -> Result<()> {
         /// a gate with nowhere to claim one could only refuse it, or store it
         /// unclaimed.
         pub fn check_assets(store: Option<&::paydirt::asset::Store>) -> Result<(), String> {{ let _ = store; {refusal} }}
-        /// The request `method` of `entity` sends on with the files it sets
-        /// claimed, and `None` when it sets none.
-        #[allow(dead_code)]
-        async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(db: &Database, ctx: &RequestContext, entity: &'static str, method: &'static str, fields: &'static [::paydirt::asset::gate::Field], request: &M) -> Result<Option<M>, ::connectrpc::ConnectError> {{
-            let value = ::serde_json::to_value(request).map_err(|_| ::connectrpc::ConnectError::invalid_argument("invalid request"))?;
-            let claimed = ::paydirt::asset::gate::claim(db.assets(), method, fields, &value, |row| db.asset_tenant(ctx, entity, row)).await?;
-            claimed.map(|v| ::serde_json::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
-        }}
-        #[derive(Clone)] pub struct Gate {{db:Database,public:&'static [&'static str]}}
+{claim_assets}        #[derive(Clone)] pub struct Gate {{db:Database,public:&'static [&'static str]}}
         impl Gate {{
             pub fn new(db: Database, public: &'static [&'static str]) -> Self {{Self {{db,public}}}}
         }}
