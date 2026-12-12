@@ -21,6 +21,14 @@ struct Order(Vec<&'static str>);
 struct Mark(&'static str);
 impl Hook for Mark {
     fn enter(&self, method: &'static str, ctx: &mut RequestContext) -> Result<(), ConnectError> {
+        if self.0 == "inner"
+            && method.starts_with("/payday.AssetService/")
+            && ctx.header("x-refuse-file").is_some()
+        {
+            return Err(ConnectError::permission_denied(
+                "application interceptor refused this file",
+            ));
+        }
         if method.starts_with("/app.RobotService/Reveal") {
             let expected = if self.0 == "outer" {
                 vec![]

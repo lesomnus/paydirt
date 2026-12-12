@@ -4490,12 +4490,22 @@ impl<N: server::Server, L: Layers> server::Layer<N> for Application<'_, L> {
 /// index reads rows by; none when nothing declares a search.
 pub const SEARCH_TABLE: Option<&str> = None;
 pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {
+    mount_with(router, db, layers, layers.interceptors())
+}
+/// [mount], with the interceptors `layers` makes made once already:
+/// the same ones the file route is served through ([asset_handler]).
+pub fn mount_with(
+    router: Router,
+    db: Database,
+    layers: &impl Layers,
+    interceptors: crate::storage::intercept::Layer,
+) -> Router {
     use server::Server;
     let search = None;
     let stack = server::Unimplemented
         .layer(Sink(db.clone()))
         .layer(Application(layers))
-        .layer(layers.interceptors().public())
+        .layer(interceptors.public())
         .layer(Audit(db.clone()))
         .layer(Gate::new(db.clone(), layers.public_methods()));
     let router = server::mount_if(
@@ -4512,4 +4522,154 @@ pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {
         },
     );
     crate::resource::mount(router, db, layers.public_methods(), search)
+}
+/// The gate a request of the file route is run through as the call
+/// `/payday.AssetService/Upload` or `/Download` (payday's `webcall`): the
+/// credential, the grants, the rate limit, the roles, the tenant policy, the
+/// access record and the app's interceptors, as a call of the method is.
+#[derive(Clone)]
+pub struct AssetDoor {
+    db: Database,
+    interceptors: crate::storage::intercept::Layer,
+    public: &'static [&'static str],
+}
+impl ::paydirt::asset::handler::Door for AssetDoor {
+    fn call<'a>(
+        &'a self,
+        call: ::paydirt::asset::handler::Call<'a>,
+        next: ::paydirt::asset::handler::Next<'a>,
+    ) -> ::paydirt::asset::flob::BoxFuture<
+        'a,
+        (
+            Result<::paydirt::asset::Asset, ::connectrpc::ConnectError>,
+            ::paydirt::asset::handler::Said,
+        ),
+    > {
+        Box::pin(async move {
+            let method = call.method;
+            let rpc = if method == ::paydirt::asset::handler::METHOD_UPLOAD {
+                "Upload"
+            } else {
+                "Download"
+            };
+            let message: crate::proto::payday::Asset = ::serde_json::from_value(
+                    call.request.to_json(),
+                )
+                .unwrap_or_default();
+            let mut extensions = ::paydirt::asset::handler::http::Extensions::new();
+            if let Some(peer) = call.peer {
+                extensions.insert(peer);
+            }
+            let ctx = RequestContext::new(call.headers.clone())
+                .with_extensions(extensions);
+            let mut said = ::paydirt::asset::handler::Said::default();
+            let result: Result<::paydirt::asset::Asset, ::connectrpc::ConnectError> = async {
+                let mut ctx = Database::presence_request(ctx, || message.clone())?;
+                let attempt = crate::transport::access::Attempt::start(
+                    &mut ctx,
+                    "payday.Asset",
+                    "payday.Asset",
+                    method,
+                    false,
+                    || {
+                        ::serde_json::to_value(&message)
+                            .map_err(|_| ::connectrpc::ConnectError::invalid_argument(
+                                "invalid access request",
+                            ))
+                    },
+                )?;
+                let ctx = match self
+                    .db
+                    .authorize(
+                        ctx,
+                        "payday.Asset",
+                        rpc,
+                        self.public.contains(&method),
+                        false,
+                        false,
+                    )
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => return Err(attempt.failed(&self.db, e).await),
+                };
+                let mut c = match self.interceptors.enter(method, ctx) {
+                    Ok(c) => c,
+                    Err(e) => return Err(attempt.failed(&self.db, e).await),
+                };
+                let bytes = {
+                    use ::buffa::Message;
+                    message.encode_to_bytes()
+                };
+                if let Err(e) = c.receive(&bytes) {
+                    return Err(attempt.failed(&self.db, e).await);
+                }
+                let tenant = c
+                    .ctx
+                    .extensions()
+                    .get::<::paydirt_store::Frame>()
+                    .and_then(|f| <[u8; 16]>::try_from(f.tenant.as_slice()).ok());
+                let answer = next(
+                        ::paydirt::asset::handler::Admitted {
+                            tenant,
+                        },
+                        call.request,
+                    )
+                    .await;
+                let reply = answer
+                    .clone()
+                    .map(|a| Response::new(
+                        ::serde_json::from_value::<
+                            crate::proto::payday::Asset,
+                        >(a.to_json())
+                            .unwrap_or_default(),
+                    ));
+                match c.unary::<crate::proto::payday::Asset, _>(reply) {
+                    Ok(res) => {
+                        attempt
+                            .output::<
+                                crate::proto::payday::Asset,
+                                _,
+                            >(&self.db, &res.body)
+                            .await?;
+                        said = ::paydirt::asset::handler::Said {
+                            headers: res.headers,
+                            trailers: res.trailers,
+                        };
+                        answer
+                    }
+                    Err(e) => Err(attempt.failed(&self.db, e).await),
+                }
+            }
+                .await;
+            (result, said)
+        })
+    }
+}
+/// The handler of the files `store` keeps, through [AssetDoor] with
+/// `interceptors`: the ones the calls are mounted with ([mount_with]).
+#[allow(dead_code)]
+pub fn asset_handler(
+    db: Database,
+    layers: &impl Layers,
+    interceptors: crate::storage::intercept::Layer,
+    store: ::std::sync::Arc<::paydirt::asset::Store>,
+) -> ::paydirt::asset::handler::Handler {
+    ::paydirt::asset::handler::Handler::new(
+        store,
+        ::std::sync::Arc::new(AssetDoor {
+            db,
+            interceptors,
+            public: layers.public_methods(),
+        }),
+    )
+}
+/// The routes `handler` is served at on the native server: the store's path,
+/// and the path without its last slash.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn asset_routes(
+    handler: ::paydirt::asset::handler::Handler,
+) -> ::paydirt_server::axum::Router {
+    ::paydirt_server::assets::router(handler)
 }

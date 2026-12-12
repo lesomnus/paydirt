@@ -34,7 +34,7 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 - **Schema and storage.** CI compares all 46 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
-- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. [SDK runner](scripts/test-sdk.sh) · [Browser contract test](web/generated-browser.mjs)
+- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. Payday's page-side file suite (`files.test.ts`) is newer than the pinned checkout: `scripts/test-asset-client.sh` runs it from a checkout with the file contract, with the published `AssetClient`, against both servers on SQLite or PostgreSQL. [SDK runner](scripts/test-sdk.sh) · [File suite runner](scripts/test-asset-client.sh) · [Browser contract test](web/generated-browser.mjs)
 
 The root `robot/` crate is the original compatibility fixture for Go's `internal/apptest`. It has its own handwritten handlers and smaller API. The CLI scaffold and generated Fleet tests above demonstrate the application development workflow.
 
@@ -209,12 +209,29 @@ to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
 Under the sandbox the page's files are claimed in its memory
 (`Store::in_memory`), as payday's sandbox does, and go with the page.
 
+The native server serves the files over HTTP at `path` (payday's
+`asset.NewHandler`): `POST <path><tenant>` uploads the bytes, or asks with
+`{"ref":{"digest","size"}}` where to send them, and `GET` or `HEAD
+<path><tenant>/<digest>` downloads one, with `Range` and conditional requests. A
+tenant is named by its identifier, by `@alias`, or by `_` (or nothing) for the
+caller's own. Each request is a call of `/payday.AssetService/Upload` or
+`/payday.AssetService/Download` through the whole gate: the credential, the rate
+limit, the role policy, the tenant policy and the app's interceptors. A refusal is
+answered as Connect's JSON error. The transfer is outside `deadline_ms` and
+`max_message_bytes`; `max_upload_size` holds an upload. The web listener lets a
+page read `ETag`, `Content-Range` and `Accept-Ranges`, as payday's `web.Cors` does.
+A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later.
+
 An app made before this with no such field needs nothing: what is generated names
 no file unless the schema has one. Once it adds one, it needs the `assets` field
 (`None` in `Database::from_store`, `Store::in_memory()` in `Database::worker`),
 `with_assets`, `assets` and `asset_tenant` of the current `src/transport.rs`
 template, and the `assets` config field and `check_assets` call of the current
-`src/main.rs` template. Then run `paydirt upgrade` and `paydirt gen`.
+`src/main.rs` template. Then run `paydirt upgrade` and `paydirt gen`. To serve the
+files over HTTP, it also needs `tenant_by_alias` and the `Option<&Arc<Store>>`
+return of `assets` from the current `src/transport.rs`, `serve` from the current
+`src/lib.rs`, and the call of `serve` and `asset_routes` in the current
+`src/main.rs`. An app without them builds as before and serves no file route.
 
 Run `paydirt entity list` to see names, domain numbers and scopes from the
 current schema. `paydirt buf` forwards arguments in the app's Buf workspace
@@ -257,6 +274,7 @@ source app schema. The Go comparison also runs Payday's original sandbox page.
 | query.test.ts | Native Go and Rust servers, cached queries and sign-in sessions |
 | writes.test.ts | Native Go and Rust servers, mutation reconciliation |
 | sandbox.browser.test.ts | Chromium, Go sandbox and generated Rust server/database workers |
+| files.test.ts (`scripts/test-asset-client.sh`) | Native Go and Rust servers, the file route through the gate, sessions, refusals |
 | entities.test.ts | Generated service and entity registries |
 | events.test.ts | Generated event types and Any decoding |
 | jsonschema.test.ts | JSON schemas from generated messages |

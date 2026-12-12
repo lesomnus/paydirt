@@ -11,6 +11,15 @@ pub mod storage {
 }
 
 pub fn router(database: transport::Database, name: String) -> connectrpc::Router {
+    serve(database, name).0
+}
+
+/// The calls, and the handler of the files rows refer to where the server
+/// keeps any: one gate and one set of interceptors for both.
+pub fn serve(
+    database: transport::Database,
+    name: String,
+) -> (connectrpc::Router, Option<paydirt::asset::handler::Handler>) {
     struct App(String);
     impl storage::Layers for App {
         fn public_methods(&self) -> &'static [&'static str] {
@@ -32,7 +41,21 @@ pub fn router(database: transport::Database, name: String) -> connectrpc::Router
             }
         }
     }
-    storage::mount(connectrpc::Router::new(), database, &App(name))
+    let app = App(name);
+    let interceptors = storage::Layers::interceptors(&app);
+    let files = database.assets().cloned().map(|store| {
+        let db = database.clone();
+        storage::asset_handler(database.clone(), &app, interceptors.clone(), store).with_aliases(
+            std::sync::Arc::new(move |alias| {
+                let db = db.clone();
+                Box::pin(async move { db.tenant_by_alias(alias).await })
+            }),
+        )
+    });
+    (
+        storage::mount_with(connectrpc::Router::new(), database, &app, interceptors),
+        files,
+    )
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -155,10 +155,18 @@ impl Host {
                     .allow_origin(origins)
                     .allow_methods([Method::POST, Method::GET, Method::OPTIONS])
                     .allow_headers(tower_http::cors::AllowHeaders::mirror_request())
+                    // A page reads the `ETag` an upload is answered with, which
+                    // is its digest, and the `Content-Range` and
+                    // `Accept-Ranges` of a download, as payday's `web.Cors`
+                    // lets it; it asks with `Range` and `If-None-Match`,
+                    // which the mirrored request headers allow.
                     .expose_headers([
                         HeaderName::from_static("grpc-status"),
                         HeaderName::from_static("grpc-message"),
                         HeaderName::from_static("grpc-status-details-bin"),
+                        HeaderName::from_static("etag"),
+                        HeaderName::from_static("content-range"),
+                        HeaderName::from_static("accept-ranges"),
                     ]);
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
@@ -377,4 +385,5 @@ impl Limiter {
     }
 }
 
+pub mod assets;
 pub mod authentication;

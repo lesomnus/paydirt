@@ -74,7 +74,9 @@ const PAGE: &[(&str, &str, &str)] = &[
     ("@bufbuild/protoc-gen-es", "2.12.1", "2.16.0"),
     ("@connectrpc/connect", "2.1.2", "2.3.0"),
     ("@connectrpc/connect-web", "2.1.2", "2.3.0"),
-    ("@lesomnus/payday", "0.1.2", "0.1.2"),
+    // The file route answers what the `AssetClient` of 0.1.12 asks (payday#447):
+    // an older one asks for an inbox and a claim this server does not serve.
+    ("@lesomnus/payday", "0.1.12", "0.1.12"),
     ("typescript", "5.9.3", "5.9.3"),
     ("vite", "7.2.0", "8.3.6"),
     ("@vitejs/plugin-react", "5.0.4", "5.0.4"),
@@ -296,10 +298,15 @@ fn inspect(root: &Path) -> Result<Report> {
     }
     let p = root.join("sandbox/package.json");
     if p.is_file() {
-        // An old layout is not brought up to the new page's floors: its own page
-        // files do not use them. It is told to start again instead.
+        // An old layout is not brought up to the new page's floors, nor to the
+        // general floor of a package the new page's are of: its own page files
+        // do not use them. It is told to start again instead.
         let floors = match crate::sandbox::legacy(root) {
-            Some(_) => PAGE.to_vec(),
+            Some(_) => PAGE
+                .iter()
+                .filter(|(name, ..)| SANDBOX_PAGE.iter().all(|(s, ..)| s != name))
+                .copied()
+                .collect(),
             None => sandbox_page(),
         };
         page(&mut report, p, &floors)?;
@@ -589,8 +596,8 @@ mod tests {
         sandbox_floors(root.path()).unwrap();
     }
 
-    // The app's `ts/` page keeps the general floor; only the sandbox's page asks
-    // for the release its sandbox.js starts with.
+    // The app's `ts/` page keeps the general floors; only the sandbox's page asks
+    // for the releases its sandbox.js starts with.
     #[test]
     fn only_the_sandbox_page_has_the_sandbox_floors() {
         let root = tempfile::tempdir().unwrap();
@@ -602,7 +609,10 @@ mod tests {
         }
         let mut report = Report::default();
         page(&mut report, root.path().join("ts/package.json"), PAGE).unwrap();
-        assert!(report.edits.is_empty());
+        let ts: Value = serde_json::from_str(&report.edits[0].after).unwrap();
+        assert_eq!(ts["dependencies"]["@lesomnus/payday"], "^0.1.12");
+        assert_eq!(ts["dependencies"]["@lesomnus/grpc-dgram"], "0.1.0");
+        let mut report = Report::default();
         page(
             &mut report,
             root.path().join("sandbox/package.json"),

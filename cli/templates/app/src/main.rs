@@ -4,7 +4,7 @@ mod grants;
 mod operator;
 mod tree;
 use __APP_CRATE__::{
-    router,
+    serve,
     transport::{Database, MODEL, POLICIES},
 };
 
@@ -448,8 +448,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(source) = config.grant_source {
         grants::register(&mut workers, &url, source)?;
     }
-    let routes = router(db.clone(), config.service_name.clone());
-    let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, routes::http(&db))
+    let (routes, files) = serve(db.clone(), config.service_name.clone());
+    // The files rows refer to, at `assets.path`, through the gate the calls go through.
+    let mut http = routes::http(&db);
+    if let Some(files) = files {
+        http = http.merge(__APP_CRATE__::storage::asset_routes(files));
+    }
+    let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, http)
         .await
         .map_err(|e| e as Box<dyn Error>)?;
     let stop = async {

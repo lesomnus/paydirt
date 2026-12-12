@@ -216,7 +216,7 @@ fn consume_value(v: &str) -> Option<&str> {
 
 /// The media type `v` is, lower-cased, where Go's `mime.ParseMediaType`
 /// reads one, parameters checked and dropped.
-fn parse_media_type(v: &str) -> Option<String> {
+pub(crate) fn parse_media_type(v: &str) -> Option<String> {
     let (base, mut params) = v.find(';').map_or((v, ""), |i| v.split_at(i));
     let base = base.trim().to_lowercase();
     let (main, rest) = consume_token(&base);

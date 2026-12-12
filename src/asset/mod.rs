@@ -11,15 +11,20 @@
 //! store's pool does is taken into it by a claim. A file nothing refers to is
 //! kept: nothing here removes one, but [Store::erase] and [Store::empty], which
 //! an app calls.
+mod ask;
 mod claim;
 mod config;
 mod error;
 pub mod gate;
+pub mod handler;
+#[cfg(test)]
+mod handler_tests;
 mod json;
 mod patch;
 #[cfg(test)]
 mod tests;
 
+pub use ask::Ticket;
 pub use claim::{check_digest, check_media_type, check_name};
 pub use config::Config;
 pub use error::{Error, Violation, at};
