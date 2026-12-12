@@ -7,6 +7,11 @@ use crate::{
 };
 use paydirt::watch::{Broker, Change, Event};
 use paydirt_model::quote;
+/// How many rows one pass of the drain takes, as payday's generated
+/// `DrainSize`: bounded, because a queue that has been building since a broker
+/// went down is exactly when a pass must not try to hold all of it, and small
+/// enough that a pass which fails republishes little.
+pub const DRAIN_SIZE: u32 = 256;
 #[derive(Debug)]
 pub struct QueuedEvent {
     pub id: Vec<u8>,

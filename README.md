@@ -173,11 +173,12 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | `{"broker":"none"}` | Live subscriptions return FailedPrecondition. |
 
 Subscriptions are installed before the initial snapshot or notification Ready.
-The server reads current authorized state after a signal. A full reader queue
-or a broken broker stream tells the consumer to reconnect.
+The server reads current authorized state after a signal. A reader the memory
+broker finds more than 64 events behind (`paydirt::watch::BACKLOG`, payday's
+`watch.Backlog`), or a broken broker stream, tells the consumer to reconnect.
 
 Set `outbox` to record mutations durably. Set `drain_every_ms` to a positive interval
-to publish queued rows, oldest first, in batches of 128. Successful publications
+to publish queued rows, oldest first, in batches of 256 (`paydirt_store::outbox::DRAIN_SIZE`, payday's `DrainSize`). Successful publications
 are acknowledged in a separate SQL transaction. A restart between publication
 and deletion can repeat an event. Rust applications can call `Store::drain_once`
 with a custom `paydirt::watch::Broker`. Existing outbox rows without route
