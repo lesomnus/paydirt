@@ -335,6 +335,12 @@ impl Host {
         self.listeners[0].socket.local_addr()
     }
 
+    /// Actual address of the web listener, when there is one, including the
+    /// port assigned when its `listen` has port zero.
+    pub fn web_addr(&self) -> Option<std::io::Result<SocketAddr>> {
+        self.listeners.get(1).map(|l| l.socket.local_addr())
+    }
+
     pub async fn serve(self, stop: Stop) -> Result<()> {
         let mut tasks = JoinSet::new();
         for l in self.listeners {

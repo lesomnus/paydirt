@@ -11,7 +11,6 @@ use paydirt::asset::{
 use paydirt::spin::{Lease, Workers};
 use paydirt_server::{Host, Serving, Web};
 use reqwest::{Method, StatusCode, header};
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 const NAMED: &str = "http://localhost:5173";
@@ -43,13 +42,6 @@ struct Served {
     seen: Arc<Mutex<Vec<HeaderMap>>>,
 }
 
-fn free_port() -> SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
-
 async fn served() -> Served {
     served_reading(None).await.unwrap()
 }
@@ -75,12 +67,11 @@ async fn served_reading(account: Option<&str>) -> Result<Served, String> {
             store,
             Arc::new(Admits),
         )));
-    let web = free_port();
     let host = Host::bind_with_routes(
         "127.0.0.1:0".parse().unwrap(),
         Serving {
             web: Some(Web {
-                listen: web,
+                listen: "127.0.0.1:0".parse().unwrap(),
                 origins: vec![NAMED.into()],
                 tls: None,
                 account_header: account.map(str::to_owned),
@@ -94,6 +85,7 @@ async fn served_reading(account: Option<&str>) -> Result<Served, String> {
     .await
     .map_err(|e| e.to_string())?;
     let primary = host.local_addr().unwrap();
+    let web = host.web_addr().unwrap().unwrap();
     tokio::spawn(Workers::default().run(
         Lease::Local,
         std::future::pending(),
