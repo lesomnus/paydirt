@@ -12,6 +12,9 @@
 //! kept: nothing here removes one, but [Store::erase] and [Store::empty], which
 //! an app calls.
 mod ask;
+pub mod bridge;
+#[cfg(test)]
+mod bridge_tests;
 mod claim;
 mod config;
 mod error;
@@ -21,6 +24,7 @@ pub mod handler;
 mod handler_tests;
 mod json;
 mod patch;
+pub mod sandbox;
 #[cfg(test)]
 mod tests;
 

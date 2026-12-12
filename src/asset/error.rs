@@ -269,9 +269,22 @@ fn join(field: &str, sub: &str) -> String {
 }
 
 /// Says `line` on the server's log: standard error, where the server's own
-/// lines go. A test reads what was said with [said].
+/// lines go, and the worker's console in a browser, which has none. A test
+/// reads what was said with [said].
 pub(crate) fn log(line: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
     eprintln!("{line}");
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{JsCast, JsValue};
+        let g = js_sys::global();
+        if let Ok(console) = js_sys::Reflect::get(&g, &JsValue::from_str("console"))
+            && let Ok(f) = js_sys::Reflect::get(&console, &JsValue::from_str("log"))
+                .and_then(|f| f.dyn_into::<js_sys::Function>())
+        {
+            let _ = f.call1(&console, &JsValue::from_str(line));
+        }
+    }
     #[cfg(test)]
     SAID.lock().unwrap().push(line.to_owned());
 }

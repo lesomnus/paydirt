@@ -6,7 +6,14 @@
 //! gives them: `PAYDIRT_PRINCIPALS` and `PAYDIRT_ACCOUNT_HEADER` as the native
 //! server reads them, and `SANDBOX_NAMES` for what a native server takes from
 //! `app.json` or a file.
-use crate::{router, transport::Database};
+//!
+//! The page's files travel the same connections as its calls: the bridge
+//! (`paydirt::asset::bridge`) serves `box.assets` with the handler the native
+//! server serves over HTTP. They are kept where the database is
+//! (`paydirt::asset::sandbox`): in memory, or under the generation's directory
+//! in the origin's private file system.
+use crate::{serve as app, transport::Database};
+use paydirt::asset::{bridge::Bridged, sandbox::Files};
 use paydirt::environment as env;
 use serde_json::{Value, json};
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
@@ -18,6 +25,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct AppServer {
     routes: Shared,
+    files: Files,
     epoch: NonZeroU32,
     storage: String,
     next: u32,
@@ -26,10 +34,11 @@ pub struct AppServer {
 #[wasm_bindgen]
 impl AppServer {
     /// `vars` is the start message's environment, as a JSON object of strings.
-    #[wasm_bindgen(constructor)]
-    pub fn new(vars: &str, epoch: u32) -> Result<AppServer, JsError> {
+    /// The files are taken as the server starts, waiting a moment for a
+    /// server the page has just ended to let go of them.
+    pub async fn start(vars: String, epoch: u32) -> Result<AppServer, JsError> {
         let epoch = NonZeroU32::new(epoch).ok_or_else(|| JsError::new("zero epoch"))?;
-        let vars: HashMap<String, String> = serde_json::from_str(vars)
+        let vars: HashMap<String, String> = serde_json::from_str(&vars)
             .map_err(|e| JsError::new(&format!("sandbox environment: {e}")))?;
         let var = |name: &str| vars.get(name).map(String::as_str).filter(|v| !v.is_empty());
         let principals = var(env::PAYDIRT_PRINCIPALS).unwrap_or("{}");
@@ -59,8 +68,13 @@ impl AppServer {
         }
         let name = var(env::PAYDIRT_SERVICE_NAME).unwrap_or(env!("CARGO_PKG_NAME"));
         let storage = storage(&vars, principals).map_err(|e| JsError::new(&e))?;
+        let files = Files::open(var(env::PAYDAY_SANDBOX_DIR).unwrap_or(""))
+            .await
+            .map_err(|e| JsError::new(&e))?;
+        let (router, handler) = app(db.with_assets(Some(files.store())), name.to_owned());
         Ok(Self {
-            routes: Shared(Arc::new(router(db, name.to_owned()))),
+            routes: Shared(Arc::new(Bridged::new(router, handler))),
+            files,
             epoch,
             storage,
             next: 0,
@@ -82,6 +96,12 @@ impl AppServer {
     }
     pub fn forget(&mut self, id: u32) {
         self.ports.remove(&id);
+    }
+    /// Lets go of the files, so that the next server takes them at once: what
+    /// `server.js` calls once this one will serve no more.
+    pub fn close(&mut self) {
+        self.ports.clear();
+        self.files.close();
     }
 }
 
@@ -108,9 +128,10 @@ fn storage(vars: &HashMap<String, String>, principals: &str) -> Result<String, S
     Ok(json!({"dir": var(env::PAYDAY_SANDBOX_DIR), "tenants": tenants, "seeds": seeds}).to_string())
 }
 
-/// The router, built once and shared by every connection.
+/// The router, built once and shared by every connection, with the bridge in
+/// front of it.
 #[derive(Clone)]
-struct Shared(Arc<connectrpc::Router>);
+struct Shared(Arc<Bridged<connectrpc::Router>>);
 impl connectrpc::Dispatcher for Shared {
     fn lookup(&self, path: &str) -> Option<connectrpc::MethodDescriptor> {
         self.0.lookup(path)

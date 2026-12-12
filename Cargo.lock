@@ -1094,12 +1094,16 @@ dependencies = [
  "futures-core",
  "futures-io",
  "httpdate",
+ "js-sys",
  "reqwest",
  "rustix",
  "rustls",
  "rustls-platform-verifier",
  "sha2 0.11.1",
  "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 
@@ -2268,6 +2272,7 @@ dependencies = [
  "hex",
  "http",
  "httpdate",
+ "js-sys",
  "reqwest",
  "rustls",
  "send_wrapper",
@@ -2279,6 +2284,8 @@ dependencies = [
  "tokio-postgres",
  "unicode-normalization",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

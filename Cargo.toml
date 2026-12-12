@@ -12,7 +12,7 @@ repository = "https://github.com/lesomnus/paydirt"
 
 [features]
 watch-postgres = ["dep:tokio-postgres", "dep:tokio"]
-watch-nats = ["dep:bytes", "dep:async-nats", "dep:tokio"]
+watch-nats = ["dep:async-nats", "dep:tokio"]
 search-index = ["dep:tokio"]
 search-opensearch = ["dep:reqwest", "dep:tokio"]
 # flob's S3 store, which an app hands in (`Database::with_assets`). Its TLS is
@@ -39,17 +39,24 @@ connectrpc = { version = "=0.8.2", default-features = false }
 # The file handler's core, of no server (`asset::handler`).
 http = "1"
 httpdate = "1"
+# The bridge's messages (`asset::bridge`).
+bytes = "1"
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 serde_yaml="0.9"
 tokio-postgres = { version = "0.7", optional = true }
-bytes = { version = "1", optional = true }
 async-nats = { version = "0.46", optional = true }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time", "macros"] }
 reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_arch="wasm32")'.dependencies]
 send_wrapper = { version = "0.6", features = ["futures"] }
+# A kept sandbox's files, in the origin's private file system
+# (`asset::sandbox`), and the worker's timer it waits on a held one with.
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "ae23bc3656a1fed2652a9d5eed712aaf72b1c061", default-features = false, features = ["mem", "opfs"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 
 [profile.release]
 opt-level = "s"

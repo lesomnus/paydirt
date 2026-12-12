@@ -39,13 +39,13 @@ sha256sum -c "$work/sources"
 # The sandbox's page is held to what its sandbox.js needs; an old layout is named, never rewritten.
 "$bin" sandbox init
 "$bin" upgrade --dry-run | grep -E 'current'
-sed -i 's|"@lesomnus/payday": "^0.1.10"|"@lesomnus/payday": "^0.1.2"|' sandbox/package.json
-"$bin" versions | grep -E 'sandbox/package.json @lesomnus/payday[[:space:]]+\^0\.1\.2 .*>=0\.1\.10'
-"$bin" upgrade --dry-run | grep -E 'sandbox/package.json @lesomnus/payday .*-> \^0\.1\.10'
+sed -i 's|"@lesomnus/payday": "^0.1.12"|"@lesomnus/payday": "^0.1.2"|' sandbox/package.json
+"$bin" versions | grep -E 'sandbox/package.json @lesomnus/payday[[:space:]]+\^0\.1\.2 .*>=0\.1\.12'
+"$bin" upgrade --dry-run | grep -E 'sandbox/package.json @lesomnus/payday .*-> \^0\.1\.12'
 if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
-grep -Fq 'sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.10' "$work/diag"
+grep -Fq 'sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.12' "$work/diag"
 "$bin" upgrade
-grep -Fq '"@lesomnus/payday": "^0.1.10"' sandbox/package.json
+grep -Fq '"@lesomnus/payday": "^0.1.12"' sandbox/package.json
 mkdir -p sandbox/node_modules/@lesomnus/grpc-dgram
 echo '{"version":"0.1.0"}' >sandbox/node_modules/@lesomnus/grpc-dgram/package.json
 if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
