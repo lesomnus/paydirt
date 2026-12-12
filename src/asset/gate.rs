@@ -40,7 +40,39 @@ fn no_store() -> ConnectError {
 /// every file it sets claimed: `None` when it sets none, which is sent on as
 /// it came. `tenant` reads the tenant of a row, once a row, and only for a
 /// row that sets a file.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn claim<F, Fut>(
+    store: Option<&Store>,
+    method: &str,
+    fields: &[Field],
+    request: &Value,
+    tenant: F,
+) -> Result<Option<Value>, ConnectError>
+where
+    F: FnMut(Row) -> Fut,
+    Fut: Future<Output = Result<Tenant, ConnectError>>,
+{
+    claim_in(store, method, fields, request, tenant).await
+}
+
+/// [claim] on wasm32, where flob's futures are not `Send` and the generated
+/// gate's are: there is one thread, and the claim is wrapped to say so.
+#[cfg(target_arch = "wasm32")]
+pub fn claim<F, Fut>(
+    store: Option<&Store>,
+    method: &str,
+    fields: &[Field],
+    request: &Value,
+    tenant: F,
+) -> send_wrapper::SendWrapper<impl Future<Output = Result<Option<Value>, ConnectError>>>
+where
+    F: FnMut(Row) -> Fut,
+    Fut: Future<Output = Result<Tenant, ConnectError>>,
+{
+    send_wrapper::SendWrapper::new(claim_in(store, method, fields, request, tenant))
+}
+
+async fn claim_in<F, Fut>(
     store: Option<&Store>,
     method: &str,
     fields: &[Field],

@@ -61,9 +61,18 @@ pub struct Options {
     pub upload_ttl: Option<Duration>,
 }
 
+/// The flob stores a [Store] holds. flob drops `Send` and `Sync` on wasm32,
+/// where there is one thread, and the generated gate a store is handed to is
+/// held to them on every target; there they are wrapped to say so, as the
+/// sandbox's own futures are.
+#[cfg(not(target_arch = "wasm32"))]
+type Shared = Arc<dyn Stores>;
+#[cfg(target_arch = "wasm32")]
+type Shared = send_wrapper::SendWrapper<Arc<dyn Stores>>;
+
 /// Where the files of every tenant are kept, on flob stores.
 pub struct Store {
-    stores: Arc<dyn Stores>,
+    stores: Shared,
     path: String,
     upload: u64,
     embedded: u64,
@@ -109,6 +118,8 @@ impl Store {
         }
         let or = |v: u64, d: u64| if v == 0 { d } else { v };
         let ttl = |v: Option<Duration>, d: Duration| v.filter(|v| !v.is_zero()).unwrap_or(d);
+        #[cfg(target_arch = "wasm32")]
+        let stores = send_wrapper::SendWrapper::new(stores);
         Ok(Self {
             stores,
             path,

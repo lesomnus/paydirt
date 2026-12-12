@@ -2260,6 +2260,7 @@ dependencies = [
  "futures-util",
  "hex",
  "reqwest",
+ "send_wrapper",
  "serde",
  "serde_json",
  "serde_yaml",
