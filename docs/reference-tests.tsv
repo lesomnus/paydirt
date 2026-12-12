@@ -457,7 +457,7 @@ rowseal_test.go	125	TestARowWrittenBeforeItsKindWasSealedIsListedAndARecordSeals
 rowseal_test.go	164	TestForgettingLeavesASealThatSaysSo	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L512	-
 scope_test.go	62	TestATokensScopeIsWhatItsHandlerReads	tracked			137
 sealrace_test.go	45	TestASealBlankedStaysBlankedBesideACarry	verified	store/postgres	runtime/tests/trail_integrity.rs#L497	-
-search_callers_test.go	63	TestSearchServedToAnybodyFindsNothing	tracked			134
+search_callers_test.go	63	TestSearchServedToAnybodyFindsNothing	tracked	connect/sqlite+postgres	web/generated-search.mjs#L135	134
 search_callers_test.go	98	TestSearchByADelegationFindsNothing	tracked			134
 search_callers_test.go	153	TestSearchServedToAnybodyFindsWhatThePublicSetNames	tracked			134
 search_callers_test.go	202	TestSearchByADelegationFindsWhatItCovers	tracked			134
@@ -465,22 +465,22 @@ search_callers_test.go	242	TestSearchAsAnAccountItselfFindsNothing	tracked			134
 search_callers_test.go	277	TestSearchIsAskedOfTheRelationsAsSearch	tracked			134
 search_callers_test.go	316	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	tracked			134
 search_doc_test.go	40	TestTheDocumentOfEachSearchedRow	tracked			134
-search_doc_test.go	193	TestSearchNamesListsTheEntitiesThatDeclareASearch	tracked			134
+search_doc_test.go	193	TestSearchNamesListsTheEntitiesThatDeclareASearch	verified	connect/sqlite+postgres	web/generated-search.mjs#L16	-
 search_guide_test.go	94	TestSearchNarrowedByTheGuidesWrapper	tracked			134
 search_guide_test.go	168	TestASearchIsRecordedAndItsQueryIsNot	tracked			134
 search_reads_test.go	151	TestSearchReadsThroughALayerMoreRowsThanItAnswers	tracked			134
 search_reads_test.go	350	TestALayerTellsACallersOwnReadByWhatWasDispatched	tracked			134
-search_test.go	323	TestSearchFindsWhatAPersonTypes	tracked			134
-search_test.go	377	TestSearchForANumberFindsNoRowByItsIdentifier	tracked			134
-search_test.go	428	TestSearchSaysWhatItDidNotRead	tracked			134
+search_test.go	323	TestSearchFindsWhatAPersonTypes	tracked	connect/sqlite+postgres	web/generated-search.mjs#L63	134
+search_test.go	377	TestSearchForANumberFindsNoRowByItsIdentifier	tracked	connect/sqlite+postgres	web/generated-search.mjs#L84	134
+search_test.go	428	TestSearchSaysWhatItDidNotRead	tracked	connect/sqlite+postgres	web/generated-search.mjs#L147	134
 search_test.go	464	TestSearchAnswersNoRowItsReadWouldNot	tracked			134
 search_test.go	509	TestSearchHoldsALyingEngineToTheReadPath	tracked			134
 search_test.go	580	TestSearchByFragmentsOfAnUnreadableRowTellsNothing	tracked			134
-search_test.go	685	TestSearchMatchesTheRowAsTheCallerReadsIt	tracked			134
-search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	tracked			134
+search_test.go	685	TestSearchMatchesTheRowAsTheCallerReadsIt	tracked	connect/sqlite+postgres	web/generated-search.mjs#L108	134
+search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	tracked	connect/sqlite+postgres	web/generated-search.mjs#L117	134
 search_test.go	785	TestSearchFailsWithItsEngine	tracked			134
 search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	tracked			134
-search_test.go	859	TestSearchWithNoFrameFindsNothing	tracked			134
+search_test.go	859	TestSearchWithNoFrameFindsNothing	tracked	connect/sqlite+postgres	web/generated-search.mjs#L135	134
 search_test.go	897	TestSearchAsARepresentedCaller	tracked			134
 search_test.go	966	TestSearchAsAnAccount	tracked			134
 search_test.go	1026	TestSearchAsksAboutEverySearchableType	tracked			134
@@ -497,7 +497,7 @@ search_unread_test.go	772	TestSearchTakesNoWordOfAnEngineAboutWhetherThereIsMore
 search_unread_test.go	836	TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough	tracked			134
 search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead	tracked			134
 search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	tracked			134
-search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	tracked			134
+search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	verified	connect/tls-sqlite	web/generated-serving.mjs#L82	-
 searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	tracked			134
 searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked			134
 searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	tracked			134

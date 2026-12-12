@@ -92,6 +92,18 @@ pub fn generate(work: &Path) -> Result<()> {
     let mut audits = String::new();
     let mut interceptors = String::new();
     let mut published = String::new();
+    // The entities a search reads by their List, each through the stack below
+    // the gate: the table `crate::search` wrote, when anything declares one.
+    let table = root.join(crate::search::FILE);
+    let searched: Vec<Value> = if table.exists() {
+        serde_json::from_slice(&fs::read(&table)?)?
+    } else {
+        Vec::new()
+    };
+    let mut search_fields = String::new();
+    let mut search_bounds = Vec::new();
+    let mut search_arms = String::new();
+    let mut search_stack = String::new();
     // Read resources have service contracts but no ORM entity or SQL sink. Their
     // provider owns filtering, pagination and authorization of each snapshot.
     let descriptor: Value = serde_json::from_slice(&fs::read(work.join("resolved.json"))?)?;
@@ -442,6 +454,27 @@ pub fn generate(work: &Path) -> Result<()> {
         )?;
 
         let layer = name.replace('.', "__").to_snake_case();
+        if searched
+            .iter()
+            .any(|n| n["entity"] == name.as_str() && n.get("list").is_some())
+        {
+            let (input, output) = types.get("list").ok_or("missing List message types")?;
+            let input = message_path(input, "crate::proto");
+            let output = message_path(output, "crate::proto");
+            let select = input
+                .strip_suffix("ListRequest")
+                .ok_or("a List asked by no ListRequest")?
+                .to_owned()
+                + "Select";
+            let at = search_bounds.len();
+            writeln!(search_fields, "pub {layer}: T{at},")?;
+            search_bounds.push(format!("T{at}: {svc}"));
+            writeln!(search_stack, "{layer}: stack.{layer}(),")?;
+            writeln!(
+                search_arms,
+                "{name:?} => {{ let req={input} {{ after, size, select: ::buffa::MessageField::some({select} {{ all: Some(true), ..Default::default() }}), ..Default::default() }}; let bytes=req.encode_to_bytes(); let view={input}::decode_view(&bytes).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search request\"))?; let reply=self.{layer}.list(ctx,ServiceRequest::from_parts(&view,&bytes)).await?; let wire=reply.body.encode(::connectrpc::CodecFormat::Proto)?; let page={output}::decode_from_slice(&wire).map_err(|_|::connectrpc::ConnectError::internal(\"invalid search response\"))?; crate::resource::Page::of({name:?},&page.items,page.next) }}"
+            )?;
+        }
         writeln!(
             next_methods,
             "pub fn {layer}(&self)->impl {svc} + use<> {{ {svc}Overlay {{ next:{svc}Unimplemented,layer:{local}::Sink(self.0.clone()) }} }}"
@@ -477,6 +510,41 @@ pub fn generate(work: &Path) -> Result<()> {
         )?;
         writeln!(published, "\"{name}Service\" => {install},")?;
     }
+    let search = if searched.is_empty() {
+        "None".to_owned()
+    } else {
+        let params = (0..search_bounds.len())
+            .map(|i| format!("T{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let bounds = search_bounds.join(",");
+        writeln!(
+            out,
+            r#"
+            /// The services a search reads each type's List through, as the caller:
+            /// the served stack below the gate, which authorizes each type itself.
+            pub struct SearchReads<{params}> {{ {search_fields} }}
+            impl<{bounds}> crate::resource::Reads for SearchReads<{params}> {{
+                fn list<'a>(&'a self, ctx: RequestContext, entity: &'a str, after: String, size: i32)
+                    -> ::futures_util::future::BoxFuture<'a, Result<crate::resource::Page, ::connectrpc::ConnectError>> {{
+                    Box::pin(async move {{
+                        #[allow(unused_imports)] use buffa::{{Message, HasMessageView}};
+                        #[allow(unused_imports)] use connectrpc::Encodable;
+                        let _ = (&ctx, &after, size);
+                        match entity {{
+                            {search_arms}
+                            _ => Err(::connectrpc::ConnectError::internal(format!("search: {{entity}} is read by no List"))),
+                        }}
+                    }})
+                }}
+            }}
+            "#
+        )?;
+        format!(
+            "{{ #[allow(unused_variables)] let stack = server::Unimplemented.layer(Sink(db.clone())).layer(Application(layers)).layer(intercept::Layer::default().public()).layer(Audit(db.clone())); Some(crate::resource::Searching::new(include_str!(\"{}\"), SearchReads {{ {search_stack} }})) }}",
+            crate::search::FILE
+        )
+    };
     writeln!(
         out,
         r#"
@@ -501,15 +569,19 @@ pub fn generate(work: &Path) -> Result<()> {
         impl<N: server::Server, L: Layers> server::Layer<N> for Application<'_, L> {{ {application} }}
         /// The database-backed default stack. Use server::Server::layer to choose
         /// the base and layers explicitly, including a stack without a DB Sink.
+        /// It mounts the cross-entity ResourceService too, whose search reads each
+        /// type through this stack.
         pub fn mount(router: Router, db: Database, layers: &impl Layers) -> Router {{
             use server::Server;
+            let search = {search};
             let stack = server::Unimplemented
                 .layer(Sink(db.clone()))
                 .layer(Application(layers))
                 .layer(layers.interceptors().public())
                 .layer(Audit(db.clone()))
-                .layer(Gate::new(db,layers.public_methods()));
-            server::mount_if(router, &stack, |service| match service {{ {published} _ => false }})
+                .layer(Gate::new(db.clone(),layers.public_methods()));
+            let router = server::mount_if(router, &stack, |service| match service {{ {published} _ => false }});
+            crate::resource::mount(router, db, layers.public_methods(), search)
         }}
         "#
     )?;

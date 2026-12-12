@@ -112,6 +112,16 @@ if "$bin" entity add Gauge .; then exit 1; fi
 if "$bin" doctor .; then exit 1; fi
 "$bin" gen .
 "$bin" doctor .
+# protoc-gen-pd reads a search declaration and refuses, in payday's words, one a search
+# cannot match; the table of what a search finds is written only once one is declared.
+test ! -e generated/storage/search.json
+sed -i 's/option (payday.entity)={domain:\([0-9]*\) /option (payday.entity)={search:{fields:["alias","date_created"]} domain:\1 /' proto/app/gauge.proto
+if "$bin" gen . 2>../refused; then exit 1; fi
+grep -q 'app.Gauge: search: fields\[1\]: "date_created" is a time, which is compared rather than read as text' ../refused
+sed -i 's/"alias","date_created"/"alias"/' proto/app/gauge.proto
+"$bin" gen .
+test "$(python3 -c 'import json;print(" ".join(n["entity"]+":"+n.get("list","-") for n in json.load(open("generated/storage/search.json"))))')" = 'app.Gauge:/app.GaugeService/List app.Station:-'
+cargo build --quiet
 cd ..
 if "$bin" new '../outside'; then exit 1; fi
 test ! -e outside
