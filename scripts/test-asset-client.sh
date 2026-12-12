@@ -9,6 +9,11 @@
 # PAYDIRT_GO_ASSETS_REFERENCE, when set, is payday's test server already built
 # from it. PAYDIRT_SDK_DSN, when set, is a PostgreSQL database each server is
 # started on in turn (emptied before each).
+#
+# PAYDIRT_SDK_S3 (as scripts/versitygw.sh start prints it), with PAYDIRT_S3_DIR,
+# the directory it was started in, runs the suite and tests/fleet/files-s3.test.ts
+# against this repository's server keeping its files in that bucket, and
+# web/s3-browser.mjs: a page on another origin in headless Chromium.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 ref=${PAYDIRT_ASSETS_CHECKOUT:-${PAYDIRT_GO_CHECKOUT:?set PAYDIRT_GO_CHECKOUT to the pinned Payday clone}}
@@ -53,6 +58,7 @@ if [[ -z "${PAYDIRT_SDK_SERVER:-}" ]]; then
 fi
 mkdir -p "$work/src"
 cp "$suite"/src/{files.test.ts,testsrv.ts} "$work/src/"
+cp "$repo/tests/fleet/files-s3.test.ts" "$work/src/"
 cp -a "$suite/gen" "$work/gen"
 ln -s "$repo/web/node_modules" "$work/node_modules"
 grep -q '"version": "0.1.1[2-9]' "$repo/web/node_modules/@lesomnus/payday/package.json"
@@ -64,5 +70,10 @@ empty() {
 for binary in "$go_server" "$PAYDIRT_SDK_SERVER"; do
   empty
   echo "files.test.ts against $binary"
-  (cd "$work" && PDTEST_TESTSRV="$binary" "$repo/web/node_modules/.bin/vitest" run src/files.test.ts)
+  (cd "$work" && PAYDIRT_SDK_S3= PDTEST_TESTSRV="$binary" "$repo/web/node_modules/.bin/vitest" run src/files.test.ts)
 done
+if [[ -n "${PAYDIRT_SDK_S3:-}" ]]; then
+  echo "files.test.ts and files-s3.test.ts against $PAYDIRT_SDK_SERVER, its files in $PAYDIRT_SDK_S3"
+  (cd "$work" && PDTEST_TESTSRV="$PAYDIRT_SDK_SERVER" "$repo/web/node_modules/.bin/vitest" run src/files.test.ts src/files-s3.test.ts)
+  (cd "$repo/web" && PAYDIRT_SDK_SERVER="$PAYDIRT_SDK_SERVER" node s3-browser.mjs)
+fi

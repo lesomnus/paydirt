@@ -72,6 +72,6 @@ if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" ]]; then
   PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_GO_ASSETS_REFERENCE="${PAYDIRT_GO_REFERENCE:-}" "$repo/scripts/test-asset-client.sh"
   if [[ "${DATABASE_URL:-}" == postgres* ]]; then
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS paydirt_files' -c 'CREATE DATABASE paydirt_files'
-    PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_SDK_DSN="${DATABASE_URL%/*}/paydirt_files" "$repo/scripts/test-asset-client.sh"
+    PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_SDK_S3= PAYDIRT_SDK_DSN="${DATABASE_URL%/*}/paydirt_files" "$repo/scripts/test-asset-client.sh"
   fi
 fi
