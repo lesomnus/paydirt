@@ -122,6 +122,9 @@ impl Transaction<'_> {
         if let Some(id) = &frame.caller_tenant {
             audit["callerTenantId"] = value::encoded(id)
         }
+        if let Some(why) = self.reason_for_trail()? {
+            audit["reason"] = json!(why);
+        }
         let mut outbox = json!({"actorId":actor,"tenantId":tenant,"method":frame.action,"by":by,"objectId":object});
         if !resource.is_empty() {
             outbox["event"] = json!(resource)
@@ -188,6 +191,7 @@ impl Transaction<'_> {
             scope: &Scope::Internal,
             frame: None,
             failed: None,
+            reason: None,
         };
         for (own, data) in [("OWN_AUDIT", audit), ("OWN_OUTBOX", outbox)] {
             if (own == "OWN_AUDIT" && !audit_on) || (own == "OWN_OUTBOX" && !recorder.outbox) {
@@ -203,6 +207,29 @@ impl Transaction<'_> {
             recorder.insert(entity, &data)?;
         }
         self.observe_write(e, method, before, after)
+    }
+    /// Says why the writes this transaction makes from here on are made, for
+    /// every line of the trail they write: what a host says of the work it does
+    /// in a transaction of its own, as payday's `audit.Because` on the context
+    /// of `pd.Record`. Trimmed; nothing left takes it out; longer than
+    /// [`crate::audit_content::MAX_REASON`] is refused.
+    pub fn because(&mut self, reason: &str) -> Result<()> {
+        self.reason = crate::audit_content::because(reason)?;
+        Ok(())
+    }
+    /// What this transaction's lines say why, where the trail has the column.
+    pub(crate) fn reason_for_trail(&self) -> Result<Option<&str>> {
+        let Some(why) = self.reason.as_deref() else {
+            return Ok(None);
+        };
+        let audit = self
+            .policies
+            .iter()
+            .find(|(_, p)| p.entity["own"] == "OWN_AUDIT")
+            .ok_or_else(|| Fault::internal("missing OWN_AUDIT schema"))?
+            .0;
+        let entity = self.model.entity(audit).map_err(Fault::internal)?;
+        Ok(entity.field("reason").is_ok().then_some(why))
     }
     fn observe_write(
         &self,

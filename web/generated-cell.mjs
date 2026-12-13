@@ -1,5 +1,6 @@
 import {operationCases} from "./generated-past-ops.js";
 import {accessCases} from "./generated-access.mjs";
+import {reasonCases} from "./generated-reason.mjs";
 import {resourceCases} from "./generated-resource.js";
 import {searchCases,searchTable} from "./generated-search.mjs";
 import assert from "node:assert/strict";
@@ -153,6 +154,14 @@ try {
         await exerciseTenancy(services,createConnectTransport({baseUrl,useBinaryFormat:true}),primary,other,allowedSet);
         await operatorScenario(app,process.env.CELL_PROJECT,{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},primary);
         if(engine==="sqlite")await operatorSearchCases(app,env);
+        const reasons=(id,action)=>{
+          const object=Buffer.from(id).toString("hex");
+          const sql=`SELECT CASE WHEN f26 IS NULL THEN 'N' ELSE 'S' || f26 END FROM "pd_app__Audit" WHERE f11=${engine==="postgres"?`decode('${object}','hex')`:`X'${object}'`} AND f10='${action}' ORDER BY f15`;
+          const out=engine==="postgres" ? execFileSync("psql",[url,"-Atq","-c",sql],{encoding:"utf8"})
+            : execFileSync("python3",["-c","import sqlite3,sys;[print(r[0]) for r in sqlite3.connect(sys.argv[1]).execute(sys.argv[2])]",url,sql],{encoding:"utf8"});
+          return out.split("\n").filter(Boolean).map(l=>l==="N"?null:l.slice(1));
+        };
+        await reasonCases(typed,own,primary.id,reasons);
         console.log(engine,"served the user-written Move and enforced the dispatched method grant");
       }
       console.log(engine,"served Cell CRUD and enforced tenant scope using only the app entity declaration");

@@ -609,6 +609,13 @@ impl Database {
                 "recognized credential required",
             ));
         };
+        // What the call says it is for, read off every call: here for the
+        // calls no generated gate started.
+        if ctx.extensions().get::<access::Said>().is_none()
+            && let Some(v) = access::said(&ctx)?
+        {
+            ctx.extensions_mut().insert(access::Said(v));
+        }
         if let Some(key) = resolved {
             ctx.extensions_mut().insert(ResolvedKey(key));
         }
@@ -773,6 +780,14 @@ impl Database {
             },
         })
         .await?;
+        // What the call said it is for, on every line of the trail its writes make.
+        if let Some(access::Said(reason)) = ctx.extensions().get::<access::Said>() {
+            self.send(Packet::Because {
+                id: id.clone(),
+                reason: Some(reason.clone()),
+            })
+            .await?;
+        }
         ctx.extensions_mut().insert(Session(id));
         Ok(Some(guard))
     }
@@ -780,6 +795,28 @@ impl Database {
     pub async fn concerning(&self,ctx:&RequestContext,tenant:Option<[u8;16]>)->Result<(),ConnectError>{
         let session=ctx.extensions().get::<Session>().ok_or_else(||ConnectError::failed_precondition("an active application transaction is required"))?;
         self.send(Packet::Concerning{id:session.0.clone(),tenant:tenant.map(|id|id.to_vec())}).await.map(|_|())
+    }
+    /// Says why the writes the call makes from here on are made, over what the
+    /// caller said in `payday-reason-bin` (payday's `audit.Because`): what a
+    /// layer that knows better says, from a field of its own request, or
+    /// nothing, which takes out what the caller said. Trimmed; longer than a
+    /// line of the trail keeps is `InvalidArgument`. It holds for this context
+    /// and what it is handed on to, and for the call's transaction if one is
+    /// open.
+    pub async fn because(&self, ctx: &mut RequestContext, reason: &str) -> Result<(), ConnectError> {
+        let reason = paydirt_store::audit_content::because(reason).map_err(error)?;
+        match &reason {
+            Some(v) => {
+                ctx.extensions_mut().insert(access::Said(v.clone()));
+            }
+            None => {
+                ctx.extensions_mut().remove::<access::Said>();
+            }
+        }
+        if let Some(session) = ctx.extensions().get::<Session>() {
+            self.send(Packet::Because { id: session.0.clone(), reason }).await?;
+        }
+        Ok(())
     }
     /// Set the entities and predicates an app-owned account method reads on this context.
     pub fn account_reads(

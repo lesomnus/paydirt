@@ -340,11 +340,11 @@ portrait_test.go	226	TestAPanicAfterTheChainIsAnsweredAsACallsIs	tracked			135
 profile_test.go	30	TestAMessageFieldComesBack	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-
 profile_test.go	69	TestAPatchReplacesAMessageWhole	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-
 profile_test.go	113	TestAMessageFieldIsReachableFromSql	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-
-reason_test.go	83	TestAWriteThatSaysWhyKeepsItOnTheTrail	tracked			136
-reason_test.go	182	TestALayerSaysWhyOverTheCaller	tracked			136
-reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	tracked			136
-reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	tracked			136
-reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	tracked			136
+reason_test.go	83	TestAWriteThatSaysWhyKeepsItOnTheTrail	verified	connect/sqlite+postgres	web/generated-reason.mjs#L9	-
+reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgres	web/generated-reason.mjs#L48	-
+reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-
+reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-
+reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-
 recordcause_test.go	129	TestARecordersFailureKeepsItsCause	tracked			139
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-

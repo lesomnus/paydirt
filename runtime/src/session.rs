@@ -98,6 +98,13 @@ pub enum Packet {
         id: String,
         tenant: Option<Vec<u8>>,
     },
+    /// Why the writes of the request's transaction are made, from here on
+    /// (payday's `audit.Because`): what the caller said, or what a layer says
+    /// over it. None, or nothing once trimmed, takes it out.
+    Because {
+        id: String,
+        reason: Option<String>,
+    },
     Settle {
         id: String,
         commit: bool,
@@ -128,6 +135,8 @@ pub(crate) struct Session {
     searched: Vec<paydirt::search::Stale>,
     pub id: String,
     pub frame: Frame,
+    /// Why the call's writes are made, for every line of the trail they write.
+    pub reason: Option<String>,
     pub failed: Option<Fault>,
 }
 
@@ -146,6 +155,16 @@ impl Store {
                     .filter(|s| s.id == id)
                     .ok_or_else(|| Fault::denied("unknown request transaction"))?;
                 session.frame.counterpart = tenant;
+                Ok(Value::Null)
+            }
+            Packet::Because { id, reason } => {
+                let reason = crate::audit_content::because(reason.as_deref().unwrap_or_default())?;
+                let session = self
+                    .session
+                    .as_mut()
+                    .filter(|s| s.id == id)
+                    .ok_or_else(|| Fault::denied("unknown request transaction"))?;
+                session.reason = reason;
                 Ok(Value::Null)
             }
             Packet::Settle { id, commit } => {
@@ -285,6 +304,7 @@ impl Store {
                     searched: Vec::new(),
                     id,
                     frame,
+                    reason: None,
                     failed: None,
                 });
                 Ok(Value::Null)
@@ -320,6 +340,7 @@ impl Store {
                         scope: &Scope::Internal,
                         frame: None,
                         failed: None,
+                        reason: None,
                     };
                     let result = tx
                         .flush_written(&session.frame, std::mem::take(&mut session.written))
@@ -429,6 +450,7 @@ impl Store {
             scope: &scope,
             frame: Some(&session.frame),
             failed: None,
+            reason: session.reason.clone(),
         };
         let result = if matches!(call.method.as_str(), "$check_add" | "$check_add_many")
             && !session.frame.tenant.is_empty()
@@ -494,6 +516,7 @@ impl Store {
                     scope: &Scope::Internal,
                     frame: tx.frame,
                     failed: None,
+                    reason: tx.reason.clone(),
                 };
                 reader
                     .memberships(session.frame.account.as_ref().unwrap(), None, "", false)
