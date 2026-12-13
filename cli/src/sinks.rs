@@ -634,7 +634,7 @@ pub fn generate(work: &Path) -> Result<()> {
             "#
         )?;
         format!(
-            "{{ #[allow(unused_variables)] let stack = server::Unimplemented.layer(Sink(db.clone())).layer(Application(layers)).layer(intercept::Layer::default().public()).layer(Audit(db.clone())); Some(crate::resource::Searching::new(include_str!(\"{}\"), SearchReads {{ {search_stack} }})) }}",
+            "{{ #[allow(unused_variables)] let stack = server::Unimplemented.layer(Sink(db.clone())).layer(Application(layers)).layer(intercept::Layer::default()).layer(Audit(db.clone())); Some(crate::resource::Searching::new(include_str!(\"{}\"), SearchReads {{ {search_stack} }})) }}",
             crate::search::FILE
         )
     };
@@ -721,7 +721,7 @@ pub fn generate(work: &Path) -> Result<()> {
             let stack = server::Unimplemented
                 .layer(Sink(db.clone()))
                 .layer(Application(layers))
-                .layer(interceptors.public())
+                .layer(interceptors)
                 .layer(Audit(db.clone()))
                 .layer(Gate::new(db.clone(),layers.public_methods()));
             let router = server::mount_if(router, &stack, |service| match service {{ {published} _ => false }});

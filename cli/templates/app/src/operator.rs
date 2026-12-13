@@ -171,7 +171,14 @@ fn translate(
                 .iter()
                 .find(|f| f["name"] == k.as_str() || f["proto"] == k.as_str())
         };
-        let Some(f) = field else { continue };
+        let Some(f) = field else {
+            // A request names only what its message has: a key it does not
+            // have is the command line's mistake, not a field to drop.
+            if input {
+                return Err(format!("{ty} has no field {k}").into());
+            }
+            continue;
+        };
         if f["uuid"] == true {
             let convert = |v: &mut Value| {
                 if let Some(text) = v.as_str() {

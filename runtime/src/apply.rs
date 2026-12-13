@@ -291,6 +291,21 @@ impl Plan<'_> {
                     if !f.target.is_empty() {
                         return Err(Fault::unsupported("address the edge key"));
                     }
+                    // A document writes an alias as it is kept, which a Patch
+                    // folds it to: the same alias whichever wrote it.
+                    if f.json == "alias"
+                        && f.number == 4
+                        && f.kind == "STRING"
+                        && let Some(given) = entry[op]["value"]["s"].as_str()
+                    {
+                        let kept = crate::naming::parse(given)?;
+                        if kept != given {
+                            return Err(Fault::field(
+                                "alias",
+                                &format!("an alias is written as it is kept: \"{kept}\""),
+                            ));
+                        }
+                    }
                     self.patch[&f.json] = if matches!(f.kind.as_str(), "MESSAGE" | "JSON")
                         && tx
                             .policies

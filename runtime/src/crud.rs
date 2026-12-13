@@ -7,6 +7,10 @@ use paydirt_model::{Dialect, Entity, Field, Scalar, quote};
 use serde_json::{Map, Value, json};
 type Object = Map<String, Value>;
 
+/// How deep a select goes at most: the entity's own fields and seven edges
+/// below them.
+pub const MAX_SELECT_DEPTH: usize = 8;
+
 impl Transaction<'_> {
     pub(crate) fn field_type<'a>(&'a self, f: &'a Field) -> Result<&'a Field> {
         if f.target.is_empty() {
@@ -282,6 +286,59 @@ impl Transaction<'_> {
             .next()
             .ok_or_else(Fault::missing)?;
         self.decode_row(e, &row)
+    }
+    /// Refuses, before anything is read, a select that names what the entity
+    /// does not have or goes deeper than [MAX_SELECT_DEPTH] levels: the
+    /// entity's own fields and the edges below them. A deeper one is counted
+    /// no further than one level past the bound.
+    pub(crate) fn selection(&self, e: &Entity, select: &Value) -> Result<()> {
+        let depth = self.select_depth(e, select, 1)?;
+        if depth > MAX_SELECT_DEPTH {
+            return Err(Fault::field(
+                "select",
+                &format!("a select is {depth} levels deep, and goes {MAX_SELECT_DEPTH} at most"),
+            ));
+        }
+        Ok(())
+    }
+    fn select_depth(&self, e: &Entity, select: &Value, level: usize) -> Result<usize> {
+        let Some(fields) = select.as_object() else {
+            return if select.is_null() || select.is_boolean() {
+                Ok(level)
+            } else {
+                Err(Fault::field("select", "a select is an object of fields"))
+            };
+        };
+        let mut deepest = level;
+        for (name, v) in fields {
+            if name == "all" {
+                continue;
+            }
+            let f = e
+                .fields
+                .iter()
+                .find(|f| &f.json == name || &f.name == name)
+                .ok_or_else(|| {
+                    Fault::field("select", &format!("{} has no field {name}", e.name))
+                })?;
+            if v.is_object() {
+                if f.target.is_empty() {
+                    return Err(Fault::field(
+                        "select",
+                        &format!("{name} is no edge, and is selected by true or false"),
+                    ));
+                }
+                if level >= MAX_SELECT_DEPTH {
+                    return Ok(MAX_SELECT_DEPTH + 1);
+                }
+                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
+                deepest = deepest.max(self.select_depth(target, v, level + 1)?);
+                if deepest > MAX_SELECT_DEPTH {
+                    return Ok(deepest);
+                }
+            }
+        }
+        Ok(deepest)
     }
     pub(crate) fn image(&mut self, e: &Entity, mut row: Value, select: &Value) -> Result<Value> {
         let all = select.is_null() || select["all"] == true;
@@ -786,6 +843,7 @@ impl Transaction<'_> {
             }
             "List" => self.list(e, req),
             "Get" => {
+                self.selection(e, &req["select"])?;
                 let row = self.lookup(e, &req["ref"], false)?;
                 self.image(e, row, &req["select"])
             }

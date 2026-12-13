@@ -2247,3 +2247,6 @@ mod search;
 
 #[path = "reference_cases/reason.rs"]
 mod reason;
+
+#[path = "reference_cases/contract.rs"]
+mod contract;
