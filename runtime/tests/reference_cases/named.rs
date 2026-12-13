@@ -1,0 +1,517 @@
+//! payday's apptest cases of a name and an edge across the wall
+//! (`internal/apptest/cmd`): a name through a tenant the caller cannot see is
+//! a name of no row, an edge a write sets is read through the wall whatever
+//! entity holds it, and a key or a name that is taken is told taken.
+use super::walls::{call, frame, invoke, key, owner, world};
+use super::*;
+
+/// The whole answer of a call: its value, or its code, field and words.
+fn whole(r: paydirt_store::Result<Value>) -> Value {
+    match r {
+        Ok(v) => json!({"ok":v}),
+        Err(e) => json!({"code":e.code,"field":e.field,"message":e.message}),
+    }
+}
+
+/// Every way of naming a row named `alias` through a tenant: through the
+/// other tenant, by key and by alias, whether it has the name or not, through
+/// a tenant there is none of, and the name nobody has in the caller's own.
+fn names_through(t: [u8; 16], other: [u8; 16], alias: &str) -> Vec<(&'static str, Value)> {
+    let slug = |tenant: Value, alias: &str| json!({"slug":{"tenant":tenant,"alias":alias}});
+    vec![
+        ("a name another tenant has", slug(owner(other), alias)),
+        (
+            "a name another tenant does not have",
+            slug(owner(other), "nobody"),
+        ),
+        (
+            "a name through a tenant there is none of",
+            slug(owner(paydirt::mint(1)), alias),
+        ),
+        (
+            "a name another tenant has, by its alias",
+            slug(json!({"alias":"another"}), alias),
+        ),
+        (
+            "a name through a tenant alias nobody has",
+            slug(json!({"alias":"nowhere"}), alias),
+        ),
+        (
+            "the caller's tenant by its alias",
+            slug(json!({"alias":"owner"}), "nobody"),
+        ),
+        (NOBODY_HERE, slug(owner(t), "nobody")),
+    ]
+}
+const NOBODY_HERE: &str = "a name nobody has in the caller's tenant";
+
+/// A document of one assignment to `field`.
+fn assign(kind: &str, field: &str, value: Value) -> Value {
+    json!({"messageType":format!("app.{kind}"),"delta":{"entries":[{
+        "targets":{"selectors":[{"key":{"field":{"name":field}}}]},
+        "assign":{"value":value},
+    }]}})
+}
+
+// payday's named_test.go: a name whose path goes through a tenant the caller
+// cannot see names no row, and every verb that takes the reference answers it
+// as a name nobody has in the caller's own tenant -- the same code, field and
+// words, or the same Erase -- and the row behind the wall is not touched. A
+// List's filter by `ref` takes the name as a Get does.
+#[test]
+fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let (t, other) = world(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let robot = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(other),"alias":"x"}),
+            ))
+            .unwrap();
+        let holder = db
+            .operator(call(
+                "Holder",
+                "Add",
+                json!({"tenant":owner(other),"alias":"x"}),
+            ))
+            .unwrap();
+        type Verb = (&'static str, &'static str, fn(Value) -> Value);
+        let verbs: [Verb; 11] = [
+            ("Robot", "Get", |r| json!({"ref":r})),
+            (
+                "Robot",
+                "Patch",
+                |r| json!({"ref":r,"dateUpdatedForce":true,"keeper":"k"}),
+            ),
+            ("Robot", "Patch", |r| json!({"ref":r,"keeper":"k"})),
+            (
+                "Robot",
+                "Apply",
+                |r| json!({"ref":r,"patch":assign("Robot","keeper",json!({"s":"k"}))}),
+            ),
+            ("Robot", "Erase", |r| r),
+            ("Robot", "List", |r| json!({"filters":[{"ref":r}]})),
+            ("Holder", "Get", |r| json!({"ref":r})),
+            (
+                "Holder",
+                "Patch",
+                |r| json!({"ref":r,"dateUpdatedForce":true,"name":"n"}),
+            ),
+            (
+                "Holder",
+                "Apply",
+                |r| json!({"ref":r,"patch":assign("Holder","name",json!({"s":"n"}))}),
+            ),
+            ("Holder", "Erase", |r| r),
+            ("Holder", "List", |r| json!({"filters":[{"ref":r}]})),
+        ];
+        let names = names_through(t, other, "x");
+        let nobody = &names.iter().find(|(n, _)| *n == NOBODY_HERE).unwrap().1;
+        for (kind, method, request) in verbs {
+            let want = whole(invoke(
+                &mut db,
+                &who,
+                call(kind, method, request(nobody.clone())),
+            ));
+            for (name, r) in &names {
+                let got = whole(invoke(
+                    &mut db,
+                    &who,
+                    call(kind, method, request(r.clone())),
+                ));
+                assert_eq!(
+                    got, want,
+                    "{kind}.{method}: {name}, answered otherwise than {NOBODY_HERE}"
+                );
+            }
+        }
+        let want = whole(invoke(
+            &mut db,
+            &who,
+            call(
+                "Robot",
+                "Patch",
+                json!({"ref":nobody,"dateUpdatedForce":true,"keeper":"k"}),
+            ),
+        ));
+        assert_eq!(want["code"], "not_found");
+        let erased = invoke(&mut db, &who, call("Robot", "Erase", nobody.clone())).unwrap();
+        assert_eq!(erased["erased"], false);
+        let listed = invoke(
+            &mut db,
+            &who,
+            call("Robot", "List", json!({"filters":[{"ref":nobody}]})),
+        )
+        .unwrap();
+        assert_eq!(listed["items"], json!([]));
+
+        let got = db
+            .operator(call("Robot", "Get", json!({"ref":key(&robot)})))
+            .unwrap();
+        assert_eq!(got["keeper"], "", "the robot behind the wall was written");
+        assert!(
+            got.get("dateErased").is_none(),
+            "the robot behind the wall was erased"
+        );
+        let got = db
+            .operator(call("Holder", "Get", json!({"ref":key(&holder)})))
+            .unwrap();
+        assert_eq!(got["name"], "", "the holder behind the wall was written");
+        assert!(
+            got.get("dateErased").is_none(),
+            "the holder behind the wall was erased"
+        );
+    });
+}
+
+// payday's named_test.go: a slug whose tenant names nothing -- no key at all,
+// or a key that is no key -- is no name to read a row of: refused as a request
+// that does not read, not answered as a row that is not there.
+#[test]
+fn a_step_that_names_nothing_is_refused_as_the_server_refuses_it() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let t = provision(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        db.operator(call("Robot", "Add", json!({"tenant":owner(t),"alias":"x"})))
+            .unwrap();
+        for tenant in [json!({}), json!({"id":STANDARD.encode("no key")})] {
+            let err = invoke(
+                &mut db,
+                &who,
+                call(
+                    "Robot",
+                    "Patch",
+                    json!({"ref":{"slug":{"tenant":tenant,"alias":"x"}},"dateUpdatedForce":true,"keeper":"k"}),
+                ),
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "invalid_argument", "{tenant}: {}", err.message);
+        }
+    });
+}
+
+// payday's pallet_test.go: a pallet is in no tenant and may be put on a
+// robot, which is in one. An Add and an AddMany item that put a pallet under
+// another tenant's robot are answered what an Add of a reading onto that
+// robot is answered, and no pallet is written; on the caller's own, it is.
+#[test]
+fn an_add_of_an_entity_in_no_tenant_sets_its_edge_only_inside_the_wall() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let (t, other) = world(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let theirs = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(other),"alias":"x"}),
+            ))
+            .unwrap();
+        let mine = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(t),"alias":"arm"}),
+            ))
+            .unwrap();
+        let pallets = |_: &mut Store| {
+            count_sql(url, r#"SELECT count(*) AS n FROM "pd_app__Pallet""#) as usize
+        };
+        let on = |r: &Value| json!({"robot":key(r)});
+
+        let want = whole(invoke(&mut db, &who, call("Reading", "Add", on(&theirs))));
+        assert_eq!(want["code"], "not_found");
+        let got = whole(invoke(&mut db, &who, call("Pallet", "Add", on(&theirs))));
+        assert_eq!(got, want, "a pallet was put under another tenant's robot");
+        assert_eq!(pallets(&mut db), 0, "a pallet was written all the same");
+        let v = invoke(&mut db, &who, call("Pallet", "Add", on(&mine))).unwrap();
+        assert_eq!(v["robot"]["id"], mine["id"]);
+
+        let before = pallets(&mut db);
+        let many = json!({"items":[on(&mine),on(&theirs)]});
+        let want = whole(invoke(
+            &mut db,
+            &who,
+            call("Reading", "AddMany", many.clone()),
+        ));
+        assert_eq!(want["code"], "not_found");
+        let got = whole(invoke(&mut db, &who, call("Pallet", "AddMany", many)));
+        assert_eq!(
+            got, want,
+            "an item put a pallet under another tenant's robot"
+        );
+        assert_eq!(
+            pallets(&mut db),
+            before,
+            "a pallet was written all the same"
+        );
+        let res = invoke(
+            &mut db,
+            &who,
+            call("Pallet", "AddMany", json!({"items":[on(&mine),on(&mine)]})),
+        )
+        .unwrap();
+        assert_eq!(res["items"].as_array().unwrap().len(), 2);
+        assert_eq!(pallets(&mut db), before + 2);
+    });
+}
+
+// payday's plate_test.go: a plate has a Patch and an Apply and no Add. A
+// Patch and an Apply that move its robot onto another tenant's robot are
+// NotFound and the plate keeps the robot it had; onto the caller's own, it is
+// moved. And a Patch or an Apply of a plate by a name through another tenant
+// answers what a name nobody has answers, and touches nothing.
+#[test]
+fn a_write_of_an_entity_no_request_adds_moves_its_edge_only_inside_the_wall() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let (t, other) = world(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let theirs = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(other),"alias":"x"}),
+            ))
+            .unwrap();
+        let mine = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(t),"alias":"arm"}),
+            ))
+            .unwrap();
+        let plate = db
+            .operator(call("Plate", "Add", json!({"tenant":owner(t),"alias":"p"})))
+            .unwrap();
+        let held = |db: &mut Store, p: &Value| {
+            db.operator(call("Plate", "Get", json!({"ref":key(p)})))
+                .unwrap()["robot"]["id"]
+                .clone()
+        };
+        type Write = fn(Value, &Value) -> (&'static str, Value);
+        let writes: [Write; 2] = [
+            |r, robot| ("Patch", json!({"ref":r,"robot":key(robot)})),
+            |r, robot| {
+                let doc = json!({"messageType":"app.Plate","delta":{"entries":[{
+                    "path":{"segments":[{"field":{"name":"robot"}}]},
+                    "targets":{"selectors":[{"key":{"field":{"name":"id"}}}]},
+                    "assign":{"value":{"x":robot["id"]}},
+                }]}});
+                ("Apply", json!({"ref":r,"patch":doc}))
+            },
+        ];
+        for write in writes {
+            let (verb, q) = write(key(&plate), &theirs);
+            let err = invoke(&mut db, &who, call("Plate", verb, q)).unwrap_err();
+            assert_eq!(err.code, "not_found", "{verb}: {}", err.message);
+            assert_eq!(
+                held(&mut db, &plate),
+                Value::Null,
+                "{verb}: moved all the same"
+            );
+            let (verb, q) = write(key(&plate), &mine);
+            let v = invoke(&mut db, &who, call("Plate", verb, q)).unwrap();
+            assert_eq!(v["robot"]["id"], mine["id"], "{verb}");
+            assert_eq!(held(&mut db, &plate), mine["id"]);
+            db.operator(call(
+                "Plate",
+                "Patch",
+                json!({"ref":key(&plate),"robotNull":true}),
+            ))
+            .unwrap();
+        }
+
+        let behind = db
+            .operator(call(
+                "Plate",
+                "Add",
+                json!({"tenant":owner(other),"alias":"p"}),
+            ))
+            .unwrap();
+        let names = names_through(t, other, "p");
+        let nobody = names
+            .iter()
+            .find(|(n, _)| *n == NOBODY_HERE)
+            .unwrap()
+            .1
+            .clone();
+        for write in writes {
+            let (verb, q) = write(nobody.clone(), &mine);
+            let want = whole(invoke(&mut db, &who, call("Plate", verb, q)));
+            assert_eq!(want["code"], "not_found");
+            for (name, r) in &names {
+                let (_, q) = write(r.clone(), &mine);
+                assert_eq!(
+                    whole(invoke(&mut db, &who, call("Plate", verb, q))),
+                    want,
+                    "{verb}: {name}"
+                );
+            }
+        }
+        assert_eq!(
+            held(&mut db, &behind),
+            Value::Null,
+            "the plate behind the wall was written"
+        );
+    });
+}
+
+// payday's wall_taken_test.go: an Add that brings a key a row behind the wall
+// holds is AlreadyExists, where a Get of it is NotFound; a key nobody holds is
+// the caller's to choose, and sent again it is AlreadyExists; a name unique
+// within its tenant is not in the way of another tenant. And inside one
+// tenant, a name a narrower scope hides from the caller is still told taken.
+#[test]
+fn a_key_or_a_name_taken_is_told_taken() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let (t, other) = world(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let theirs = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(other),"alias":"arm-01"}),
+            ))
+            .unwrap();
+        let err = invoke(
+            &mut db,
+            &who,
+            call("Robot", "Get", json!({"ref":key(&theirs)})),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "not_found", "a Get of a key behind the wall");
+        let add = |id: Option<&Value>, alias: &str| {
+            let mut q = json!({"tenant":owner(t),"alias":alias});
+            if let Some(id) = id {
+                q["id"] = id.clone();
+            }
+            call("Robot", "Add", q)
+        };
+        let err = invoke(&mut db, &who, add(Some(&theirs["id"]), "arm-02")).unwrap_err();
+        assert_eq!(
+            err.code, "already_exists",
+            "an Add with a key a row behind the wall holds"
+        );
+        let fresh = json!(STANDARD.encode(paydirt::mint(7)));
+        let v = invoke(&mut db, &who, add(Some(&fresh), "arm-03")).unwrap();
+        assert_eq!(v["id"], fresh, "a key of the caller's own choosing");
+        let err = invoke(&mut db, &who, add(Some(&fresh), "arm-03")).unwrap_err();
+        assert_eq!(err.code, "already_exists", "the same Add, arriving twice");
+        invoke(&mut db, &who, add(None, "arm-01")).expect("a name another tenant holds");
+        let got = db
+            .operator(call("Robot", "Get", json!({"ref":key(&theirs)})))
+            .unwrap();
+        assert_eq!(got["alias"], "arm-01");
+        assert_eq!(got["tenant"]["id"], STANDARD.encode(other));
+
+        // A robot in a cell the caller's sets do not hold is hidden from it,
+        // and its name is taken all the same.
+        let cell = db
+            .operator(call(
+                "Cell",
+                "Add",
+                json!({"tenant":owner(t),"alias":"hidden"}),
+            ))
+            .unwrap();
+        db.operator(call(
+            "Robot",
+            "Add",
+            json!({"tenant":owner(t),"alias":"arm-kept","cell":key(&cell)}),
+        ))
+        .unwrap();
+        let mut narrow = who.clone();
+        narrow.sets = Some(vec![paydirt::mint(10).to_vec()]);
+        let slug = json!({"slug":{"tenant":owner(t),"alias":"arm-kept"}});
+        let err = invoke(&mut db, &narrow, call("Robot", "Get", json!({"ref":slug}))).unwrap_err();
+        assert_eq!(
+            err.code, "not_found",
+            "a Get by the name of a row a scope hides"
+        );
+        let err = invoke(&mut db, &narrow, add(None, "arm-kept")).unwrap_err();
+        assert_eq!(
+            err.code, "already_exists",
+            "an Add with that name, in its tenant"
+        );
+    });
+}
+
+// payday's admission_test.go: a write admission is not asked about is
+// admitted without the policy, as one it let through is, and commits; one it
+// is asked about and refuses is refused; and a transaction a refusal is in
+// stays refused, whatever joins it after.
+#[test]
+fn a_call_admission_is_not_asked_about_is_admitted_as_one_let_through() {
+    use std::sync::{Arc, Mutex};
+    backends(|f, url, _| {
+        let called = Arc::new(Mutex::new(0));
+        let count = called.clone();
+        let mut db = f
+            .open(url, &f.policies, false)
+            .with_admission(
+                &f.schema,
+                paydirt_store::admission::Options {
+                    entities: vec!["app.Robot".into()],
+                    ..Default::default()
+                },
+                move |_| {
+                    *count.lock().unwrap() += 1;
+                    Err(paydirt_store::Fault::denied("not this one"))
+                },
+            )
+            .unwrap();
+        let t = provision(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let cells = |url: &str| count_sql(url, r#"SELECT count(*) AS n FROM "pd_app__Cell""#);
+
+        invoke(
+            &mut db,
+            &who,
+            call(
+                "Cell",
+                "Add",
+                json!({"tenant":owner(t),"alias":"not-asked"}),
+            ),
+        )
+        .expect("a write admission is not asked about");
+        assert_eq!(*called.lock().unwrap(), 0);
+        assert_eq!(cells(url), 1, "the write committed");
+
+        let err = invoke(
+            &mut db,
+            &who,
+            call("Robot", "Add", json!({"tenant":owner(t),"alias":"asked"})),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "permission_denied", "{}", err.message);
+        assert_eq!(*called.lock().unwrap(), 1);
+
+        // One transaction: the refused write, then one admission lets through.
+        let mut f2 = who.clone();
+        f2.action = "/app.JobService/Complete".into();
+        db.handle(Packet::Begin {
+            id: "joined".into(),
+            frame: f2,
+        })
+        .unwrap();
+        let refused = db.handle(Packet::Call {
+            id: "joined".into(),
+            call: call("Robot", "Add", json!({"tenant":owner(t),"alias":"refused"})),
+        });
+        assert_eq!(refused.unwrap_err().code, "permission_denied");
+        let _ = db.handle(Packet::Call {
+            id: "joined".into(),
+            call: call("Cell", "Add", json!({"tenant":owner(t),"alias":"joined"})),
+        });
+        let _ = db.handle(Packet::Finish {
+            id: "joined".into(),
+            commit: true,
+        });
+        assert_eq!(cells(url), 1, "a transaction already refused committed");
+    });
+}

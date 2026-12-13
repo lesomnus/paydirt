@@ -93,18 +93,38 @@ fn exercise(url: &str) {
         .unwrap()["cell"]["id"],
         key["id"]
     );
+    // stale_test.go:23 -- the row is there and the patch is well formed; only
+    // the version it holds has moved, which is a precondition that did not
+    // hold. The write it carried does not land (the alias is still r1 below).
+    let stale = db
+        .call(
+            &this,
+            op(
+                "Robot",
+                "Patch",
+                json!({"ref":rkey,"dateUpdated":r["dateUpdated"],"alias":"race"}),
+            ),
+        )
+        .unwrap_err();
+    assert_eq!(stale.code, "failed_precondition");
+    assert!(stale.message.contains("a test in the patch did not hold"));
+    // The same patch holding the version as it is now lands: the refusal was
+    // the premise, not the patch.
+    let now = db
+        .call(&this, op("Robot", "Get", json!({"ref":rkey})))
+        .unwrap();
+    assert_eq!(now["alias"], "r1");
     assert_eq!(
         db.call(
             &this,
             op(
                 "Robot",
                 "Patch",
-                json!({"ref":rkey,"dateUpdated":r["dateUpdated"],"alias":"race"})
-            )
+                json!({"ref":rkey,"dateUpdated":now["dateUpdated"],"alias":"r1"}),
+            ),
         )
-        .unwrap_err()
-        .code,
-        "aborted"
+        .unwrap()["alias"],
+        "r1"
     );
     let p = db
         .call(

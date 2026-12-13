@@ -670,7 +670,7 @@ impl Transaction<'_> {
                 if let Some(t) = token
                     && value::bind(f, t)?.as_text() != value::bind(f, &row[&f.json])?.as_text()
                 {
-                    return Err(Fault::aborted("row version changed"));
+                    return Err(Fault::precondition("a test in the patch did not hold"));
                 }
                 Some(q.param(
                     value::bind(f, &value::next_stamp(&row[&f.json], (self.inputs.clock)())?)?,
