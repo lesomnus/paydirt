@@ -73,6 +73,19 @@ export async function operatorScenario(app,workspace,env,primary){
   assert(JSON.parse(run(["robot","get",zoneRow.id],{APP_TZ:"Asia/Seoul"})).dateCreated.endsWith("Z"),"another app's variable is not this one's");
   assert.throws(()=>run(["robot","get",zoneRow.id],{FLEET_TZ:"Nowhere/At_All"}),e=>e.stderr.includes("FLEET_TZ=Nowhere/At_All"));
   assert.throws(()=>run(["robot","add","--tz","Missing/Zone","{}"]),e=>/--tz/.test(e.stderr));
+  // payday's time_zone_test.go:43: the help of --tz names this app's own variable, not a placeholder.
+  const tzHelp=run(["robot","get","--help"]);
+  assert(tzHelp.includes("--tz [$FLEET_TZ]"),tzHelp);
+  assert(!tzHelp.includes("<APP>"),tzHelp);
+  if(process.env.PAYDIRT_TEST_MOVE==="1"){
+    // payday's foreign_test.go:27: an RPC of protobuf's own messages from a command; a Timestamp's JSON is the time, as a string.
+    const before=Date.now();
+    const stamped=JSON.parse(run(["robot","stamp","-o","json"]));
+    const after=Date.now();
+    assert.equal(typeof stamped,"string",stamped);
+    const at=Date.parse(stamped);
+    assert(at>=before && at<=after,stamped);
+  }
   assert.equal(run(["cell","get",add.id,"-o","template={{.id}} {{.alias}}"]),add.id+" cli");
   assert.match(run(["cell","get",add.id,"-o","prototext"]),/alias:\s*"cli"/);
   const text=JSON.parse(run(["robot","add",JSON.stringify({alias:"cli-text",tenant:idText}),"-o","json"]));assert.equal(JSON.parse(run(["robot","patch",text.id,'alias: "text-edit" date_updated_force: true',"--in","prototext","-o","json"])).alias,"text-edit");

@@ -206,6 +206,21 @@ async fn an_rpc_of_the_apps_own_is_served_refused_and_answers_no_secret() {
         assert!(v.secret.is_empty(), "copy {i} carried the secret");
     }
 
+    // payday's foreign_test.go:27: an RPC of protobuf's own messages, Empty in
+    // and Timestamp out, is served through every layer, answering a time the
+    // call was served at.
+    let before = std::time::SystemTime::now();
+    let stamp = client("member")
+        .stamp(buffa_types::google::protobuf::Empty::default())
+        .await
+        .unwrap()
+        .into_owned();
+    let after = std::time::SystemTime::now();
+    assert!((0..1_000_000_000).contains(&stamp.nanos));
+    let at = std::time::UNIX_EPOCH
+        + std::time::Duration::new(stamp.seconds as u64, stamp.nanos as u32);
+    assert!(before <= at && at <= after, "{at:?} not within the call");
+
     task.abort();
     let _ = task.await;
 }
