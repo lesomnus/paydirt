@@ -22,21 +22,16 @@ pub trait Hook: Send + Sync + 'static {
     fn forward_stream(&self,_:&str,_:&RequestContext,_:&[u8])->Result<bool,ConnectError>{Ok(true)}
     fn leave(&self, _: &'static str, _: &RequestContext, _: Option<&ConnectError>) {}
 }
+/// The application's hooks around every call. Whatever the hooks are, no
+/// answer leaves a layer with a field the schema declares secret, at any
+/// depth of the answer.
 #[derive(Clone, Default)]
 pub struct Layer {
     hooks: Vec<Arc<dyn Hook>>,
-    redact: bool,
 }
 impl Layer {
     pub fn new(hooks: Vec<Arc<dyn Hook>>) -> Self {
-        Self {
-            hooks,
-            redact: false,
-        }
-    }
-    pub fn public(mut self) -> Self {
-        self.redact = true;
-        self
+        Self { hooks }
     }
     pub(crate) fn enter(
         &self,
@@ -118,7 +113,7 @@ impl Call {
             paydirt_store::secrets::Schema::new(crate::transport::ADMISSION_SCHEMA)
                 .expect("generated field rules")
         });
-        let redact = self.layer.redact && SCHEMA.protects(M::FULL_NAME);
+        let redact = SCHEMA.protects(M::FULL_NAME);
         if self.layer.hooks.is_empty() && !redact {
             return Ok(Delivery::Forward(None));
         }

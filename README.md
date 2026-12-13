@@ -146,7 +146,12 @@ and `storage::Sink`, `storage::Audit`, `storage::Gate::new(db, public_methods)`
 and `storage::intercept::Layer` are explicit choices. The existing
 `storage::mount(router, database, &layers)` remains a convenience preset built
 from that API, retaining its service visibility and request order. Applications
-can instead assemble their own stack and select the layers they need.
+can instead assemble their own stack and select the layers they need. Whatever
+its hooks, an `intercept::Layer` clears every field the schema declares
+secret from each answer that leaves it, at any depth of the answer: no answer
+of a generated verb or of an RPC of the app's own carries one. A select names
+only the entity's fields and goes eight levels deep at most, the entity's own
+fields and seven edges below them; a deeper one is `InvalidArgument`.
 
 Computed read projections participate in the same server composition; they are
 not required merely because an entity has no SQL backend. The short-lived

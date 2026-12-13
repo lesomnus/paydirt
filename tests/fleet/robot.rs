@@ -142,4 +142,107 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
             .await?;
         Response::ok(moved)
     }
+    // payday's namesakes: Seal, Reading, Job and Joint are called what an entity
+    // of the app is called, one of each shape a method has. Each reads the robot
+    // named through the wall and answers it as a handler that read the row below
+    // the layer would hold it, its secret included; Survey answers it inside an
+    // answer of its own, in each way a message holds another.
+    async fn seal(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotRef>,
+    ) -> ServiceResult<Robot> {
+        Response::ok(held(&self.0, &ctx, request.to_owned_message()).await?)
+    }
+    async fn reading(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotRef>,
+    ) -> ServiceResult<connectrpc::ServiceStream<Robot>> {
+        let robot = held(&self.0, &ctx, request.to_owned_message()).await?;
+        Response::ok(Box::pin(futures_util::stream::iter([Ok(robot)])))
+    }
+    async fn job(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        mut input: connectrpc::InboundStream<RobotRef>,
+    ) -> ServiceResult<RobotJobResponse> {
+        use futures_util::StreamExt;
+        let mut items = Vec::new();
+        while let Some(v) = input.next().await {
+            items.push(held(&self.0, &ctx, v?.to_owned_message()).await?);
+        }
+        Response::ok(RobotJobResponse {
+            items,
+            ..Default::default()
+        })
+    }
+    async fn joint(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        mut input: connectrpc::InboundStream<RobotRef>,
+    ) -> ServiceResult<connectrpc::ServiceStream<Robot>> {
+        use futures_util::StreamExt;
+        let next = self.0.clone();
+        let stream = async_stream::try_stream! {
+            while let Some(v) = input.next().await {
+                yield held(&next, &ctx, v?.to_owned_message()).await?;
+            }
+        };
+        Response::ok(Box::pin(stream))
+    }
+    async fn survey(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotRef>,
+    ) -> ServiceResult<RobotSurvey> {
+        use crate::proto::app::__buffa::oneof::robot_survey::Found;
+        let robot = held(&self.0, &ctx, request.to_owned_message()).await?;
+        let alias = robot.alias.clone();
+        let holding = || RobotSurveyCell {
+            robot: robot.clone().into(),
+            ..Default::default()
+        };
+        let cell = RobotSurveyCell {
+            robots: vec![robot.clone()],
+            within: vec![holding()],
+            ..Default::default()
+        };
+        Response::ok(RobotSurvey {
+            cell: cell.into(),
+            cells: vec![holding()],
+            by_alias: [(alias, holding())].into_iter().collect(),
+            found: Some(Found::First(Box::new(holding()))),
+            ..Default::default()
+        })
+    }
+}
+
+/// The robot `named`, read through the wall, as a handler that read its row
+/// below the layer holds it: with its secret. A stream has no transaction of
+/// its own, so each read of one is made in a transaction begun for it.
+async fn held(next: &Next, ctx: &RequestContext, named: RobotRef) -> Result<Robot, ConnectError> {
+    let mut ctx = ctx.clone();
+    let guard = next.0.begin(&mut ctx).await?;
+    let read = next
+        .app_robot()
+        .get_owned(
+            &ctx,
+            RobotGetRequest {
+                r#ref: named.into(),
+                ..Default::default()
+            },
+        )
+        .await;
+    if let Some(guard) = guard {
+        guard.finish(read.is_ok()).await?;
+    }
+    let mut robot = read?;
+    robot.secret = b"read-below-the-layer".to_vec();
+    Ok(robot)
 }

@@ -133,14 +133,14 @@ header_test.go	89	TestAnEntityThatHasNoneOfItSaysSo	verified	store/sqlite+postgr
 header_test.go	127	TestAbsentIsNotEmpty	verified	unit	runtime/tests/metadata.rs#L52	-
 header_test.go	151	TestNothingIsAZeroHeader	verified	unit	runtime/tests/metadata.rs#L60	-
 holderpage_test.go	23	TestHolderListPagesToo	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L62	-
-holderpage_test.go	70	TestAHolderPageIsWhatTheOverlaySays	tracked			138
+holderpage_test.go	70	TestAHolderPageIsWhatTheOverlaySays	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L546	-
 http_listener_test.go	34	TestHTTPListenerUsesConfiguredTLS	verified	connect/tls-sqlite	web/generated-serving.mjs#L59	-
 http_listener_test.go	143	TestHTTPListenerRejectsBrokenTLSBeforeListening	verified	connect/tls-sqlite	web/generated-serving.mjs#L90	-
 intercept_test.go	46	TestAnInterceptorRunsBetweenLayers	verified	connect/sqlite+postgres	web/generated-cell.mjs#L96	-
 intercept_test.go	188	TestAStreamInterceptorMayPutItselfInTheWay	verified	connect/sqlite+postgres	web/generated-cell.mjs#L100	-
 kept_trail_test.go	89	TestATransactionWritesItsTrailTogether	verified	store/sqlite+postgres	runtime/src/session_test.rs#L109	-
 labels_test.go	47	TestListByLabels	verified	store/sqlite+postgres	runtime/src/session_test.rs#L188	-
-labels_test.go	135	TestListByLabelsKeyIsTheCallersString	tracked			138
+labels_test.go	135	TestListByLabelsKeyIsTheCallersString	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L603	-
 layers_test.go	205	TestTenantIsNotPutUpFromInsideOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-
 layers_test.go	230	TestAHolderIsAddedToATenantYouCanSee	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-
 layers_test.go	266	TestARowIsAddedToATenantYouCanSee	verified	connect/sqlite+postgres	web/generated-cell.mjs#L81	-
@@ -166,7 +166,7 @@ layers_test.go	1355	TestAnEdgeThatCanMoveIsAskedAgainWhenItDoes	verified	store/s
 layers_test.go	1451	TestAStampIsNotAssertedByARequest	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-
 layers_test.go	1516	TestAStampOnPaydaysHolderIsNotAssertedEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-
 layers_test.go	1576	TestAnEdgeAnOverlayGivesTheHolderIsARead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-
-list_select_test.go	19	TestAListTakesASelect	tracked			138
+list_select_test.go	19	TestAListTakesASelect	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L41	-
 list_test.go	35	TestListReadsThroughInPages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L19	-
 list_test.go	77	TestAFullLastPageEndsTheCursor	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L23	-
 list_test.go	94	TestListIsNarrowedInTheQuery	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L62	-
@@ -174,7 +174,7 @@ list_test.go	117	TestTheSizeIsCappedAndTheFiltersAreNot	verified	store/sqlite+po
 list_test.go	147	TestFiltersSelectWhatTheyName	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L62	-
 list_test.go	172	TestListReadsTheEdgesItWasToldTo	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L62	-
 list_test.go	190	TestAFilterOnAnEdgeIsAColumn	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L62	-
-listids_test.go	31	TestAListOfIdentifiersIsStoredAsBeforeAndPrintedAsIdentifiers	tracked	store/sqlite+postgres	runtime/tests/upgrade.rs#L257	138
+listids_test.go	31	TestAListOfIdentifiersIsStoredAsBeforeAndPrintedAsIdentifiers	verified	connect/sqlite+postgres	web/generated-contract.mjs#L78	-
 listorder_test.go	40	TestAListIsReadTheOtherWayRound	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L14	-
 listorder_test.go	62	TestAListIsReadInAnOrderTheSchemaNamed	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L14	-
 listorder_test.go	93	TestACursorIsOfOneOrder	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L23	-
@@ -212,7 +212,7 @@ names_test.go	404	TestARetryCannotLaunderARealConflict	verified	store/sqlite+pos
 names_test.go	437	TestANameTheCallerGaveIsNotSwappedForAnother	verified	store/sqlite+postgres	runtime/tests/naming.rs#L91	-
 namesake_test.go	61	TestALayerAnswersToNothingTheGeneratorDoesNotKnow	tracked			138
 namesake_test.go	88	TestTheBareServerAnswersToNothingTheGeneratorDoesNotKnow	tracked			138
-namesake_test.go	285	TestAnRpcCalledWhatAnEntityIsCalledIsServedAndRefusedAsAnyOther	tracked			138
+namesake_test.go	285	TestAnRpcCalledWhatAnEntityIsCalledIsServedAndRefusedAsAnyOther	verified	connect/sqlite	tests/fleet/contract.rs#L170	-
 notify_account_test.go	110	TestNotifyAnAccountReadsItsOwnAsItself	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L309	-
 notify_account_test.go	185	TestNotifyTheAccountNamespaceAndATenantsAreApart	verified	connect/sqlite+postgres;drpc/opfs	web/generated-notify.js#L38	-
 notify_account_test.go	236	TestNotifyTheAccountNamespaceExpiresAsTheRestDoes	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L309	-
@@ -533,14 +533,14 @@ secret_test.go	63	TestASecretThatIsNotBytesIsNotAnsweredWith	verified	store/sqli
 secret_test.go	102	TestTheWriteHalfStillWorks	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-
 secret_test.go	129	TestASecretIsNotInTheTrail	verified	connect/sqlite+postgres	web/generated-access.mjs#L26	-
 secret_test.go	219	TestASecretIsNotStreamed	verified	connect/sqlite+postgres	web/generated-cell.mjs#L106	-
-secret_test.go	268	TestASecretIsNotAnsweredWithByAnRpcOfTheAppsOwn	tracked			138
-secret_test.go	301	TestASecretIsNotAnsweredWithThroughAnEdge	tracked			138
-secret_test.go	339	TestASecretIsNotAnsweredWithFromInsideAnAnswer	tracked			138
+secret_test.go	268	TestASecretIsNotAnsweredWithByAnRpcOfTheAppsOwn	verified	connect/sqlite	tests/fleet/contract.rs#L117	-
+secret_test.go	301	TestASecretIsNotAnsweredWithThroughAnEdge	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L651	-
+secret_test.go	339	TestASecretIsNotAnsweredWithFromInsideAnAnswer	verified	connect/sqlite	tests/fleet/contract.rs#L184	-
 seen_test.go	74	TestATransactionAsksAboutARowOnce	verified	store/sqlite+postgres	runtime/src/seen.rs#L109	-
 seen_test.go	118	TestWhatOneFrameSawIsNotAnotherFramesAnswer	verified	store/sqlite+postgres	runtime/src/seen.rs#L137	-
 seen_test.go	146	TestTheSinkComparesWhatItRemembers	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-
 seen_test.go	189	TestARowWrittenInTheTransactionIsAskedAboutAgain	verified	store/sqlite+postgres	runtime/src/seen.rs#L113	-
-select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	tracked			138
+select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L206	-
 serve_test.go	26	TestTheAppIsWhatTheAppWrote	verified	connect/sqlite+postgres	web/generated-cell.mjs#L119	-
 serve_test.go	60	TestServes	verified	connect/sqlite+postgres	web/generated-cell.mjs#L77	-
 session_test.go	112	TestAPageSignsInAndIsServedAsSomebody	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L72	-
@@ -603,14 +603,14 @@ trail_test.go	1069	TestADatabaseRestoredFromBeforeTheLatestCheckpointIsAcceptedI
 trail_test.go	1193	TestTheGeneratedManifestWritesARowWholeWithItsSignature	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L725	-
 trail_test.go	1269	TestWhatTheTrailSaysIsSealedThroughTheAppsOwnStore	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L913	-
 trail_test.go	1338	TestAnErasureIsOwedInItsTransaction	verified	store/sqlite+postgres	runtime/tests/trail_retention.rs#L352	-
-unselected_test.go	19	TestWhatAReadDidNotSelectIsAbsent	tracked			138
+unselected_test.go	19	TestWhatAReadDidNotSelectIsAbsent	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L160	-
 uuid_contract_test.go	23	TestUUIDTypesReachGeneratedRequestsAndCLI	verified	connect/sqlite+postgres	web/generated-operator.mjs#L100	-
 uuid_contract_test.go	72	TestUUIDFilterMetadataTravelsTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L100	-
 valid_test.go	35	TestAnIndexWhoseBuildDidNotFinishIsRefused	verified	store/postgres	runtime/tests/upgrade.rs#L203	-
 valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L313	-
-verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	tracked			138
-verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	tracked			138
-verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	tracked			138
+verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-
+verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-
+verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-
 version_test.go	93	TestAVersionGoesBackByAWriteThatChecksNothing	tracked			139
 version_test.go	140	TestAVersionGoesBackByACheckedWriteFromAClockBehind	tracked			139
 version_test.go	181	TestAVersionThatComesBackToOneAReaderHoldsIsNoChange	tracked			139
@@ -640,7 +640,7 @@ web_test.go	393	TestAnOriginNobodyNamedIsNotAnsweredFor	verified	connect/tls-sql
 web_test.go	428	TestTheAppsOwnRoutesGetTheSameAnswer	verified	connect/sqlite	web/generated-web-contracts.mjs#L56	-
 web_test.go	465	TestAnAddressWithNothingConfiguredIsStillAMux	verified	connect/sqlite	web/generated-web-contracts.mjs#L44	-
 web_test.go	495	TestTheBrowserPortCarriesGrpcToo	verified	connect/tls-sqlite	web/generated-serving.mjs#L71	-
-within_test.go	24	TestManyCellsAreWithinOneCell	tracked			138
+within_test.go	24	TestManyCellsAreWithinOneCell	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L293	-
 witness_test.go	29	TestTheHeadOfTheChainIsHeardOutsideTheDatabase	verified	native/witness-store+log	runtime/tests/rekor.rs#L103	-
 wordscmd_test.go	52	TestLsStillRunsTheList	verified	connect/sqlite+postgres	web/generated-operator.mjs#L80	-
 wordscmd_test.go	89	TestAnAppGivesACommandWordsOfItsOwn	verified	connect/sqlite+postgres	web/generated-operator.mjs#L58	-

@@ -12,6 +12,7 @@ import { createClient,Code } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 
 import {operatorScenario} from "./generated-operator.mjs";
+import {contractCases} from "./generated-contract.mjs";
 import {operatorSearchCases} from "./generated-operator-search.mjs";
 import { exerciseTenancy } from "./generated-tenancy.mjs";
 import {queryScenario} from "./generated-query.js";
@@ -153,6 +154,7 @@ try {
         await exerciseMove(robots,cell,own,foreign,opts("represented"),opts("reader"),primary.id,other.id);
         await exerciseTenancy(services,createConnectTransport({baseUrl,useBinaryFormat:true}),primary,other,allowedSet);
         await operatorScenario(app,process.env.CELL_PROJECT,{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},primary);
+        await contractCases({app,workspace:process.env.CELL_PROJECT,env:{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},baseUrl,robots:typed,holders:holder,own,primary});
         if(engine==="sqlite")await operatorSearchCases(app,env);
         const reasons=(id,action)=>{
           const object=Buffer.from(id).toString("hex");

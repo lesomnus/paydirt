@@ -21,10 +21,11 @@ entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group
 robot.write_text(header + "option (payday.app) = {accounts: {field: {name: \"account\", number: 12}} past: {event:17, fact:18} entitlements:{domain:43} meters:[{key:\"apptest.robots\" unit:\"{robot}\" count:{of:\"Robot\"}},{key:\"apptest.seats\" unit:\"{seat}\" count:{of:\"Holder\"}},{key:\"apptest.robots.attested\" unit:\"{robot}\" count:{of:\"Robot\" where:[{field:{name:\"date_attested\" number:31} set:true}]}}] notify:{notification:40 receipt:41 accounts:{} keep:{days:90 retry_days:1}} search:{queue:44}};\n" + "\n\n".join(entities) + "\n")
 with robot.open("a") as source:
     source.write("\nmessage StreamNumber { int32 value = 1; }\n")
-# payday's tenant is found by what the reference's overlay names (payday#376), and keeps
+# payday's tenant is found by what the reference's overlay names (payday#376), has no Erase
+# (the overlay switches it off, as payday's does), and keeps
 # its logo, a file claimed for the tenant by a Patch (payday#413); the rest of that overlay
 # is a stamped region, which the Rust store does not serve yet.
-(app / "proto/ext/payday/tenant.ext.proto").write_text('import "payday/asset.proto";\nmessage Tenant {\n  payday.Asset logo = 9 [\n    (orm.field) = {nullable: true},\n    (payday.field) = {personal: false}\n  ];\n  option (payday.entity) = {\n    search: {fields: ["alias", "name", "desc", "labels"]}\n  };\n}\n')
+(app / "proto/ext/payday/tenant.ext.proto").write_text('import "payday/asset.proto";\nmessage Tenant {\n  payday.Asset logo = 9 [\n    (orm.field) = {nullable: true},\n    (payday.field) = {personal: false}\n  ];\n  option (payday.entity) = {\n    search: {fields: ["alias", "name", "desc", "labels"]}\n  };\n  option (orm.message) = {\n    rpc: {erase: {disabled: true}}\n  };\n}\n')
 # The reference's files (Robot.manual, Pairing.plan, Holder.portrait, Tenant.logo) are
 # claimed by the gate, which does not serve without a store to claim them in.
 config = app / "app.json"
@@ -41,6 +42,7 @@ copyfile(repo / "tests/fleet/routes.rs", app / "src/routes.rs")
 copyfile(repo / "tests/fleet/pages.rs", app / "tests/pages.rs")
 copyfile(repo / "tests/fleet/search.rs", app / "tests/search.rs")
 copyfile(repo / "tests/fleet/assets.rs", app / "tests/assets.rs")
+copyfile(repo / "tests/fleet/contract.rs", app / "tests/contract.rs")
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
 lib = app / "src/lib.rs"
