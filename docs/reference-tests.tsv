@@ -67,7 +67,7 @@ columns_test.go	14	TestGeneratedColumnsReachThePrinter	verified	connect/sqlite+p
 composite_test.go	177	TestCompletingAVerbWritesWhatTheRowIsUselessWithout	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-
 composite_test.go	197	TestAVerbRefusedHalfwayWritesNothing	verified	connect/sqlite+postgres;drpc/opfs	web/generated-pair.js#L16	-
 composite_test.go	226	TestCompletingAVerbInsideATransactionIsOneTransaction	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-
-concurrent_test.go	36	TestCallsAtOnceAllSayWhoIsCalling	verified	connect/sqlite	web/generated-authentication.mjs#L48	-
+concurrent_test.go	36	TestCallsAtOnceAllSayWhoIsCalling	verified	connect/sqlite	web/generated-authentication.mjs#L56	-
 content_test.go	108	TestTheTrailKeepsWhatAWriteSaid	verified	connect/sqlite+postgres	web/generated-access.mjs#L25	-
 content_test.go	140	TestTheTrailKeepsTheRowWhereItIsAskedTo	verified	connect/sqlite+postgres	web/generated-access.mjs#L23	-
 content_test.go	161	TestTheTrailKeepsWhichFieldsAndNothingElseWhereItIsToldTo	verified	connect/sqlite+postgres	web/generated-access.mjs#L30	-
@@ -117,7 +117,7 @@ files_test.go	254	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests
 files_test.go	290	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1112	-
 files_test.go	314	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1146	-
 files_test.go	339	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-
-files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	tracked			135
+files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L78	-
 files_test.go	394	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-
 files_test.go	426	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-
 files_test.go	448	TestTheFilesAreKeptInOnePlace	tracked			135
@@ -543,9 +543,9 @@ seen_test.go	189	TestARowWrittenInTheTransactionIsAskedAboutAgain	verified	store
 select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	tracked			138
 serve_test.go	26	TestTheAppIsWhatTheAppWrote	verified	connect/sqlite+postgres	web/generated-cell.mjs#L119	-
 serve_test.go	60	TestServes	verified	connect/sqlite+postgres	web/generated-cell.mjs#L77	-
-session_test.go	112	TestAPageSignsInAndIsServedAsSomebody	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L64	-
-session_test.go	138	TestSigningOutStopsTheNextCall	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L67	-
-session_test.go	165	TestACookieForSomebodyWhoIsNotThereIsRefused	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L92	-
+session_test.go	112	TestAPageSignsInAndIsServedAsSomebody	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L72	-
+session_test.go	138	TestSigningOutStopsTheNextCall	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L77	-
+session_test.go	165	TestACookieForSomebodyWhoIsNotThereIsRefused	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L121	-
 slow_test.go	29	TestTheSlowLogNamesTheCallThatWasSlow	verified	connect/sqlite	web/generated-slow.mjs#L51	-
 slow_test.go	68	TestASlowLogSaysNothingAboutACallThatWasNot	verified	connect/sqlite	web/generated-slow.mjs#L54	-
 slow_test.go	91	TestASlowLogChangesNothingAboutTheAnswer	verified	connect/sqlite	web/generated-slow.mjs#L44	-
