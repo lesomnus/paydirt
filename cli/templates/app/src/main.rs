@@ -76,6 +76,18 @@ struct Search {
 /// Whether app.json names a search engine, for the commands that write
 /// without serving: every write of a searched row then puts a line on the
 /// queue its index is kept from, whatever wrote it.
+/// The full name of the message each RPC path takes, from the app's descriptors.
+fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Error>> {
+    let pool = buffa_reflect::DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    Ok(pool
+        .services()
+        .flat_map(|s| {
+            s.methods()
+                .map(|m| (format!("{}/{}", s.full_name(), m.name()), m.input().full_name().to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
 fn names_engine() -> Result<bool, Box<dyn Error>> {
     #[derive(Deserialize)]
     struct Only {
@@ -461,6 +473,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(files) = files {
         http = http.merge(__APP_CRATE__::storage::asset_routes(files));
     }
+    // The message each RPC takes, which a body that is not one is told it is not.
+    config.serving.inputs = rpc_inputs()?;
     let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, http)
         .await
         .map_err(|e| e as Box<dyn Error>)?;
