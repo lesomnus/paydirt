@@ -143,7 +143,25 @@ pub(crate) struct Session {
 impl Store {
     /// The server serializes transactions, including across its private Worker port.
     /// Only a session opened on this connection can issue operations or finish it.
+    /// Handles `packet`, and says of a fault the RPC it was met in.
     pub fn handle(&mut self, packet: Packet) -> Result<Value> {
+        let method = match &packet {
+            Packet::Begin { frame, .. } | Packet::BeginOrigin { frame, .. } => {
+                Some(frame.action.clone())
+            }
+            _ => self.session.as_ref().map(|s| s.frame.action.clone()),
+        };
+        let result = match self.recover() {
+            Ok(()) => self.handle_packet(packet),
+            Err(f) => Err(f),
+        };
+        let result = self.note(result);
+        match method {
+            Some(method) => result.map_err(|f| f.within(&method)),
+            None => result,
+        }
+    }
+    fn handle_packet(&mut self, packet: Packet) -> Result<Value> {
         match packet {
             Packet::Concerning { id, tenant } => {
                 if tenant.as_ref().is_some_and(|v| !paydirt::has_domain(v, 1)) {

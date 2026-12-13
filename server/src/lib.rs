@@ -1,4 +1,5 @@
 //! Native deployment listeners for generated applications.
+mod edge;
 use axum::{
     Router,
     body::Body,
@@ -146,6 +147,11 @@ pub struct Serving {
     pub deadline_ms: Option<u64>,
     pub max_message_bytes: Option<usize>,
     pub otlp_traces_endpoint: Option<String>,
+    /// The full name of the message each RPC path (`app.RobotService/List`)
+    /// takes, which a body that is not one is told it is not. The app hands
+    /// it in from its descriptors.
+    #[serde(skip)]
+    pub inputs: std::collections::HashMap<String, String>,
 }
 fn tls(spec: Tls) -> Result<TlsAcceptor> {
     let cert = rustls_pemfile::certs(&mut BufReader::new(File::open(spec.cert)?))
@@ -258,6 +264,10 @@ impl Host {
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
             .transpose()?;
+        let methods = router
+            .methods()
+            .map(|m| m.trim_start_matches('/').to_owned())
+            .collect();
         let mut service = ConnectRpcService::new(router);
         if let Some(ms) = spec.deadline_ms {
             if ms == 0 {
@@ -280,6 +290,16 @@ impl Host {
                     .max_message_size(bytes),
             );
         }
+        // connectrpc's own bound when the deployment names none.
+        let limit = spec.max_message_bytes.unwrap_or(4 * 1024 * 1024);
+        let edge = edge::Edge {
+            methods: Arc::new(methods),
+            inputs: Arc::new(spec.inputs),
+            limit,
+        };
+        let service = tower::ServiceBuilder::new()
+            .layer(middleware::from_fn_with_state(edge, edge::edge))
+            .service(service);
         let mut routes = app.fallback_service(service);
         let telemetry = if let Some(endpoint) = spec.otlp_traces_endpoint {
             if service_name.is_empty() {

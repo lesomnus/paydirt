@@ -78,6 +78,13 @@ pub struct Fault {
     pub field: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<Violation>,
+    /// The words a caller is answered, when `message` is a cause that is the
+    /// log's and not the caller's ([Fault::told]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// The RPC the fault was met in, for the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
 }
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -85,7 +92,7 @@ impl std::fmt::Display for Fault {
     }
 }
 impl std::error::Error for Fault {}
-macro_rules! faults {($($f:ident=>$code:literal),*)=>{$(pub fn $f(msg:impl Into<String>)->Self{Self{code:$code.into(),message:msg.into(),field:None,violations:Vec::new()}})*};}
+macro_rules! faults {($($f:ident=>$code:literal),*)=>{$(pub fn $f(msg:impl Into<String>)->Self{Self{code:$code.into(),message:msg.into(),field:None,violations:Vec::new(),answer:None,method:None}})*};}
 impl Fault {
     faults!(unavailable=>"unavailable",deadline=>"deadline_exceeded",exhausted=>"resource_exhausted",invalid=>"invalid_argument", conflict=>"already_exists",precondition=>"failed_precondition",aborted=>"aborted",internal=>"internal",unsupported=>"unimplemented",denied=>"permission_denied",unauthenticated=>"unauthenticated");
     pub fn field(name: &str, message: &str) -> Self {
@@ -94,6 +101,8 @@ impl Fault {
             message: message.into(),
             field: Some(name.into()),
             violations: Vec::new(),
+            answer: None,
+            method: None,
         }
     }
     pub fn validation(violations: impl IntoIterator<Item = Violation>) -> Self {
@@ -117,6 +126,8 @@ impl Fault {
             message,
             field: None,
             violations,
+            answer: None,
+            method: None,
         }
     }
     pub fn at(self, parent: &str) -> Self {
@@ -146,9 +157,73 @@ impl Fault {
             message: "row not found".into(),
             field: None,
             violations: Vec::new(),
+            answer: None,
+            method: None,
+        }
+    }
+    /// A fault whose words are `words` for the caller, and whose message is
+    /// its cause, for the log.
+    pub fn answered(mut self, words: impl Into<String>) -> Self {
+        self.answer = Some(words.into());
+        self
+    }
+    /// The fault as `method` met it, if nothing has said where it was met.
+    pub fn within(mut self, method: &str) -> Self {
+        if self.method.is_none() && !method.is_empty() {
+            self.method = Some(method.into());
+        }
+        self
+    }
+    /// What a caller is told of this fault. A fault in a code a caller acts
+    /// on is told as it is. One whose words are not the caller's -- an
+    /// internal failure, a store that could not be reached, a code nobody
+    /// declared -- is said on the log, one line with the method and the
+    /// cause, and told in words of the server's own.
+    pub fn told(self) -> Self {
+        const TOLD: [&str; 12] = [
+            "unavailable",
+            "deadline_exceeded",
+            "resource_exhausted",
+            "invalid_argument",
+            "already_exists",
+            "failed_precondition",
+            "aborted",
+            "not_found",
+            "permission_denied",
+            "unauthenticated",
+            "unimplemented",
+            "canceled",
+        ];
+        if self.answer.is_none() && TOLD.contains(&self.code.as_str()) {
+            return self;
+        }
+        let code = if TOLD.contains(&self.code.as_str()) {
+            self.code.clone()
+        } else {
+            "internal".to_owned()
+        };
+        paydirt::log::say(&format!(
+            "level=ERROR msg=\"answered a failure in words of its own\" method={} code={} cause={:?}",
+            self.method.as_deref().unwrap_or("-"),
+            self.code,
+            self.message
+        ));
+        let words = self.answer.unwrap_or_else(|| FAILED.to_owned());
+        Fault {
+            code,
+            message: words,
+            field: None,
+            violations: Vec::new(),
+            answer: None,
+            method: self.method,
         }
     }
 }
+/// What a caller is told of a failure that is the server's: the cause is on
+/// its log.
+pub const FAILED: &str = "the server failed to answer this; it is on its log";
+/// What a caller is told when the store could not be reached.
+pub const UNREACHABLE: &str = "the server could not reach what it stores in; try again";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Scope {
     Internal,
@@ -226,6 +301,10 @@ pub struct Store {
     committed: Option<paydirt::watch::Event>,
     namer: Box<dyn naming::Namer>,
     db: Connection,
+    /// Where `db` was opened, to open it again once it is lost.
+    url: String,
+    /// The connection was found lost; the next transaction opens another.
+    lost: bool,
     session: Option<session::Session>,
     model: Model,
     policies: Policies,
@@ -254,6 +333,8 @@ impl Store {
             search: false,
             committed: None,
             db,
+            url: url.to_owned(),
+            lost: false,
             session: None,
             pending_reads: vec![],
             scope_rules: None,
@@ -384,6 +465,34 @@ impl Store {
         self.transaction_as(scope, None, f)
     }
     fn transaction_as<T>(
+        &mut self,
+        scope: &Scope,
+        frame: Option<&Frame>,
+        f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.recover()?;
+        let result = self.transaction_once(scope, frame, f);
+        self.note(result)
+    }
+    /// Opens the connection again if it was found lost, when no request
+    /// holds it. The store that could not be reached is told as one.
+    pub(crate) fn recover(&mut self) -> Result<()> {
+        if self.lost && self.session.is_none() {
+            self.db = Connection::open(&self.url)?;
+            self.lost = false;
+        }
+        Ok(())
+    }
+    /// Notes a fault that says the connection is lost.
+    pub(crate) fn note<T>(&mut self, result: Result<T>) -> Result<T> {
+        if let Err(f) = &result
+            && f.answer.as_deref() == Some(UNREACHABLE)
+        {
+            self.lost = true;
+        }
+        result
+    }
+    fn transaction_once<T>(
         &mut self,
         scope: &Scope,
         frame: Option<&Frame>,

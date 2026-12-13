@@ -8,5 +8,7 @@ description = "Isolated SQLite and in-process Connect RPCs for Payday applicatio
 [dependencies]
 paydirt-store = {path="../runtime",features=["sqlite"]}
 tempfile = "3"
+# What a test does to the fixture's database behind the store's back.
+diesel = { version = "=2.3.14", default-features = false, features = ["sqlite"] }
 chrono = "0.4"
 connectrpc = {version="=0.8.2",default-features=false,features=["json"]}
