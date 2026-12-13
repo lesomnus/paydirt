@@ -62,17 +62,27 @@ def check_run(path, names):
         raise ValueError(f"incomplete reference run, missing={missing} extra={extra} outcomes={incomplete}")
 
 
+STATUSES = ("verified", "tracked", "deferred", "not-applicable")
+
+
 def validate(row):
     case = row["go_test"]
     proof = row["evidence"]
     status = row["status"]
     issue = row["issue"]
-    if status not in ("verified", "tracked"):
+    reason = row["reason"]
+    if status not in STATUSES:
         raise ValueError(f"{case} has unknown status {status}")
     if status == "verified" and (issue != "-" or not proof):
         raise ValueError(f"{case} needs executable evidence")
-    if status == "tracked" and not re.fullmatch(r"[1-9][0-9]*", issue):
+    if status in ("tracked", "deferred") and not re.fullmatch(r"[1-9][0-9]*", issue):
         raise ValueError(f"{case} needs a follow-up issue")
+    if status in ("deferred", "not-applicable") and not reason.strip():
+        raise ValueError(f"{case} needs a reason it is {status}")
+    if status == "not-applicable" and (issue != "-" or proof):
+        raise ValueError(f"{case} is not-applicable, so has no evidence and no follow-up issue")
+    if "\t" in reason or "\n" in reason:
+        raise ValueError(f"{case} has a reason that is not one line")
     if bool(proof) != bool(row["environment"]):
         raise ValueError(f"{case} must pair its evidence with an environment")
     if not proof:
@@ -95,6 +105,8 @@ def main():
     expected = inventory(args.checkout)
     with (ROOT / "docs/reference-tests.tsv").open(newline="") as table:
         rows = list(csv.DictReader(table, delimiter="\t"))
+    if any(None in r or None in r.values() for r in rows):
+        raise ValueError("every ledger row has the eight columns")
     actual = {r["go_test"]: (r["file"], r["line"]) for r in rows}
     if len(actual) != len(rows):
         raise ValueError("duplicate ledger entries")
@@ -107,7 +119,8 @@ def main():
         validate(row)
     if args.go_json:
         check_run(args.go_json, set(actual))
-    print(f"{len(rows)} Go cases: {dict(Counter(r['status'] for r in rows))}")
+    counts = Counter(r["status"] for r in rows)
+    print(f"{len(rows)} Go cases: {dict((s, counts[s]) for s in STATUSES)}")
     if args.go_json:
         print(f"All {len(rows)} Go cases ran and passed.")
 

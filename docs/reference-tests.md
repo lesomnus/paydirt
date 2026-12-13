@@ -2,7 +2,16 @@
 
 [reference-tests.tsv](reference-tests.tsv) lists every top-level test in the Go reference app’s cmd package. The baseline is [Payday at 35f81e3](https://github.com/lesomnus/payday/tree/35f81e3c4dc63605541849c49d6e547b869d87a5/internal/apptest/cmd). Each Go case is identified by name and its original file and line. Subtests remain part of their parent.
 
-A verified row identifies a Rust-side fixture exercising the corresponding observable behavior. The environment column distinguishes direct store assertions, native Connect, CLI processes, and browser dRPC with SQLite on OPFS in a separate Worker. `opensearch` in it names a running OpenSearch: `native/opensearch` is the adapter alone, and `connect/sqlite+opensearch` is the generated application's whole served stack. An evidence link in a tracked row identifies existing partial coverage. The linked issue owns the remaining assertion or implementation. The ledger counts cases, so a single Rust fixture may provide evidence for several rows. It does not count individual Go and Rust assertions or statements.
+A verified row identifies a Rust-side fixture exercising the corresponding observable behavior. The environment column distinguishes direct store assertions, native Connect, CLI processes, and browser dRPC with SQLite on OPFS in a separate Worker. `opensearch` in it names a running OpenSearch: `native/opensearch` is the adapter alone, and `connect/sqlite+opensearch` is the generated application's whole served stack. An evidence link in a tracked row identifies existing partial coverage. The linked issue owns the remaining assertion or implementation.
+
+A row has one of four statuses:
+
+- `verified`: a Rust fixture holds the case. If only the case's contract half is ported, the reason column says what was left out and why.
+- `tracked`: the linked issue owns what remains.
+- `deferred`: the owner has put the case's area off. The row keeps its issue, and the reason says what was decided and when.
+- `not-applicable`: the case pins a Go detail and not the contract, so it is not ported. Such details are a Go API, call or statement counts, generator internals and machinery payday removes. The row has no evidence and no issue, and the reason, one line, says which detail it pins.
+
+The verifier refuses a `deferred` or `not-applicable` row without a reason. It counts each status separately. The ledger counts cases, so a single Rust fixture may provide evidence for several rows. It does not count individual Go and Rust assertions or statements.
 
 The reference workflow runs the original Go tests, including their PostgreSQL, SpiceDB and OpenSearch cases, and validates that every named case passed. Payday's wrapper scripts start SpiceDB and OpenSearch on a reachable Docker engine and remove them afterwards. Independently, the check and cli workflows exercise the Rust store, generated external application and Chromium. Both start OpenSearch with Payday's wrapper at the pinned commit, for the adapter's own cases and the generated application's. To reproduce from a clean pinned Go checkout with a disposable UTF-8 PostgreSQL database and a Docker engine:
 

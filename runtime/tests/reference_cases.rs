@@ -2253,3 +2253,6 @@ mod contract;
 
 #[path = "reference_cases/named.rs"]
 mod named;
+
+#[path = "reference_cases/times.rs"]
+mod times;
