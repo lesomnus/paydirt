@@ -280,7 +280,7 @@ impl Transaction<'_> {
                     report.held.push(entry.id);
                     continue;
                 }
-                if ["value", "patch"]
+                if crate::audit_content::CONTENTS
                     .iter()
                     .any(|k| row[k].as_str().is_some_and(|s| !s.is_empty()))
                 {
@@ -531,11 +531,19 @@ impl Transaction<'_> {
         );
         let body = if blank {
             let empty = q.param(Bind::Bytes(vec![]), self.db.dialect());
-            let fields: Vec<_> = ["patch", "value"]
+            let mut fields: Vec<_> = ["patch", "value"]
                 .iter()
                 .filter_map(|n| entity.field(n).ok())
                 .map(|f| format!("{}={empty}", quote(&f.column())))
                 .collect();
+            // What a line said why is somebody's words: NULL again, as a line
+            // that said nothing.
+            fields.extend(
+                entity
+                    .field("reason")
+                    .ok()
+                    .map(|f| format!("{}=NULL", quote(&f.column()))),
+            );
             format!("UPDATE {} SET {}", quote(&entity.table()), fields.join(","))
         } else {
             format!("DELETE FROM {}", quote(&entity.table()))
@@ -967,8 +975,9 @@ fn run_pass(
         }
         let blank = !held
             && (shared_departure || forget && !subjects.is_empty())
-            && ["patch", "value", "sealed"]
+            && crate::audit_content::CONTENTS
                 .iter()
+                .chain(&["sealed"])
                 .any(|k| row[k].as_str().is_some_and(|s| !s.is_empty()));
         if blank {
             *counts
@@ -986,6 +995,9 @@ fn run_pass(
                 if row.get(key).is_some() {
                     row[key] = json!("")
                 }
+            }
+            if let Some(row) = row.as_object_mut() {
+                row.remove("reason");
             }
         }
         let transfer = filing

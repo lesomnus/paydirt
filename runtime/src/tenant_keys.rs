@@ -152,7 +152,7 @@ impl TenantKeys {
         if row.contains_key("sealed") {
             return Ok(doc);
         }
-        let contents: Map<_, _> = ["patch", "value"]
+        let contents: Map<_, _> = crate::audit_content::CONTENTS
             .into_iter()
             .filter_map(|k| row.remove(k).map(|v| (k.to_string(), v)))
             .collect();
@@ -227,7 +227,7 @@ impl TenantKeys {
             .ok_or_else(|| bad("invalid archive record"))?;
         row.remove("sealed");
         for (name, value) in values {
-            if !matches!(name.as_str(), "value" | "patch") || row.contains_key(&name) {
+            if !crate::audit_content::CONTENTS.contains(&name.as_str()) || row.contains_key(&name) {
                 return Err(bad("unexpected sealed archive member"));
             }
             row.insert(name, value);

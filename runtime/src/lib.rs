@@ -419,6 +419,7 @@ impl Store {
                 scope,
                 frame,
                 failed: None,
+                reason: None,
             };
             let result = f(&mut tx);
             if let Some(err) = tx.failed {
@@ -467,6 +468,8 @@ pub struct Transaction<'a> {
     scope: &'a Scope,
     frame: Option<&'a Frame>,
     failed: Option<Fault>,
+    /// Why this transaction's writes are made: on every line of the trail it writes.
+    reason: Option<String>,
 }
 impl Policy {
     fn past_write(&self, method: &str) -> bool {

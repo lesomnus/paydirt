@@ -43,6 +43,14 @@ try{
  for(let i=0;i<120;i++){try{await fetch("http://"+address);break}catch{await delay(50)}}
  const ok=async(r,n)=>{assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).value,n)};
  const denied=async(r,code)=>assert.equal((await r.json()).code,code);
+ // payday's Sessions.Handler: a cookie naming a session this server no longer has is refused and
+ // cleared with the attributes it was set with; a live session refused for anything else keeps it.
+ const cleared="__Host-pd_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+ const clears=(r,why)=>assert.deepEqual(r.headers.getSetCookie(),[cleared],why);
+ const keeps=(r,why)=>assert.deepEqual(r.headers.getSetCookie(),[],why);
+ const files=(method,headers={},body)=>fetch("http://"+address+"/assets/",{method,headers:{"content-type":"application/octet-stream",...headers},body});
+ const envelope=v=>{const b=Buffer.from(JSON.stringify(v)),e=Buffer.alloc(5+b.length);e.writeUInt32BE(b.length,1);b.copy(e,5);return e};
+ const watch=headers=>fetch("http://"+address+"/app.RobotService/Watch",{method:"POST",headers:{"content-type":"application/connect+json","connect-protocol-version":"1",...headers},body:envelope({})});
  await ok(await call("Who",jwt()),2);
  // The signed credential must resolve consistently when independent requests overlap.
  const concurrentToken=jwt();
@@ -62,12 +70,16 @@ try{
  const cookie=login.headers.get("set-cookie");for(const a of ["__Host-pd_session=","Secure","HttpOnly","Path=/"])assert(cookie.includes(a));
  const session={cookie:cookie.split(";")[0],"payday-identity":"oidc:user"};
  await ok(await call("Who",null,session),2);
- await denied(await call("Who",null,{...session,"payday-identity":"other"}),"unauthenticated");
- const exit=await call("Logout",null,session);assert.match(exit.headers.get("set-cookie"),/Max-Age=0/);
- await denied(await call("Who",null,session),"unauthenticated");
+ const uploaded=await files("POST",{cookie:session.cookie},"x");assert.equal(uploaded.status,201,await uploaded.text());keeps(uploaded);
+ const other=await call("Who",null,{...session,"payday-identity":"other"});keeps(other,"a live session was cleared for a page it is not the session of");await denied(other,"unauthenticated");
+ const twice=await call("Who",null,{cookie:session.cookie+"; "+session.cookie});keeps(twice,"two cookies of the name are not this server's to clear");await denied(twice,"unauthenticated");
+ const exit=await call("Logout",null,session);assert.deepEqual(exit.headers.getSetCookie(),[cleared]);
+ const gone=await call("Who",null,session);clears(gone,"the browser was left carrying a key nothing holds");await denied(gone,"unauthenticated");
+ const goneFile=await files("POST",{cookie:session.cookie},"x");assert.equal(goneFile.status,401,await goneFile.clone().text());clears(goneFile,"a file request left the dead key in place");await denied(goneFile,"unauthenticated");
+ const goneStream=await watch(session);clears(goneStream,"a stream's opening refusal left the dead key in place");assert.match(await goneStream.text(),/unauthenticated/);
  const short=await call("Login",jwt(),{},{value:1});await delay(1100);
- await denied(await call("Who",null,{cookie:short.headers.get("set-cookie").split(";")[0]}),"unauthenticated");
- const sdk=await viteServer({server:{port:0,host:"127.0.0.1",proxy:{"/app.":{target:"http://"+address}}},logLevel:"error"});
+ const expired=await call("Who",null,{cookie:short.headers.get("set-cookie").split(";")[0]});clears(expired,"an expired session's cookie was kept");await denied(expired,"unauthenticated");
+ const sdk=await viteServer({server:{port:0,host:"127.0.0.1",proxy:{"/app.":{target:"http://"+address},"/assets":{target:"http://"+address}}},logLevel:"error"});
  let browser;
  try{
    await sdk.listen();browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -85,10 +97,27 @@ try{
      await request("Logout");return [ok,mismatch,visible,await status("oidc:user")];
    },{token:jwt(),bytes});
    assert.deepEqual(results,[2,16,"",16]);
+   // A browser's own jar, signed out from somewhere else: the answer to the next call, file request or
+   // stream drops the cookie, and nothing in the page ever named it.
+   const jar=async()=>(await page.context().cookies()).filter(c=>c.name==="__Host-pd_session");
+   for(const [what,status] of [["call",401],["file",401],["stream",200]]){
+     await page.evaluate(async token=>{const r=await fetch("/app.RobotService/Login",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:'{"value":30}'});if(!r.ok)throw Error(await r.text())},jwt());
+     const [held]=await jar();assert(held,what+": the sign-in set no cookie");
+     const out=await call("Logout",null,{cookie:held.name+"="+held.value});assert.equal(out.status,200);
+     assert.equal((await jar()).length,1,what+": the browser lost the cookie before it was told to");
+     const got=await page.evaluate(async({what,body})=>{
+       const r=what==="call"?await fetch("/app.RobotService/Who",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})
+         :what==="file"?await fetch("/assets/",{method:"POST",headers:{"content-type":"application/octet-stream"},body:"x"})
+         :await fetch("/app.RobotService/Watch",{method:"POST",headers:{"content-type":"application/connect+json"},body:new Uint8Array(body)});
+       await r.arrayBuffer();return r.status;
+     },{what,body:Array.from(envelope({}))});
+     assert.equal(got,status,what);
+     assert.deepEqual(await jar(),[],what+": the browser was told to drop it");
+   }
  }finally{await browser?.close();await sdk.close()}
  const stale=await call("Login",jwt());const proof=stale.headers.get("set-cookie").split(";")[0];
  execFileSync(process.env.GENERATED_APP,["app.Holder","Erase",JSON.stringify({id:device.toString("base64")})],{env,cwd:tmp});
  const missingHolder=await call("Who",null,{cookie:proof});
- assert.equal(missingHolder.status,401);await denied(missingHolder,"unauthenticated");
+ assert.equal(missingHolder.status,401);keeps(missingHolder,"a live session was cleared for naming nobody");await denied(missingHolder,"unauthenticated");
  console.log("Verified OIDC audience, expiry, rotated keys, remote grants and browser cookie sessions end to end.");
 }finally{if(child){const ended=new Promise(r=>child.once("exit",r));child.kill();await ended}await stop(provider);await rm(tmp,{recursive:true,force:true})}

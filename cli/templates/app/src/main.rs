@@ -180,12 +180,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let [command, entity, request]=args.as_slice() && command=="trail-record" {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Record { action: String, ids: Vec<String>, #[serde(default)] erased:bool }
+        struct Record { action: String, ids: Vec<String>, #[serde(default)] erased:bool, #[serde(default)] reason:String }
         let req:Record=serde_json::from_str(request)?;
         let ids=req.ids.iter().map(|v|paydirt::parse_id(v).ok_or("invalid row UUID")).collect::<Result<Vec<_>,_>>()?;
         let mut store=open(&url,names_engine()?)?;
         let archive=paydirt_store::archive_files::Archive::verification_from_environment()?;
-        println!("{}",store.transaction(&paydirt_store::Scope::Internal,|tx|tx.record_objects_with_archive(entity,&ids,&req.action,req.erased,archive.as_ref()))?);
+        println!("{}",store.transaction(&paydirt_store::Scope::Internal,|tx|{tx.because(&req.reason)?;tx.record_objects_with_archive(entity,&ids,&req.action,req.erased,archive.as_ref())})?);
         return Ok(());
     }
     if let [command, entity]=args.as_slice() && command=="trail-scan" {

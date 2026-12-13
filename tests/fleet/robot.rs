@@ -42,6 +42,24 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
         }
         Response::ok(page)
     }
+    /// payday's `explaining` layer (`reason_test.go`): one that knows why a
+    /// write is made says it over what the caller said, and with nothing takes
+    /// out what the caller said. Asked for by a header, so that one served
+    /// stack is both.
+    async fn patch(
+        &self,
+        next: &N,
+        mut ctx: RequestContext,
+        request: ServiceRequest<'_, RobotPatchRequest>,
+    ) -> ServiceResult<Robot> {
+        if let Some(say) = ctx.headers().get("x-because").cloned() {
+            let say = say
+                .to_str()
+                .map_err(|_| ConnectError::invalid_argument("x-because: not text"))?;
+            self.0.0.because(&mut ctx, say).await?;
+        }
+        Response::ok(next.patch_owned(&ctx, request.to_owned_message()).await?)
+    }
     async fn reveal(
         &self,
         _: &N,

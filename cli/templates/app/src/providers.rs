@@ -40,20 +40,8 @@ impl Providers {
             && let Some(sessions) = &self.sessions
             && let Some(key) = cookie(ctx)?
         {
-            let expected = ctx
-                .headers()
-                .get_all("payday-identity")
-                .iter()
-                .map(|h| {
-                    h.to_str()
-                        .map_err(|_| ConnectError::unauthenticated("invalid expected identity"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let session = sessions.read(key, expected).map_err(super::error)?;
-            let e: Evidence = serde_json::from_str(&session.principal)
-                .map_err(|_| ConnectError::internal("invalid stored session"))?;
-            e.live()?;
-            return Ok(Some(e));
+            // A session this server no longer has is refused with its cookie cleared.
+            return paydirt_server::authentication::session(sessions, COOKIE, ctx, key).map(Some);
         }
         self.verifier.resolve(ctx).await
     }
@@ -142,9 +130,7 @@ impl Database {
         {
             s.revoke(key)
         }
-        Ok(format!(
-            "{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
-        ))
+        Ok(paydirt_server::authentication::cleared(COOKIE))
     }
     pub fn evidence<'a>(&self, ctx: &'a RequestContext) -> Option<&'a Evidence> {
         ctx.extensions().get::<Verified>().map(|v| &v.0)

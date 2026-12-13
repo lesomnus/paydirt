@@ -2244,3 +2244,6 @@ mod history;
 
 #[path = "reference_cases/search.rs"]
 mod search;
+
+#[path = "reference_cases/reason.rs"]
+mod reason;

@@ -433,7 +433,9 @@ pub fn generate(work: &Path) -> Result<()> {
                 &call_types.response.ok_or("missing access output")?,
                 "crate::proto",
             );
-            let download = method["policy"].get("download").is_some();
+            // The downloads are the methods `trail.json` names, which the gate
+            // reads itself: payday's method options declare none.
+            let download = false;
             let request = if method["client_stream"] == true {
                 "Ok(serde_json::Value::Null)".into()
             } else {

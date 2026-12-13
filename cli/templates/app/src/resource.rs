@@ -103,7 +103,7 @@ impl ResourceService for Resources {
                         let ty=image["@type"].as_str().and_then(|v|v.rsplit('/').next()).ok_or_else(||ConnectError::internal("resource type missing"))?;
                         if !OPTIONS.entities.contains(ty){allowed=false;break}
                         let policy=&POLICIES_BY_NAME[ty].methods["Get"]["policy"];
-                        if policy.get("download").is_some(){allowed=false;break}
+                        if crate::transport::access::OPTIONS.downloads.contains(&format!("/{ty}Service/Get")){allowed=false;break}
                         let mut read=match db.authorize_cost(ctx.clone(),ty,"Get",false,policy.get("direct").is_some(),false,0).await{
                             Ok(c)=>c,Err(e) if matches!(e.code,ErrorCode::PermissionDenied|ErrorCode::NotFound|ErrorCode::Unimplemented)=>{allowed=false;break},Err(e)=>Err(e)?
                         };
