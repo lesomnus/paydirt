@@ -254,14 +254,78 @@ impl Transaction<'_> {
         }
         Ok(fields)
     }
+    /// Refuses, before any scope is asked or any row is read, a reference that
+    /// could name no row whatever the database holds: no key, a key `e` does
+    /// not have, or a value that is not one, at the reference itself or at
+    /// any row its name goes through. The refusal is InvalidArgument at the
+    /// field path of the value, `at` being where the reference is in the
+    /// request.
+    pub(crate) fn check_reference(&self, e: &Entity, key: &Value, at: &str) -> Result<()> {
+        let join = |a: &str, b: &str| {
+            if a.is_empty() {
+                b.to_owned()
+            } else {
+                format!("{a}.{b}")
+            }
+        };
+        let parts = self
+            .key_parts(e, key)
+            .map_err(|f| Fault::field(at, &f.message))?;
+        // key_parts has found the one key the reference is by.
+        let name = key.as_object().and_then(|o| o.keys().next()).unwrap();
+        let base = join(at, name);
+        for (f, v) in parts {
+            let path = if *name == f.json {
+                base.clone()
+            } else {
+                join(&base, &f.json)
+            };
+            let checked = if is_alias(f) {
+                v.as_str()
+                    .ok_or_else(|| Fault::invalid("expected alias"))
+                    .and_then(crate::naming::parse)
+                    .map(drop)
+            } else if !f.target.is_empty() {
+                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
+                self.check_reference(target, v, &path)
+            } else {
+                value::bind(f, v).map(drop)
+            };
+            checked.map_err(|err| match err.field {
+                Some(_) => err,
+                None => Fault::field(&path, &err.message),
+            })?;
+        }
+        Ok(())
+    }
     pub(crate) fn lookup(&mut self, e: &Entity, key: &Value, lock: bool) -> Result<Value> {
+        self.lookup_at(e, key, lock, "")
+    }
+    /// The row `key` names, read with the wall: by its key, or by a name,
+    /// each row the name goes through read with the wall of its own entity
+    /// in this same call. A name through a row the caller cannot see names
+    /// no row, and is answered as one nobody has. `at` is where `key` is in
+    /// the request ([Transaction::check_reference]).
+    pub(crate) fn lookup_at(
+        &mut self,
+        e: &Entity,
+        key: &Value,
+        lock: bool,
+        at: &str,
+    ) -> Result<Value> {
+        self.check_reference(e, key, at)?;
         let mut q = Query::new("");
         let mut where_ = self.wall(e, &mut q)?;
         for (f, v) in self.key_parts(e, key)? {
-            let b = if f.name == "alias" && f.number == 4 && f.kind == "STRING" {
+            let b = if is_alias(f) {
                 Bind::Text(crate::naming::parse(
                     v.as_str().ok_or_else(|| Fault::invalid("expected alias"))?,
                 )?)
+            } else if !f.target.is_empty() {
+                match self.resolved(f, v) {
+                    Err(err) if err.code == "not_found" => return Err(Fault::no_row(&e.name)),
+                    b => b?,
+                }
             } else {
                 self.resolved(f, v)?
             };
@@ -284,7 +348,7 @@ impl Transaction<'_> {
             .rows(q)?
             .into_iter()
             .next()
-            .ok_or_else(Fault::missing)?;
+            .ok_or_else(|| Fault::no_row(&e.name))?;
         self.decode_row(e, &row)
     }
     /// Refuses, before anything is read, a select that names what the entity
@@ -643,6 +707,15 @@ impl Transaction<'_> {
             req["alias"] = json!(crate::naming::parse(given)?);
         }
         let req = &req;
+        // A request that names no version and does not force one is refused
+        // before the row is looked for: whatever it names, it is answered for
+        // this.
+        for f in e.fields.iter().filter(|f| f.version && f.is_column()) {
+            let force = req[format!("{}Force", f.json)].as_bool().unwrap_or(false);
+            if force == req.get(&f.json).is_some() {
+                return Err(Fault::invalid("provide one version or force"));
+            }
+        }
         // Read under the row's lock: `FOR UPDATE` on PostgreSQL, and on SQLite
         // the write transaction, which is begun IMMEDIATE and so is the only
         // one. The version this write stamps is decided from what this read
@@ -650,7 +723,7 @@ impl Transaction<'_> {
         // for. Without the lock it would read the row as it was, wait only at
         // its UPDATE, and stamp a version earlier than the one it overwrites
         // (runtime/tests/reference_cases/times.rs).
-        let row = self.lookup(e, &req["ref"], true)?;
+        let row = self.lookup_at(e, &req["ref"], true, "ref")?;
         let mut q = Query::new("");
         let mut sets = Vec::new();
         for f in &e.fields {
@@ -669,12 +742,7 @@ impl Transaction<'_> {
                 continue;
             }
             let text = if f.version {
-                let force = req[format!("{}Force", f.json)].as_bool().unwrap_or(false);
-                let token = req.get(&f.json);
-                if force == token.is_some() {
-                    return Err(Fault::invalid("provide one version or force"));
-                }
-                if let Some(t) = token
+                if let Some(t) = req.get(&f.json)
                     && value::bind(f, t)?.as_text() != value::bind(f, &row[&f.json])?.as_text()
                 {
                     return Err(Fault::precondition("a test in the patch did not hold"));
@@ -741,7 +809,7 @@ impl Transaction<'_> {
         self.image(e, updated, &Value::Null)
     }
     pub(crate) fn erase(&mut self, e: &Entity, reference: &Value) -> Result<Value> {
-        let row = match self.lookup(e, reference, true) {
+        let row = match self.lookup_at(e, reference, true, "") {
             Ok(row) => row,
             Err(e) if e.code == "not_found" => return Ok(json!({"erased":false})),
             Err(e) => return Err(e),
@@ -865,7 +933,7 @@ impl Transaction<'_> {
             "List" => self.list(e, req),
             "Get" => {
                 self.selection(e, &req["select"])?;
-                let row = self.lookup(e, &req["ref"], false)?;
+                let row = self.lookup_at(e, &req["ref"], false, "ref")?;
                 self.image(e, row, &req["select"])
             }
             "Patch" => self.patch(e, req, "Patch"),
@@ -883,4 +951,9 @@ impl Bind {
             None
         }
     }
+}
+/// Whether `f` is an entity's name (`alias` at field 4), which is kept in its
+/// normal form.
+fn is_alias(f: &Field) -> bool {
+    f.name == "alias" && f.number == 4 && f.kind == "STRING"
 }
