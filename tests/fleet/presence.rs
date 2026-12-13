@@ -64,6 +64,8 @@ pub fn install(db: Database) -> Database {
                 until,
                 active: Arc::new(move || !std::path::Path::new(&path).exists()),
             },
+            delegated: false,
+            covers: None,
         })
     })
 }

@@ -58,6 +58,19 @@ pub struct Person {
     pub methods: Option<Vec<String>>,
     pub authentication: Authentication,
     pub lease: Lease,
+    /// The agent calls by a delegation this verifier checked -- issued to it,
+    /// by this person, method by method, with an end and a revocation -- and
+    /// has no authority of its own. The person alone is then asked: the
+    /// agent's roles, tenants and sets are not, and only the credential's own
+    /// grant still narrows the call. What bounds the agent instead is
+    /// `covers`. Left false, both parties are asked.
+    pub delegated: bool,
+    /// The methods the delegation covers, by the names the transport knows
+    /// them by (patterns as a role names them). A delegated call is held to it
+    /// for every method decided for it: the one dispatched, and each read a
+    /// `ResourceService` Watch or Search makes under a type's Get or List.
+    /// `None` covers nothing. Not asked of a call that is not delegated.
+    pub covers: Option<Vec<String>>,
 }
 pub type Verify = dyn Fn(Claim<'_>) -> Result<Person, ConnectError> + Send + Sync;
 #[derive(Clone)]
@@ -137,14 +150,6 @@ impl Database {
         {
             return Err(denied());
         }
-        if let Some(policy) = &self.policy
-            && !device
-                .name
-                .as_deref()
-                .is_some_and(|n| policy.pin().1.allows(n, method))
-        {
-            return Err(denied());
-        }
         let who = self.presence.as_ref().ok_or_else(denied)?(Claim {
             caller: &device.frame,
             authentication: &auth,
@@ -161,6 +166,24 @@ impl Database {
         {
             return Err(denied());
         }
+        if who.delegated {
+            if !who
+                .covers
+                .as_ref()
+                .is_some_and(|v| v.iter().any(|m| paydirt::tenant::covers(m, method)))
+            {
+                return Err(ConnectError::permission_denied(format!(
+                    "{method}: a delegation is held to the methods it covers, and this one does not cover that"
+                )));
+            }
+        } else if let Some(policy) = &self.policy
+            && !device
+                .name
+                .as_deref()
+                .is_some_and(|n| policy.pin().1.allows(n, method))
+        {
+            return Err(denied());
+        }
         if who
             .methods
             .as_ref()
@@ -170,35 +193,66 @@ impl Database {
         }
         who.lease.check()?;
         let mut frame = who.frame;
-        let tenants = device
-            .frame
-            .tenants
-            .as_deref()
-            .unwrap_or(std::slice::from_ref(&device.frame.tenant));
-        if !tenants.contains(&frame.tenant) {
-            return Err(denied());
-        }
-        frame.tenants = Some(
-            frame
+        if who.delegated {
+            // The credential's grant, and not what the agent holds: from the
+            // provider that verified it, or a static token's own lists.
+            #[allow(unused_mut)]
+            let (mut tenants, mut sets) = (device.frame.tenants.clone(), device.frame.sets.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(e) = self.evidence(ctx) {
+                (tenants, sets) = (e.tenants.clone(), e.sets.clone());
+            }
+            if let Some(tenants) = tenants {
+                if !tenants.contains(&frame.tenant) {
+                    return Err(denied());
+                }
+                frame.tenants = Some(
+                    frame
+                        .tenants
+                        .take()
+                        .unwrap_or_else(|| vec![frame.tenant.clone()])
+                        .into_iter()
+                        .filter(|t| tenants.contains(t))
+                        .collect(),
+                );
+            }
+            if let Some(granted) = sets {
+                frame.sets = Some(match frame.sets.take() {
+                    Some(own) => own.into_iter().filter(|s| granted.contains(s)).collect(),
+                    None => granted,
+                });
+            }
+        } else {
+            let tenants = device
+                .frame
                 .tenants
-                .take()
-                .unwrap_or_else(|| vec![frame.tenant.clone()])
-                .into_iter()
-                .filter(|t| tenants.contains(t))
-                .collect(),
-        );
-        if let Some(device_sets) = device.frame.sets {
-            frame.sets = Some(
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(&device.frame.tenant));
+            if !tenants.contains(&frame.tenant) {
+                return Err(denied());
+            }
+            frame.tenants = Some(
                 frame
-                    .sets
+                    .tenants
                     .take()
-                    .map(|sets| {
-                        sets.into_iter()
-                            .filter(|s| device_sets.contains(s))
-                            .collect()
-                    })
-                    .unwrap_or(device_sets),
-            )
+                    .unwrap_or_else(|| vec![frame.tenant.clone()])
+                    .into_iter()
+                    .filter(|t| tenants.contains(t))
+                    .collect(),
+            );
+            if let Some(device_sets) = device.frame.sets {
+                frame.sets = Some(
+                    frame
+                        .sets
+                        .take()
+                        .map(|sets| {
+                            sets.into_iter()
+                                .filter(|s| device_sets.contains(s))
+                                .collect()
+                        })
+                        .unwrap_or(device_sets),
+                )
+            }
         }
         frame.presence = presence.map(str::to_owned);
         frame.caller = device.frame.actor;
