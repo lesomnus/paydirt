@@ -60,6 +60,27 @@ fn content_by<'de, D: serde::Deserializer<'de>>(
         })
         .collect()
 }
+/// How long, in bytes, a reason may be (payday's `audit.MaxReason`): a
+/// sentence, in any language, and not a document.
+pub const MAX_REASON: usize = 1 << 10;
+/// What a line of the trail says about what it happened to, as protojson names
+/// its columns: what a tenant's key seals and what forgetting a subject blanks.
+/// The rest of a line is the record that something happened. `reason` is one
+/// of them because it is somebody's words and may name anybody.
+pub(crate) const CONTENTS: [&str; 3] = ["value", "patch", "reason"];
+/// Why the writes about to happen are made, for every line of the trail they
+/// write (payday's `audit.Because`): trimmed, and none when nothing is left. A
+/// reason longer than [`MAX_REASON`] is refused where it enters, never cut.
+pub fn because(reason: &str) -> Result<Option<String>> {
+    let v = reason.trim();
+    if v.len() > MAX_REASON {
+        return Err(Fault::invalid(format!(
+            "a reason is {} bytes, and a line of the trail keeps {MAX_REASON} at most",
+            v.len()
+        )));
+    }
+    Ok((!v.is_empty()).then(|| v.to_owned()))
+}
 pub struct Write<'a> {
     pub entity: &'a str,
     pub method: &'a str,

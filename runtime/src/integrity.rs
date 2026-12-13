@@ -939,6 +939,9 @@ impl Transaction<'_> {
             };
             let mut line = json!({"tenantId":tenant,"objectId":value::encoded(&object),"action":action,"domain":domain,
                 "actorTenantId":value::encoded(&[0;16]),"actorId":value::encoded(&[0;16]),"traceId":value::encoded(&[0;16])});
+            if let Some(why) = self.reason_for_trail()? {
+                line["reason"] = json!(why);
+            }
             self.sign_write(entity, row.as_ref(), &mut line)?;
             self.insert(&audit, &line)?;
         }
