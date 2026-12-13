@@ -2250,3 +2250,6 @@ mod reason;
 
 #[path = "reference_cases/contract.rs"]
 mod contract;
+
+#[path = "reference_cases/named.rs"]
+mod named;
