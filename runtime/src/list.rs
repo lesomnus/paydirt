@@ -115,6 +115,7 @@ impl Transaction<'_> {
         if spec.is_null() {
             return Err(Fault::unsupported("list is not declared"));
         }
+        self.selection(e, &req["select"])?;
         let mut q = Query::new("");
         let mut clauses = self.wall(e, &mut q)?;
         if let Some(fs) = req["filters"].as_array().filter(|fs| !fs.is_empty()) {
