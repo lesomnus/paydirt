@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
-          ref: 35f81e3c4dc63605541849c49d6e547b869d87a5
+          ref: 7eeb8aaf478f32f7f6886a00596e90e48dd586da
           path: upstream-go
       - uses: actions/setup-go@v5
         with:

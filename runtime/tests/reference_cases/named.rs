@@ -53,33 +53,90 @@ fn assign(kind: &str, field: &str, value: Value) -> Value {
     }]}})
 }
 
-// payday's named_test.go: a name whose path goes through a tenant the caller
-// cannot see names no row, and every verb that takes the reference answers it
-// as a name nobody has in the caller's own tenant -- the same code, field and
-// words, or the same Erase -- and the row behind the wall is not touched. A
-// List's filter by `ref` takes the name as a Get does.
+/// The stores a name through another tenant is tried on, each on `url`:
+/// what each does about a write -- keep the trail, record the resource
+/// stream, ask an admission policy -- comes after the row is found, and every
+/// one answers alike. The admission policy counts what it is asked.
+fn named_through_stores(
+    f: &Fixture,
+    url: &str,
+    asked: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> Vec<(&'static str, Store)> {
+    let asked = asked.clone();
+    vec![
+        (
+            "the walled store, keeping the trail",
+            f.open(url, &f.policies, false),
+        ),
+        (
+            "and recording the resource stream",
+            f.open(url, &f.policies, false)
+                .with_resources(
+                    paydirt_store::resource::Options {
+                        entities: ["app.Robot".into(), "app.Holder".into()].into(),
+                        previous: true,
+                    },
+                    &f.descriptors,
+                    &f.schema,
+                )
+                .unwrap(),
+        ),
+        (
+            "with an admission policy",
+            f.open(url, &f.policies, false)
+                .with_admission(
+                    &f.schema,
+                    paydirt_store::admission::Options {
+                        entities: vec!["app.Robot".into(), "app.Holder".into()],
+                        ..Default::default()
+                    },
+                    move |_| {
+                        asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
+                .unwrap(),
+        ),
+    ]
+}
+
+// payday's named_test.go:104: a name whose path goes through a tenant the
+// caller cannot see names no row, and every verb that takes the reference
+// answers it as a name nobody has in the caller's own tenant -- the same code,
+// field and words, or the same Erase -- and the row behind the wall is not
+// touched. A List's filter by `ref` takes the name as a Get does. The name is
+// resolved in the call's own path, every row it goes through read with the
+// wall, before the row is read: so on every store, whatever it does about a
+// write, which comes after -- nothing is recorded, and no admission policy is
+// asked. What a name nobody has is answered is `<E> not found`.
 #[test]
 fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     backends(|f, url, _| {
-        let mut db = f.open(url, &f.policies, false);
-        let (t, other) = world(&mut db);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut setup = f.open(url, &f.policies, false);
+        let (t, other) = world(&mut setup);
         let who = frame(t, paydirt::mint(2), &[t], "");
-        let robot = db
+        let robot = setup
             .operator(call(
                 "Robot",
                 "Add",
                 json!({"tenant":owner(other),"alias":"x"}),
             ))
             .unwrap();
-        let holder = db
+        let holder = setup
             .operator(call(
                 "Holder",
                 "Add",
                 json!({"tenant":owner(other),"alias":"x"}),
             ))
             .unwrap();
+        let trail = table_rows(&mut setup, "app.Audit").len();
         type Verb = (&'static str, &'static str, fn(Value) -> Value);
-        let verbs: [Verb; 11] = [
+        let verbs: [Verb; 12] = [
             ("Robot", "Get", |r| json!({"ref":r})),
             (
                 "Robot",
@@ -92,6 +149,12 @@ fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
                 "Apply",
                 |r| json!({"ref":r,"patch":assign("Robot","keeper",json!({"s":"k"}))}),
             ),
+            ("Robot", "Apply", |r| {
+                json!({"ref":r,"patch":{"messageType":"app.Robot","delta":{"entries":[{
+                    "targets":{"selectors":[{"key":{"field":{"name":"alias"}}}]},
+                    "test":{"value":{"s":"x"}},
+                }]}}})
+            }),
             ("Robot", "Erase", |r| r),
             ("Robot", "List", |r| json!({"filters":[{"ref":r}]})),
             ("Holder", "Get", |r| json!({"ref":r})),
@@ -110,45 +173,75 @@ fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
         ];
         let names = names_through(t, other, "x");
         let nobody = &names.iter().find(|(n, _)| *n == NOBODY_HERE).unwrap().1;
-        for (kind, method, request) in verbs {
+        for (stack, mut db) in named_through_stores(f, url, &asked) {
+            for (kind, method, request) in verbs {
+                let want = whole(invoke(
+                    &mut db,
+                    &who,
+                    call(kind, method, request(nobody.clone())),
+                ));
+                for (name, r) in &names {
+                    let got = whole(invoke(
+                        &mut db,
+                        &who,
+                        call(kind, method, request(r.clone())),
+                    ));
+                    assert_eq!(
+                        got, want,
+                        "{stack}: {kind}.{method}: {name}, answered otherwise than {NOBODY_HERE}"
+                    );
+                }
+            }
             let want = whole(invoke(
                 &mut db,
                 &who,
-                call(kind, method, request(nobody.clone())),
+                call(
+                    "Robot",
+                    "Patch",
+                    json!({"ref":nobody,"dateUpdatedForce":true,"keeper":"k"}),
+                ),
             ));
-            for (name, r) in &names {
-                let got = whole(invoke(
-                    &mut db,
-                    &who,
-                    call(kind, method, request(r.clone())),
-                ));
-                assert_eq!(
-                    got, want,
-                    "{kind}.{method}: {name}, answered otherwise than {NOBODY_HERE}"
-                );
-            }
+            assert_eq!(
+                want,
+                json!({"code":"not_found","field":null,"message":"Robot not found"}),
+                "{stack}"
+            );
+            let want = whole(invoke(
+                &mut db,
+                &who,
+                call("Holder", "Get", json!({"ref":nobody})),
+            ));
+            assert_eq!(want["message"], "Holder not found", "{stack}");
+            // A second fault, found before the row is looked for: answered for
+            // it, whatever the name.
+            let want = whole(invoke(
+                &mut db,
+                &who,
+                call("Robot", "Patch", json!({"ref":nobody,"keeper":"k"})),
+            ));
+            assert_eq!(want["code"], "invalid_argument", "{stack}: {want}");
+            let erased = invoke(&mut db, &who, call("Robot", "Erase", nobody.clone())).unwrap();
+            assert_eq!(erased["erased"], false);
+            let listed = invoke(
+                &mut db,
+                &who,
+                call("Robot", "List", json!({"filters":[{"ref":nobody}]})),
+            )
+            .unwrap();
+            assert_eq!(listed["items"], json!([]));
         }
-        let want = whole(invoke(
-            &mut db,
-            &who,
-            call(
-                "Robot",
-                "Patch",
-                json!({"ref":nobody,"dateUpdatedForce":true,"keeper":"k"}),
-            ),
-        ));
-        assert_eq!(want["code"], "not_found");
-        let erased = invoke(&mut db, &who, call("Robot", "Erase", nobody.clone())).unwrap();
-        assert_eq!(erased["erased"], false);
-        let listed = invoke(
-            &mut db,
-            &who,
-            call("Robot", "List", json!({"filters":[{"ref":nobody}]})),
-        )
-        .unwrap();
-        assert_eq!(listed["items"], json!([]));
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            0,
+            "an admission policy was asked about a row that was not found"
+        );
+        assert_eq!(
+            table_rows(&mut setup, "app.Audit").len(),
+            trail,
+            "a write of no row was recorded"
+        );
 
-        let got = db
+        let got = setup
             .operator(call("Robot", "Get", json!({"ref":key(&robot)})))
             .unwrap();
         assert_eq!(got["keeper"], "", "the robot behind the wall was written");
@@ -156,7 +249,7 @@ fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
             got.get("dateErased").is_none(),
             "the robot behind the wall was erased"
         );
-        let got = db
+        let got = setup
             .operator(call("Holder", "Get", json!({"ref":key(&holder)})))
             .unwrap();
         assert_eq!(got["name"], "", "the holder behind the wall was written");
@@ -167,30 +260,153 @@ fn a_name_through_a_row_the_caller_cannot_see_is_a_name_of_no_row() {
     });
 }
 
-// payday's named_test.go: a slug whose tenant names nothing -- no key at all,
-// or a key that is no key -- is no name to read a row of: refused as a request
-// that does not read, not answered as a row that is not there.
+// payday's named_test.go:259: a name is resolved within the scope by the
+// store, every row it goes through narrowed by the wall as the row is, so the
+// walled store with nothing in front answers a write by a name through a
+// tenant the caller cannot see as it answers one nobody has, whether the
+// tenant is named by key or by its alias; and so it answers a write of that
+// tenant's robot by key, which is not resolved but narrowed with the write.
+// The row behind the wall is not touched.
 #[test]
-fn a_step_that_names_nothing_is_refused_as_the_server_refuses_it() {
+fn a_walled_store_answers_a_name_through_another_tenant_as_no_row() {
     backends(|f, url, _| {
         let mut db = f.open(url, &f.policies, false);
-        let t = provision(&mut db);
+        let (t, other) = world(&mut db);
         let who = frame(t, paydirt::mint(2), &[t], "");
-        db.operator(call("Robot", "Add", json!({"tenant":owner(t),"alias":"x"})))
+        let theirs = db
+            .operator(call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(other),"alias":"x"}),
+            ))
             .unwrap();
-        for tenant in [json!({}), json!({"id":STANDARD.encode("no key")})] {
-            let err = invoke(
-                &mut db,
-                &who,
-                call(
-                    "Robot",
+        let slug = |tenant: Value, alias: &str| json!({"slug":{"tenant":tenant,"alias":alias}});
+        let nobody = slug(owner(t), "nobody");
+        let refs = [
+            ("through the tenant by key", slug(owner(other), "x")),
+            (
+                "through the tenant by alias",
+                slug(json!({"alias":"another"}), "x"),
+            ),
+            ("its robot by key", key(&theirs)),
+        ];
+        type Write = fn(Value) -> (&'static str, Value);
+        let writes: [Write; 2] = [
+            |r| {
+                (
                     "Patch",
-                    json!({"ref":{"slug":{"tenant":tenant,"alias":"x"}},"dateUpdatedForce":true,"keeper":"k"}),
-                ),
-            )
-            .unwrap_err();
-            assert_eq!(err.code, "invalid_argument", "{tenant}: {}", err.message);
+                    json!({"ref":r,"dateUpdatedForce":true,"keeper":"k"}),
+                )
+            },
+            |r| {
+                (
+                    "Apply",
+                    json!({"ref":r,"patch":assign("Robot","keeper",json!({"s":"k"}))}),
+                )
+            },
+        ];
+        for write in writes {
+            let (verb, q) = write(nobody.clone());
+            let want = whole(invoke(&mut db, &who, call("Robot", verb, q)));
+            assert_eq!(
+                want,
+                json!({"code":"not_found","field":null,"message":"Robot not found"}),
+                "{verb}"
+            );
+            for (what, r) in &refs {
+                let (_, q) = write(r.clone());
+                assert_eq!(
+                    whole(invoke(&mut db, &who, call("Robot", verb, q))),
+                    want,
+                    "{verb} {what}"
+                );
+            }
         }
+        let got = db
+            .operator(call("Robot", "Get", json!({"ref":key(&theirs)})))
+            .unwrap();
+        assert_eq!(got["keeper"], "", "the row behind the wall was written");
+    });
+}
+
+// payday's named_test.go:315: a slug whose tenant names nothing -- no key at
+// all, or a key that is no key -- is no name to read a row of: refused as a
+// request that does not read, InvalidArgument at the field path of the value,
+// before any scope is asked -- here a scope rule, which would refuse the call
+// if it were -- and not answered as a row that is not there.
+#[test]
+fn a_step_that_names_nothing_is_refused_as_the_server_refuses_it() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    backends(|f, url, _| {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let rule: paydirt_store::ScopeRule = Arc::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err(paydirt_store::Fault::denied("the scope was asked"))
+        });
+        let mut setup = f.open(url, &f.policies, false);
+        let t = provision(&mut setup);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        setup
+            .operator(call("Robot", "Add", json!({"tenant":owner(t),"alias":"x"})))
+            .unwrap();
+        let mut db = f
+            .open(url, &f.policies, false)
+            .with_scopes(vec![rule])
+            .unwrap();
+        type Verb = (&'static str, &'static str, fn(Value) -> Value);
+        let verbs: [Verb; 4] = [
+            ("ref.", "Get", |r| json!({"ref":r})),
+            (
+                "ref.",
+                "Patch",
+                |r| json!({"ref":r,"dateUpdatedForce":true,"keeper":"k"}),
+            ),
+            (
+                "ref.",
+                "Apply",
+                |r| json!({"ref":r,"patch":assign("Robot","keeper",json!({"s":"k"}))}),
+            ),
+            ("", "Erase", |r| r),
+        ];
+        for tenant in [json!({}), json!({"id":STANDARD.encode("no key")})] {
+            let named = json!({"slug":{"tenant":tenant,"alias":"x"}});
+            for (at, method, request) in verbs {
+                let err = invoke(&mut db, &who, call("Robot", method, request(named.clone())))
+                    .unwrap_err();
+                assert_eq!(
+                    err.code, "invalid_argument",
+                    "{method} {tenant}: {}",
+                    err.message
+                );
+                let path = format!(
+                    "{at}slug.tenant{}",
+                    if tenant["id"].is_null() { "" } else { ".id" }
+                );
+                assert_eq!(
+                    err.field.as_deref(),
+                    Some(path.as_str()),
+                    "{method} {tenant}"
+                );
+            }
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "a scope was asked first");
+        // And a reference that is well formed is asked of the scope.
+        let err = invoke(
+            &mut db,
+            &who,
+            call(
+                "Robot",
+                "Get",
+                json!({"ref":{"slug":{"tenant":owner(t),"alias":"x"}}}),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "permission_denied", "{}", err.message);
+        assert!(asked.load(Ordering::SeqCst) > 0);
     });
 }
 

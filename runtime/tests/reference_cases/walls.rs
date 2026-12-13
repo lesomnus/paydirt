@@ -657,7 +657,13 @@ fn transaction_composition_audit_hooks_and_null_free_documents() {
         create(&mut db, "arm-02").unwrap();
         fail.store(true, Ordering::SeqCst);
         let e = create(&mut db, "arm-03").unwrap_err();
-        assert_eq!(e.message, "the queue is down");
+        assert_eq!(e.message, "the queue is down", "the cause is kept");
+        // layers_test.go:785: what the caller is told is the server's words,
+        // the RPC the write was in, and nothing the recorder said.
+        assert_eq!(
+            e.clone().told().message,
+            "record the write by /app.RobotService/Move"
+        );
         assert!(
             db.handle(Packet::Finish {
                 id: "compose".into(),

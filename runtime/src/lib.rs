@@ -151,6 +151,16 @@ impl Fault {
         }
         Self::validation(violations)
     }
+    /// NotFound for a row of `entity` (`app.Robot`) the call names and the
+    /// caller cannot reach: `Robot not found`, whether nobody has it, it is
+    /// behind the wall, or its name goes through a row behind the wall.
+    pub fn no_row(entity: &str) -> Self {
+        let short = entity.rsplit('.').next().unwrap_or(entity);
+        Self {
+            message: format!("{short} not found"),
+            ..Self::missing()
+        }
+    }
     pub fn missing() -> Self {
         Self {
             code: "not_found".into(),

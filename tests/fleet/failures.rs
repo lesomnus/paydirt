@@ -75,7 +75,7 @@ async fn a_failure_of_the_servers_is_answered_in_its_own_words_and_logged_once()
         serde_json::from_value(json!({"id":STANDARD.encode(paydirt_test::id(4, 999))})).unwrap();
     let err = c.seal(nobody).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
-    assert_eq!(err.message.as_deref(), Some("row not found"));
+    assert_eq!(err.message.as_deref(), Some("Robot not found"));
     assert!(heard("/app.RobotService/Seal").is_empty());
 
     // statusless_test.go:157: a call cut by its deadline is DeadlineExceeded.
