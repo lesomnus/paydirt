@@ -68,6 +68,67 @@ impl Evidence {
         }
     }
 }
+/// The cookie a browser's session is carried in. `__Host-` makes a browser
+/// refuse it unless it is `Secure`, has no `Domain` and is at `Path=/`.
+pub const SESSION_COOKIE: &str = "__Host-pd_session";
+/// The `Set-Cookie` that makes a browser drop the session cookie `name`.
+///
+/// The attributes it is set with: a browser matches the cookie to replace by
+/// name, path and domain, so one cleared at another path leaves the original
+/// where it was, and a `__Host-` one without `Secure` or `Path=/` is not
+/// stored at all.
+pub fn cleared(name: &str) -> String {
+    format!("{name}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+}
+/// The evidence the session `key`, read from the cookie `name`, was signed
+/// in with: payday's `Sessions.Handler`.
+///
+/// A key that names no session this server holds -- never issued, signed
+/// out, expired, or holding evidence that has -- is refused
+/// `Unauthenticated` with [cleared] on the answer, so the browser stops
+/// sending it rather than being refused for it on every call until its own
+/// `Max-Age` runs out. A live session refused for anything else keeps its
+/// cookie: one that a page's `payday-identity` does not name is still the
+/// browser's, and only the page was left behind by it. Nor is a value that
+/// is not a cookie's cleared, which payday reads as no cookie at all.
+pub fn session(
+    sessions: &paydirt_store::auth::Sessions,
+    name: &str,
+    ctx: &RequestContext,
+    key: &str,
+) -> Result<Evidence> {
+    use axum::http::{HeaderValue, header::SET_COOKIE};
+    let gone = || {
+        let mut err = ConnectError::unauthenticated("session expired");
+        if !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b';' | b'\\'))
+            && let Ok(v) = HeaderValue::from_str(&cleared(name))
+        {
+            err.response_headers_mut().append(SET_COOKIE, v);
+        }
+        err
+    };
+    // The session before the identity a page expects of it, so a dead one is
+    // cleared whatever the page was made for.
+    let s = sessions.open(key, []).map_err(|_| gone())?;
+    for h in ctx.headers().get_all("payday-identity") {
+        let expected = h
+            .to_str()
+            .map_err(|_| ConnectError::unauthenticated("invalid expected identity"))?;
+        if expected != s.identity {
+            return Err(ConnectError::unauthenticated(
+                "session belongs to another identity",
+            ));
+        }
+    }
+    let e: Evidence = serde_json::from_str(&s.principal)
+        .map_err(|_| ConnectError::internal("invalid stored session"))?;
+    // What it was signed in with has run out, so it never works again.
+    e.live().map_err(|_| gone())?;
+    Ok(e)
+}
 struct Keys {
     set: JwkSet,
     loaded: Instant,
