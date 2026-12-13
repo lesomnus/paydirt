@@ -25,7 +25,46 @@ pub struct Attempt {
     input: &'static str,
     output: &'static str,
 }
+/// What a call says it is made for, in `payday-reason-bin`, once it was read:
+/// on every line of the trail its writes make, and a download's access row.
+#[derive(Clone)]
+pub struct Said(pub String);
+/// What a call says it is made for (payday's `access.ReasonKey`), read off
+/// every call before anything is done with it: its values, each base64 as a
+/// `-bin` header is, joined by a space and trimmed. None when it says nothing.
+/// Not UTF-8, or longer than a line of the trail keeps, is the caller's
+/// `InvalidArgument`, never cut.
+pub fn said(ctx: &RequestContext) -> Result<Option<String>, ConnectError> {
+    let mut parts = Vec::new();
+    for raw in ctx.headers().get_all("payday-reason-bin") {
+        let raw = raw
+            .to_str()
+            .map_err(|_| ConnectError::invalid_argument("payday-reason-bin: not base64"))?;
+        for v in raw.split(',').map(str::trim) {
+            let bytes = STANDARD
+                .decode(v)
+                .or_else(|_| STANDARD_NO_PAD.decode(v))
+                .map_err(|_| ConnectError::invalid_argument("payday-reason-bin: not base64"))?;
+            parts.push(String::from_utf8(bytes).map_err(|_| {
+                ConnectError::invalid_argument("payday-reason-bin: what it is for is not text")
+            })?);
+        }
+    }
+    let v = parts.join(" ");
+    let v = v.trim();
+    let most = paydirt_store::audit_content::MAX_REASON;
+    if v.len() > most {
+        return Err(ConnectError::invalid_argument(format!(
+            "payday-reason-bin: what it is for is {} bytes, and a row holds {most}",
+            v.len()
+        )));
+    }
+    Ok((!v.is_empty()).then(|| v.to_owned()))
+}
 impl Attempt {
+    /// Reads what the call says it is for, on every call, and starts its
+    /// access record. `download` is true for a method the generator knew as
+    /// one; the downloads are the methods `trail.json` names.
     pub fn start(
         ctx: &mut RequestContext,
         input: &'static str,
@@ -34,26 +73,20 @@ impl Attempt {
         download: bool,
         request: impl FnOnce() -> Result<Value, ConnectError>,
     ) -> Result<Self, ConnectError> {
+        let said = said(ctx)?;
+        if let Some(v) = &said {
+            ctx.extensions_mut().insert(Said(v.clone()));
+        }
         if !OPTIONS.access {
             return Ok(Default::default());
         }
         let reason = if download || OPTIONS.downloads.contains(action) {
-            let raw = ctx.header("payday-reason-bin").ok_or_else(|| {
-                ConnectError::invalid_argument("download requires payday-reason-bin")
-            })?;
-            let bytes = STANDARD
-                .decode(raw)
-                .or_else(|_| STANDARD_NO_PAD.decode(raw))
-                .map_err(|_| ConnectError::invalid_argument("invalid binary reason"))?;
-            let reason = std::str::from_utf8(&bytes)
-                .map_err(|_| ConnectError::invalid_argument("reason must be UTF-8"))?
-                .trim();
-            if reason.is_empty() || reason.len() > 1024 {
-                return Err(ConnectError::invalid_argument(
-                    "expected a reason of up to 1024 bytes",
-                ));
+            if said.is_none() {
+                return Err(ConnectError::invalid_argument(format!(
+                    "{action} hands personal data out: say what it is for, in \"payday-reason-bin\""
+                )));
             }
-            Some(reason.into())
+            said
         } else {
             None
         };
