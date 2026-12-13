@@ -434,3 +434,52 @@ async fn search_asks_no_engine_about_a_type_its_scope_narrows() {
     assert_eq!(qs.len(), 1);
     assert_eq!(qs[0].kinds.len(), 2);
 }
+
+/// payday's searchreindex_test.go:137. A call refused, and an AddMany rolled
+/// back when its last item failed, hand the engine nothing. A call that wrote
+/// more rows than `Fresh::most` leaves them all to the loop; one that wrote no
+/// more has them indexed before it answers.
+#[tokio::test]
+async fn a_rolled_back_or_refused_write_is_never_indexed() {
+    let k = kept();
+    let tenant = STANDARD.encode(k.tenant);
+    let robot = |alias: &str| json!({"tenant":{"id":tenant},"alias":alias});
+    let many = |items: Vec<Value>| -> fleet::proto::app::RobotAddManyRequest {
+        serde_json::from_value(json!({ "items": items })).unwrap()
+    };
+    let s = k.served(SearchLimits::default());
+    s.robots.add(serde_json::from_value::<RobotAddRequest>(robot("zz-taken")).unwrap()).await.unwrap();
+    k.drain().await;
+    k.engine.take_ops();
+
+    let err = s
+        .robots
+        .add(serde_json::from_value::<RobotAddRequest>(robot("zz-taken")).unwrap())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code, connectrpc::ErrorCode::AlreadyExists);
+    let mut items: Vec<Value> = (0..50).map(|i| robot(&format!("zz-many-{i}"))).collect();
+    items.push(robot("zz-taken"));
+    let err = s.robots.add_many(many(items)).await.expect_err("rolled back");
+    assert_eq!(err.code, connectrpc::ErrorCode::AlreadyExists);
+    assert!(k.engine.take_ops().is_empty(), "not one op reaches the engine");
+    assert_eq!(k.in_queue(), 0, "and no line is left");
+
+    for (most, at_once) in [(1, false), (2, true)] {
+        let mut fresh = Fresh::new(k.index.clone());
+        fresh.most = most;
+        let s = k.serve(k.store(), Some((fresh, SearchLimits::default())));
+        let written = s
+            .robots
+            .add_many(many(vec![robot(&format!("zz-{most}-a")), robot(&format!("zz-{most}-b"))]))
+            .await
+            .unwrap()
+            .into_owned();
+        let ids: Vec<[u8; 16]> = written.items.iter().map(|r| r.id.as_slice().try_into().unwrap()).collect();
+        assert_eq!(ids.len(), 2);
+        let indexed = ids.iter().filter(|id| k.engine.doc("robot", **id).is_some()).count();
+        assert_eq!(indexed, if at_once { 2 } else { 0 }, "most {most}");
+        k.drain().await;
+        assert!(ids.iter().all(|id| k.engine.doc("robot", *id).is_some()), "most {most}: the loop indexes them");
+    }
+}
