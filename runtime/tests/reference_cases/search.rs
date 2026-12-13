@@ -1342,10 +1342,17 @@ fn reindex_a_put_on_its_way_across_begin_is_removed() {
     });
 }
 
+/// payday's searchkept_test.go:401. However many servers with no engine
+/// write it at once, the mark is one line, at the least key of the queue's
+/// domain, saying everything, its time the database's when it was written;
+/// its time moves forward and never back; it is due never, counted apart, and
+/// put off by nothing; it is taken out only by a time no earlier than its own.
 #[test]
 fn index_the_mark_is_one_line_at_one_key() {
-    backends(|f, url, _| {
-        let k = kept(f, url);
+    backends(|f, url, sql| {
+        let mut k = kept(f, url);
+        // A line of a row beside it, to put the mark's key and count against.
+        k.robot("arm-01");
         let q = k.source.clone();
         let before = q.now().unwrap();
         std::thread::scope(|s| {
@@ -1355,17 +1362,70 @@ fn index_the_mark_is_one_line_at_one_key() {
             }
         });
         let after = q.now().unwrap();
-        assert_eq!(k.in_queue(url), 1);
-        let at = q.marked().unwrap().unwrap();
-        assert!(at >= before && at <= after);
+        assert_eq!(k.in_queue(url), 2, "the row's line and one mark");
+        // The least key of the queue's domain: robot.proto's `search: {queue: 44}`.
+        let mut mark = [0u8; 16];
+        (mark[6], mark[8], mark[9]) = (0x80, 0x80, 44);
+        let rows = q.of_kind(StaleKind::Row).unwrap();
+        assert_eq!(rows.len(), 1);
         assert!(
-            q.due(after + MINUTE, 10).unwrap().is_empty(),
-            "the mark is never a line due"
+            mark < rows[0].id,
+            "at the least key, which comes before every line"
         );
-        assert!(!q.unmark(at - 1).unwrap(), "moved since");
-        assert!(q.unmark(at).unwrap());
-        assert_eq!(k.in_queue(url), 0);
+        assert_eq!(
+            count_sql(
+                url,
+                &format!(
+                    "SELECT COUNT(*) AS n FROM \"pd_app__SearchStale\" WHERE \"f8\"='{}'",
+                    StaleKind::Everything.name()
+                )
+            ),
+            1,
+            "one line saying everything"
+        );
+        let at = q.marked().unwrap().unwrap();
+        assert!(
+            at >= before && at <= after,
+            "the database's now, as the latest wrote it"
+        );
+
+        // A time ahead of the database's -- which nothing writes now -- is
+        // not moved back.
+        let ahead = at + 60 * MINUTE;
+        sql(&format!(
+            "UPDATE \"pd_app__SearchStale\" SET \"f16\"='{}' WHERE \"f8\"='{}'",
+            stamp(ahead),
+            StaleKind::Everything.name()
+        ));
+        q.mark().unwrap();
+        assert_eq!(q.marked().unwrap(), Some(ahead), "never back");
+
+        let later = after + 60 * MINUTE;
+        let due = q.due(later, 10).unwrap();
+        assert_eq!(rows_of(&due), rows_of(&rows), "never due");
+        let c = Queue::count(&*q, later).unwrap();
+        assert_eq!(
+            (c.due, c.put_off, c.waiting, c.waiting_on_fill),
+            (1, 0, 0, 0),
+            "counted apart: the row's line alone"
+        );
+        assert_eq!(c.unkept, ahead);
+        q.put_off(&[mark], later, PutOffFor::Failed).unwrap();
+        assert_eq!(q.marked().unwrap(), Some(ahead), "put off by nothing");
+        assert_eq!(Queue::count(&*q, later).unwrap().put_off, 0);
+
+        assert!(
+            !q.unmark(ahead - 1).unwrap(),
+            "kept since the time read: stays"
+        );
+        assert!(q.unmark(ahead).unwrap());
+        assert_eq!(q.marked().unwrap(), None);
+        assert_eq!(k.in_queue(url), 1, "the row's line stays");
     });
+}
+
+fn rows_of(vs: &[Stale]) -> Vec<[u8; 16]> {
+    vs.iter().map(|v| v.id).collect()
 }
 
 impl Kept {
@@ -1520,24 +1580,88 @@ fn index_a_rolling_deploy_to_no_engine_keeps_the_mark() {
     });
 }
 
+/// payday's searchreindex_test.go:474. Each type's rows against a count of
+/// the database, the documents the engine holds, the shapes, the queue, and a
+/// reindex running; and once the indexes are removed, no index to count. That
+/// a search is then Unavailable, the engine asked once, is the served half
+/// (tests/fleet/search.rs, `a_search_with_the_indexes_removed_is_unavailable`).
 #[test]
 fn the_status_of_an_index() {
     backends(|f, url, _| {
         let mut k = kept(f, url);
-        k.robot("arm-01");
+        for alias in ["arm-01", "arm-02", "lift-01"] {
+            k.robot(alias);
+        }
+        let gone = k.robot("arm-03");
+        k.ungated("Robot", "Erase", json!({"id":gone["id"]}));
+        run(drain(&k.x));
+        run(k.x.reindex()).unwrap();
+        k.robot("arm-04");
+
         let s = run(k.x.status()).unwrap();
         assert!(s.known);
-        assert_eq!(s.behind.due, 1);
-        let robots = s.types.iter().find(|t| t.kind == "robot").unwrap();
-        assert_eq!((robots.rows, robots.docs, robots.counted), (1, 0, true));
-        run(drain(&k.x));
-        let s = run(k.x.status()).unwrap();
-        let robots = s.types.iter().find(|t| t.kind == "robot").unwrap();
-        assert_eq!((robots.rows, robots.docs), (1, 1));
-        run(k.x.reindex()).unwrap();
-        let s = run(k.x.status()).unwrap();
+        assert_eq!(s.shape, k.x.shape);
+        assert!(s.index.exists);
         assert_eq!(s.index.shape, k.x.shape);
+        let mut types: Vec<_> = s.types.iter().map(|t| t.kind.clone()).collect();
+        let mut declared = k.source.types();
+        types.sort();
+        declared.sort();
+        assert_eq!(types, declared, "every type searched");
+        let robots = s.types.iter().find(|t| t.kind == "robot").unwrap();
+        assert_eq!(
+            (robots.rows, robots.docs, robots.counted),
+            (4, 3, true),
+            "arm-04 is in the queue, and arm-03 erased"
+        );
+        let tenants = s.types.iter().find(|t| t.kind == "tenant").unwrap();
+        assert_eq!(
+            tenants.rows as i64,
+            count_sql(url, "SELECT COUNT(*) AS n FROM \"pd_app__Tenant\"")
+        );
+        assert_eq!(tenants.rows, tenants.docs);
+        assert_eq!(s.behind.due, 1);
         assert!(!s.reindexing());
+
+        // A reindex held as it fills.
+        let (into, filling) = tokio::sync::oneshot::channel::<()>();
+        let into = Mutex::new(Some(into));
+        let calls = Mutex::new(0);
+        let go = Arc::new(tokio::sync::Notify::new());
+        let released = go.clone();
+        k.e.on_fill().before(Arc::new(move || {
+            let mut n = calls.lock().unwrap();
+            *n += 1;
+            // The first is the begin; the second, a fill write.
+            let into = if *n == 2 {
+                into.lock().unwrap().take()
+            } else {
+                None
+            };
+            drop(n);
+            let go = released.clone();
+            Box::pin(async move {
+                if let Some(into) = into {
+                    let _ = into.send(());
+                    go.notified().await;
+                }
+                Ok(())
+            })
+        }));
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_time()
+            .build()
+            .unwrap();
+        let x = k.x.clone();
+        let re = rt.spawn(async move { x.reindex().await });
+        rt.block_on(filling).unwrap();
+        assert!(rt.block_on(k.x.status()).unwrap().reindexing());
+        go.notify_one();
+        rt.block_on(re).unwrap().unwrap();
+        k.e.on_fill().heal();
+        assert!(!run(k.x.status()).unwrap().reindexing());
+
         run(k.x.remove_indexes()).unwrap();
         let s = run(k.x.status()).unwrap();
         assert!(!s.index.exists);
@@ -1708,7 +1832,10 @@ fn a_reindex_that_fails_leaves_the_old_index() {
             })
         }));
         let err = run(k.x.reindex()).unwrap_err();
-        assert!(err.contains("disk full"), "{err}");
+        assert!(
+            matches!(&err, search::Error::Failed(m) if m.contains("disk full")),
+            "a reindex that failed, told apart from an engine that cannot: {err}"
+        );
         assert!(*calls.lock().unwrap() >= 3, "stopped partway");
         assert_eq!(k.e.docs(), before, "the old index answers as it did");
         assert!(!k.e.filling().1, "nothing is left beside it");
@@ -1760,10 +1887,19 @@ fn an_engine_without_the_abilities_in_the_app() {
         let mut x = k.x.clone();
         x.engine = Arc::new(Unable(k.e.clone()));
         let begun = k.e.begun();
+        // ErrUnsupported: a kind of its own, told apart from a failure.
         let err = run(x.reindex()).unwrap_err();
-        assert!(err.contains("the engine cannot do this"), "{err}");
+        assert!(matches!(err, search::Error::Unsupported(_)), "{err}");
+        assert!(
+            err.to_string().contains("the engine cannot do this"),
+            "{err}"
+        );
         let err = run(x.remove_indexes()).unwrap_err();
-        assert!(err.contains("the engine cannot do this"), "{err}");
+        assert!(matches!(err, search::Error::Unsupported(_)), "{err}");
+        assert!(
+            err.to_string().contains("the engine cannot do this"),
+            "{err}"
+        );
         let spun = Spinning::new(x.clone());
         spun.until("the queue drained", || k.in_queue(url) == 0);
         spun.stop();
