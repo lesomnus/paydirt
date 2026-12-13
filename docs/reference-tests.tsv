@@ -427,10 +427,10 @@ relationships_guide_test.go	296	TestRelationshipsGuideProjectorHidesAnEventTheEn
 relationships_guide_test.go	495	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRemainNull	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	52	TestDirectMethodRefusesRepresentationAtTransportAndInsideTheProcess	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
-representation_test.go	69	TestDelegatedWriteRecordsTheCallerAsAnAskedOneDoes	tracked			137	
-representation_test.go	90	TestDirectMethodRefusesADelegatedCall	tracked			137	
-representing_guide_test.go	62	TestRepresentingGuideDelegationCoversWhatItNames	tracked			134	
-resource_callers_test.go	152	TestResourceWatchHoldsADelegationToWhatItCovers	tracked			137	
+representation_test.go	69	TestDelegatedWriteRecordsTheCallerAsAnAskedOneDoes	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	held over a delegation the verifier marks (Person.delegated); the trail line is read from the store
+representation_test.go	90	TestDirectMethodRefusesADelegatedCall	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every represented call, delegated or not, is refused a direct method
+representing_guide_test.go	62	TestRepresentingGuideDelegationCoversWhatItNames	tracked	connect/sqlite	tests/fleet/delegation.rs#L76	134	Watch and the dispatched methods are held to Covers; the Search half waits on the cross-type search of #134
+resource_callers_test.go	152	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
 resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	tracked			137	
 resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	tracked			137	
 resource_test.go	38	TestResourceWatchImages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-resource.js#L41	-	
