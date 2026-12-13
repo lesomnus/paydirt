@@ -307,8 +307,8 @@ pdcmd_test.go	208	TestTheWallIsStillTheWall	verified	connect/sqlite+postgres	web
 pdcmd_test.go	224	TestTheRawRequestIsMergedOverTheArguments	verified	connect/sqlite+postgres	web/generated-operator.mjs#L77	-
 pdcmd_test.go	247	TestTheRawRequestCanBeStdin	verified	connect/sqlite+postgres	web/generated-operator.mjs#L45	-
 pdcmd_test.go	262	TestTheFormats	verified	connect/sqlite+postgres	web/generated-operator.mjs#L41	-
-pdcmd_test.go	337	TestAnEmptyListIsAList	tracked			140
-pdcmd_test.go	397	TestAFormatThatIsNoneIsRefusedBeforeTheCall	tracked			140
+pdcmd_test.go	337	TestAnEmptyListIsAList	verified	connect/sqlite+postgres	web/generated-operator.mjs#L151	-
+pdcmd_test.go	397	TestAFormatThatIsNoneIsRefusedBeforeTheCall	verified	connect/sqlite+postgres	web/generated-operator.mjs#L110	-
 pdcmd_test.go	462	TestListPagesWithNext	verified	connect/sqlite+postgres	web/generated-operator.mjs#L82	-
 pdcmd_test.go	515	TestAnAppCanAddAFormat	verified	connect/sqlite+postgres	web/generated-operator.mjs#L58	-
 pdcmd_test.go	543	TestOneCommandCanBeReplaced	verified	connect/sqlite+postgres	web/generated-operator.mjs#L59	-
@@ -317,7 +317,7 @@ pdcmd_test.go	583	TestATreeCanBeNarrowed	verified	cli/native	tests/fleet/operato
 pdcmd_test.go	610	TestAnIdentifierIsWhatTheSchemaSaysItIs	verified	cli/native	tests/fleet/operator-types.rs#L17	-
 pdcmd_test.go	638	TestThereAreTwoJsons	verified	connect/sqlite+postgres	web/generated-operator.mjs#L38	-
 pdcmd_test.go	697	TestAnIdentifierCanBeWrittenAsAUuid	verified	connect/sqlite+postgres	web/generated-operator.mjs#L54	-
-pdcmd_test.go	763	TestAnRpcThisAppWroteGetsACommandToo	tracked	connect/sqlite+postgres	web/generated-operator.mjs#L74	140
+pdcmd_test.go	763	TestAnRpcThisAppWroteGetsACommandToo	verified	connect/sqlite+postgres	web/generated-operator.mjs#L122	-
 pdcmd_test.go	884	TestWhichAppThisConnectionSpeaksTo	verified	cli/native	tests/fleet/operator-types.rs#L37	-
 pdcmd_test.go	921	TestSharedThingIsServedLikeAnyOtherEntity	verified	connect/sqlite+postgres	web/generated-operator.mjs#L62	-
 pdcmd_test.go	965	TestTheConnectionIsOpenedWhenACommandRuns	verified	cli/native	tests/fleet/operator-types.rs#L122	-
@@ -325,8 +325,8 @@ pdcmd_test.go	994	TestPrintingHelpOpensNothing	verified	connect/sqlite+postgres	
 pdcmd_test.go	1019	TestAConnectorThatCannotConnectIsTheCommandsAnswer	verified	cli/native	tests/fleet/operator-types.rs#L132	-
 pdcmd_test.go	1041	TestACommandOfTheAppsOwnGetsTheSameConnection	verified	connect/sqlite+postgres	web/generated-operator.mjs#L63	-
 pdcmd_test.go	1097	TestListReadsTheOtherWayAndInANamedOrder	verified	connect/sqlite+postgres	web/generated-operator.mjs#L80	-
-pdcmd_test.go	1158	TestAWrongFlagIsRefusedBeforeTheConnectorIsAsked	tracked			140
-pdcmd_test.go	1201	TestATemplateThatDoesNotParseNamesItsFlag	tracked			140
+pdcmd_test.go	1158	TestAWrongFlagIsRefusedBeforeTheConnectorIsAsked	verified	connect/sqlite+postgres	web/generated-operator.mjs#L125	-
+pdcmd_test.go	1201	TestATemplateThatDoesNotParseNamesItsFlag	verified	connect/sqlite+postgres	web/generated-operator.mjs#L134	-
 plate_test.go	53	TestAWriteOfAnEntityNoRequestAddsMovesItsEdgeOnlyInsideTheWall	tracked			137
 plate_test.go	96	TestAWriteOfAnEntityNoRequestAddsByANameThroughAnotherTenantIsANameOfNoRow	tracked			137
 policy_test.go	61	TestAPolicyIsWhatASecondBinaryIsBuiltFrom	verified	connect/sqlite	web/generated-web-contracts.mjs#L68	-

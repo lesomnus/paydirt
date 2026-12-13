@@ -15,6 +15,77 @@ use std::{
 };
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// The variable the display zone is read from when no `--tz` is given:
+/// `<APP>_TZ`, `<APP>` the root command's name in uppercase with what is not a
+/// letter or a digit made an underscore, so `my-app` reads `MY_APP_TZ`. Then
+/// UTC; the process's `TZ` is not read.
+pub(crate) fn zone_variable() -> String {
+    let app: String = env!("CARGO_PKG_NAME")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect();
+    format!("{app}_TZ")
+}
+/// The display zone: the one `--tz` names, else the one [`zone_variable`]
+/// names, else UTC. A name that is no zone is the command line's mistake,
+/// refused before anything is connected.
+pub(crate) fn display_zone(flag: Option<&str>) -> Result<chrono_tz::Tz> {
+    if let Some(v) = flag {
+        return v
+            .parse()
+            .map_err(|_| format!("--tz {v}: not a time zone").into());
+    }
+    let name = zone_variable();
+    match env::var(&name) {
+        Ok(v) if !v.is_empty() => v
+            .parse()
+            .map_err(|_| format!("{name}={v}: not a time zone").into()),
+        _ => Ok(chrono_tz::UTC),
+    }
+}
+/// Refuses, before anything is connected, an `-o` that names no format and a
+/// template that does not parse, naming the flag and what it said.
+pub(crate) fn check_output(tree: &crate::tree::Tree, output: &str) -> Result<()> {
+    if let Some(text) = output.strip_prefix("template=") {
+        let mut t = gtmpl::Template::default();
+        return t.parse(text).map_err(|e| {
+            let e = e.to_string();
+            let e = e.strip_prefix("template: ").unwrap_or(&e).trim_start_matches(':');
+            format!("-o {output}: {e}").into()
+        });
+    }
+    if tree.formats.contains_key(output)
+        || matches!(
+            output,
+            "pretty" | "json" | "protojson" | "name" | "table" | "wide" | "prototext"
+        )
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "-o {output}: not a format; one of pretty, json, protojson, prototext, name, table, wide, template=TEXT{}",
+        tree.formats.keys().map(|k| format!(", {k}")).collect::<String>()
+    )
+    .into())
+}
+/// Refuses, before anything is connected, an `--in` that names no input format.
+pub(crate) fn check_input(input: &str) -> Result<()> {
+    if matches!(input, "json" | "protojson" | "prototext") {
+        return Ok(());
+    }
+    Err(format!("--in {input}: not an input format; one of json, protojson, prototext").into())
+}
+/// An answer with a list of rows says the key they are under when there are
+/// none, as a list with rows does (`{"items": []}`, not `{}`).
+fn listed(v: &mut Value, output_ty: &str, schema: &Value) {
+    let has = schema[output_ty]["fields"]
+        .as_array()
+        .is_some_and(|fs| fs.iter().any(|f| f["name"] == "items"));
+    if has && let Some(obj) = v.as_object_mut() {
+        obj.entry("items").or_insert_with(|| json!([]));
+    }
+}
+
 include!("../generated/storage/commands.rs");
 
 fn reference(v: &str, entity: &str) -> Result<Value> {
@@ -174,14 +245,30 @@ fn print(
     watch:bool,
     header:&mut bool,
 ) -> Result<()> {
+    let none = !watch
+        && schema[output_ty]["fields"]
+            .as_array()
+            .is_some_and(|fs| fs.iter().any(|f| f["name"] == "items"))
+        && v["items"].as_array().is_none_or(Vec::is_empty);
     if let Some(desc) = message {
         let msg = DynamicMessage::deserialize(desc.clone(), v)?;
-        println!(
-            "{}",
-            msg.to_text_format_with_options(&FormatOptions::new().pretty(true))
-                .trim_end()
-        );
+        let text = msg
+            .to_text_format_with_options(&FormatOptions::new().pretty(true))
+            .trim_end()
+            .to_owned();
+        // Text format writes nothing of an empty list; this one says it.
+        if none {
+            println!("items: []");
+            if !text.is_empty() {
+                println!("{text}");
+            }
+        } else {
+            println!("{text}");
+        }
         return Ok(());
+    }
+    if !watch {
+        listed(&mut v, output_ty, schema);
     }
     if format != "protojson" {
         translate(
@@ -198,10 +285,17 @@ fn print(
     }
     if format=="pretty" && let Some(render)=tree.renderers.get(output_ty){println!("{}",render(&v)?);return Ok(())}
     if matches!(format,"table"|"wide"){
+        if none {
+            println!("(none)");
+            return Ok(());
+        }
         return display::table(&v,entity,schema,columns,tree,format=="wide",watch,header);
     }
     if let Some(template) = format.strip_prefix("template=") {
-        println!("{}", gtmpl::template(template, template_value(v))?);
+        println!(
+            "{}",
+            gtmpl::template(template, template_value(v)).map_err(|e| format!("-o {format}: {e}"))?
+        );
         return Ok(());
     }
     let mut out = io::stdout().lock();
@@ -258,13 +352,12 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let mut output = "pretty";
     let mut input = "json";
     let mut retry = false;
-    let default_zone = env::var(paydirt::environment::APP_TZ).unwrap_or_else(|_| "UTC".into());
-    let mut zone = default_zone.as_str();
+    let mut zone = None;
     let mut args = tail.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-o" | "--out" => output = args.next().ok_or("missing output format")?,
-            "--tz" => zone = args.next().ok_or("missing --tz display zone")?,
+            "--tz" => zone = Some(args.next().ok_or("missing --tz display zone")?.as_str()),
             "--in" => input = args.next().ok_or("missing input format")?,
             "--retry" if rpc == "Watch" => retry = true,
             "--size" if rpc == "List" => {
@@ -309,19 +402,10 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
             _ => return Err(format!("unexpected argument {a}").into()),
         }
     }
-    let zone = zone
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| format!("unknown --tz display zone: {zone}"))?;
-    if !matches!(input, "json" | "protojson" | "prototext"){return Err(format!("unknown input format {input}").into());}
-    if !output.starts_with("template=")
-            && !tree.formats.contains_key(output)
-            && !matches!(
-                output,
-                "pretty" | "json" | "protojson" | "name" | "table" | "wide" | "prototext"
-            )
-    {
-        return Err(format!("unknown output format {output}").into());
-    }
+    // The command line's own mistakes, refused before anything is connected or written.
+    let zone = display_zone(zone)?;
+    check_input(input)?;
+    check_output(tree, output)?;
     if let Some(ref key) = name {
         match rpc {
             "Get" | "Patch" | "Apply" => body["ref"] = key.clone(),

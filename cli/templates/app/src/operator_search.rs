@@ -23,10 +23,7 @@ use connectrpc::{
     client::{ClientConfig, HttpClient, call_unary},
 };
 use serde_json::{Map, Value, json};
-use std::{
-    env,
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 /// Runs `search` with what follows the word: the flags, `QUERY`, and a
 /// trailing request merged over what the flags say, as on every command.
@@ -38,8 +35,7 @@ pub(super) async fn run<G>(
     let mut body = Map::new();
     let (mut query, mut raw) = (None, None);
     let (mut output, mut input) = (None, "json");
-    let default_zone = env::var(paydirt::environment::APP_TZ).unwrap_or_else(|_| "UTC".into());
-    let mut zone = default_zone.as_str();
+    let mut zone = None;
     let (mut types, mut fields, mut keys) = (Vec::new(), Vec::new(), Vec::new());
     let mut args = args.iter();
     let mut flags = true;
@@ -52,7 +48,7 @@ pub(super) async fn run<G>(
         match a.as_str() {
             "--" if flags => flags = false,
             "-o" | "--out" if flags => output = Some(value(a)?),
-            "--tz" if flags => zone = value(a)?,
+            "--tz" if flags => zone = Some(value(a)?),
             "--in" if flags => input = value(a)?,
             "-t" | "--type" if flags => types.push(value(a)?),
             "-f" | "--field" if flags => fields.push(value(a)?),
@@ -95,18 +91,10 @@ pub(super) async fn run<G>(
         body.insert("labelKeys".into(), json!(keys));
     }
 
-    let zone = zone
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| format!("unknown --tz display zone: {zone}"))?;
-    if !matches!(input, "json" | "protojson" | "prototext") {
-        return Err(format!("unknown input format {input}").into());
-    }
-    if let Some(o) = output
-        && !o.starts_with("template=")
-        && !tree.formats.contains_key(o)
-        && !matches!(o, "pretty" | "json" | "protojson" | "name" | "table" | "wide" | "prototext")
-    {
-        return Err(format!("unknown output format {o}").into());
+    let zone = super::display_zone(zone)?;
+    super::check_input(input)?;
+    if let Some(o) = output {
+        super::check_output(tree, o)?;
     }
     let pool = DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
     let message = |name: &str| -> Result<MessageDescriptor> {

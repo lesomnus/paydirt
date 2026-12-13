@@ -18,6 +18,8 @@ try {
   const names = run("config","env");
   assert.deepEqual(names, [...new Set(names)].sort());
   for (const name of ["DATABASE_URL","PAYDIRT_LISTEN","PAYDIRT_WATCH_BROKER","PAYDIRT_WORKER_LEASE","DEPLOY_BEARER","GRANT_TOKEN"]) assert(names.includes(name));
+  // The display zone's variable is this app's own (`fleet`), not another's.
+  assert(names.includes("FLEET_TZ") && !names.includes("APP_TZ"), names.join(" "));
   const state = run("config","env","--set");
   assert.deepEqual(state, names.map(k => k+"\t"+(Object.hasOwn(env,k)?"set":"-")));
   assert.throws(()=>run("config","env","invalid"));
