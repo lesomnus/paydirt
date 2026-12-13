@@ -51,6 +51,7 @@ export async function operatorScenario(app,workspace,env,primary){
   const audits=JSON.parse(run(["audit","list",JSON.stringify({filters:[{object_id:holder.id}]}),"-o","json"],{PAYDIRT_TOKEN:"audit-review"}));
   assert(audits.items.some(r=>r.objectId===holder.id));
   await uuidRequestCases(app,workspace,env,named,holder.id);
+  await wrongFlagCases(app,workspace,env,tenant);
   const add=JSON.parse(run(["cell","add",JSON.stringify({tenant:{id:idText},alias:"cli"}),"-o","json"]));
   assert.equal(JSON.parse(run(["cell","get",add.id,"-o","json"])).alias,"cli");
   assert.match(run(["inventory","--help"]),/cell/);
@@ -63,10 +64,14 @@ export async function operatorScenario(app,workspace,env,primary){
   assert.equal(run(["spotlight"]),"1");
   const zoneRow=JSON.parse(run(["robot","add",JSON.stringify({alias:"cli-time",tenant:idText}),"-o","json"]));
   assert(zoneRow.dateCreated.endsWith("Z"));
+  emptyListCases(run,tenant);
   const local=new Date(Date.parse(zoneRow.dateCreated)+9*3600000).toISOString().slice(0,19);
-  const seoul=JSON.parse(run(["robot","get",zoneRow.id],{APP_TZ:"Asia/Seoul"})).dateCreated;
+  // The display zone is the app's own variable, <APP>_TZ (payday's commands guide): this app is `fleet`.
+  const seoul=JSON.parse(run(["robot","get",zoneRow.id],{FLEET_TZ:"Asia/Seoul"})).dateCreated;
   assert(seoul.startsWith(local) && seoul.endsWith("+09:00"));
-  assert.equal(Date.parse(JSON.parse(run(["robot","get",zoneRow.id,"--tz","UTC"],{APP_TZ:"Asia/Seoul"})).dateCreated),Date.parse(zoneRow.dateCreated));
+  assert.equal(Date.parse(JSON.parse(run(["robot","get",zoneRow.id,"--tz","UTC"],{FLEET_TZ:"Asia/Seoul"})).dateCreated),Date.parse(zoneRow.dateCreated));
+  assert(JSON.parse(run(["robot","get",zoneRow.id],{APP_TZ:"Asia/Seoul"})).dateCreated.endsWith("Z"),"another app's variable is not this one's");
+  assert.throws(()=>run(["robot","get",zoneRow.id],{FLEET_TZ:"Nowhere/At_All"}),e=>e.stderr.includes("FLEET_TZ=Nowhere/At_All"));
   assert.throws(()=>run(["robot","add","--tz","Missing/Zone","{}"]),e=>/--tz/.test(e.stderr));
   assert.equal(run(["cell","get",add.id,"-o","template={{.id}} {{.alias}}"]),add.id+" cli");
   assert.match(run(["cell","get",add.id,"-o","prototext"]),/alias:\s*"cli"/);
@@ -95,6 +100,65 @@ export async function operatorScenario(app,workspace,env,primary){
     const message=await Promise.race([new Promise(resolve=>lines.once("line",resolve)),done.then(code=>{throw Error("watch exited "+code)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("watch snapshot timed out")),10000);})]);
     assert.equal(JSON.parse(message).items[0].value.alias,"scout");
   } finally {clearTimeout(timer);lines.close();watcher.kill();await done;}
+}
+
+// payday's pdcmd_test: a `-o` that names no format, a template that does not
+// parse, a --tz that names no zone and an --in that names no input format are the
+// command line's own mistake, refused naming the flag before anything is
+// connected -- on every generated command, read or write, a watch and an RPC the
+// app wrote among them -- and so nothing is written.
+async function wrongFlagCases(app,workspace,env,tenant){
+  const asked=[];
+  const receiver=createServer((req,res)=>{asked.push(req.method+" "+req.url);req.resume();res.writeHead(500);res.end();});
+  await new Promise(resolve=>receiver.listen(0,"127.0.0.1",resolve));
+  const recorded={...env,PAYDIRT_URL:"http://127.0.0.1:"+receiver.address().port};
+  const commands=[
+    ["holder","add",JSON.stringify({tenant:"@"+tenant,alias:"zed"})],
+    ["holder","get","@"+tenant+"/reference-holder"],
+    ["holder","list"],
+    ["holder","patch","@"+tenant+"/reference-holder",'{"name":"Not Admin"}'],
+    ["holder","erase","@"+tenant+"/reference-holder"],
+    ["robot","watch","@"+tenant+"/scout"],
+    ["robot","move","@"+tenant+"/cli-time",'{"to":{"alias":"floor"}}'],
+  ];
+  try{
+    for(const [flag,value,says] of [["-o","yaml","-o yaml: not a format"],["-o","template={{","-o template={{: "],["--tz","Nowhere/At_All","--tz Nowhere/At_All"],["--in","yaml","--in yaml"]]){
+      for(const c of commands){
+        const args=[...c.slice(0,2),flag,value,...c.slice(2)];
+        await assert.rejects(promisify(execFile)(app,args,{cwd:workspace,env:recorded}),e=>e.code!==0 && e.stderr.includes(says),args.join(" "));
+        assert.deepEqual(asked,[],args.join(" ")+" asked the server");
+      }
+    }
+  }finally{await new Promise(resolve=>receiver.close(resolve));}
+  // The template's own mistake is said once, after the flag that carried it.
+  await assert.rejects(promisify(execFile)(app,["holder","get","-o","template={{","@"+tenant+"/reference-holder"],{cwd:workspace,env:recorded}),e=>{
+    const line=e.stderr.trim().split("\n").at(-1);
+    assert.match(line,/-o template=\{\{: \S/);
+    assert.equal(line.split("template").length,2,line);
+    return true;
+  });
+  // And against the server: the add a wrong flag came with was not made.
+  const run=args=>promisify(execFile)(app,args,{cwd:workspace,env});
+  for(const [flag,value] of [["-o","yaml"],["-o","template={{"],["--tz","Nowhere/At_All"],["--in","yaml"]]){
+    await assert.rejects(run(["holder","add",flag,value,JSON.stringify({tenant:"@"+tenant,alias:"zed"})]));
+    await assert.rejects(run(["holder","get","-o","name","@"+tenant+"/zed"]),e=>/not.?found/i.test(e.stderr));
+  }
+}
+
+// payday's TestAnEmptyListIsAList: a list with nothing in it says the key its
+// rows are under in every format that writes the answer's structure, and a
+// table says there is none.
+function emptyListCases(run,tenant){
+  const none=["robot","list","@"+tenant+"/no-such-robot"];
+  assert.deepEqual(JSON.parse(run([...none,"-o","json"])),{items:[]});
+  assert.deepEqual(JSON.parse(run([...none,"-o","protojson"])),{items:[]});
+  assert.equal(run([...none,"-o","prototext"]),"items: []");
+  assert.equal(run([...none,"-o","template={{len .items}}"]),"0");
+  assert.equal(run([...none,"-o","table"]),"(none)");
+  assert.deepEqual(JSON.parse(run([...none])).items,[]);
+  const one=JSON.parse(run(["robot","list","@"+tenant+"/cli-time","-o","json"]));
+  assert.equal(one.items.length,1);
+  assert.match(run(["robot","list","@"+tenant+"/cli-time","-o","prototext"]),/items\s*\{/);
 }
 
 async function uuidRequestCases(app,workspace,env,ref,uuid){

@@ -133,9 +133,12 @@ impl Config {
 
     fn print_environment(&self, state: bool) -> Result<(), Box<dyn Error>> {
         let mut names: std::collections::BTreeSet<_> =
-            paydirt::environment::NAMES.iter().copied().collect();
-        names.extend(self.authentication.as_ref().and_then(|v| v.introspection.as_ref()).map(|v| v.bearer_env.as_str()));
-        names.extend(self.grant_source.as_ref().and_then(|v| v.bearer_env.as_deref()));
+            paydirt::environment::NAMES.iter().copied().map(String::from).collect();
+        // The display zone is read from this app's own `<APP>_TZ`.
+        names.remove(paydirt::environment::APP_TZ);
+        names.insert(operator::zone_variable());
+        names.extend(self.authentication.as_ref().and_then(|v| v.introspection.as_ref()).map(|v| v.bearer_env.clone()));
+        names.extend(self.grant_source.as_ref().and_then(|v| v.bearer_env.clone()));
         for name in &names {
             if name.is_empty() || !name.bytes().enumerate().all(|(i,c)| c.is_ascii_alphabetic() || c == b'_' || (i > 0 && c.is_ascii_digit())) {
                 return Err("invalid environment variable name in app.json".into());
@@ -143,7 +146,7 @@ impl Config {
         }
         for name in names {
             if state {
-                let mark = if std::env::var_os(name).is_some() { "set" } else { "-" };
+                let mark = if std::env::var_os(&name).is_some() { "set" } else { "-" };
                 println!("{name}\t{mark}");
             } else {
                 println!("{name}");
