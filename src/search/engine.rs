@@ -47,6 +47,12 @@ impl From<String> for Error {
     }
 }
 
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        e.to_string()
+    }
+}
+
 /// A search engine. Each method answers later; what it may also do is said
 /// by the abilities below, each `None` where it has none.
 ///

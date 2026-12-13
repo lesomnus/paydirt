@@ -286,6 +286,23 @@ async fn search_fails_with_its_engine() {
     assert_eq!(names(&res), ["arm"]);
 }
 
+/// payday's searchreindex_test.go:474, its served half: once the indexes are
+/// removed, a search is Unavailable -- not empty, and not the search with no
+/// engine -- the engine asked once.
+#[tokio::test]
+async fn a_search_with_the_indexes_removed_is_unavailable() {
+    let k = kept();
+    k.robot("arm", "");
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    assert_eq!(names(&search(&s, json!({"query":"arm"})).await.unwrap()), ["arm"]);
+    k.index.remove_indexes().await.unwrap();
+    k.engine.take_queries();
+    let err = search(&s, json!({"query":"arm"})).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable, "{err}");
+    assert_eq!(k.engine.take_queries().len(), 1, "the engine was asked, once");
+}
+
 /// payday's TestSearchWaitsOnSoManyEngineCalls: an engine that hangs, ignoring
 /// its deadline, holds a place for each call it was asked until it returns;
 /// with every place held, a search is Unavailable at once, without asking it;
@@ -482,4 +499,142 @@ async fn a_rolled_back_or_refused_write_is_never_indexed() {
         k.drain().await;
         assert!(ids.iter().all(|id| k.engine.doc("robot", *id).is_some()), "most {most}: the loop indexes them");
     }
+}
+
+/// payday's searchreindex_test.go:229. While a new index fills, a search is
+/// answered from the old one; a robot the fill had read and then renamed, one
+/// it had read and then erased, and a thing written before the fill reached its
+/// type are, after the swap, as the rows are; and what the old index held that
+/// no row says is gone.
+#[tokio::test]
+async fn a_reindex_while_the_app_is_written_to() {
+    use paydirt::search::{Doc, Engine, ID_FIELD, Line, Op};
+    let k = kept();
+    let renamed = k.robot("zz-before", "");
+    let erased = k.robot("zz-erased", "");
+    k.drain().await;
+    // A document of a robot no row is: another key of the robots' domain.
+    let mut stale = renamed;
+    stale[10..].copy_from_slice(&[0xff; 6]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    let line = |field: i32, text: String| Line {
+        field,
+        key: String::new(),
+        text,
+    };
+    k.engine
+        .write(&[Op::put(Doc {
+            kind: "robot".into(),
+            id: stale,
+            tenant: k.tenant,
+            version: now,
+            lines: vec![
+                line(ID_FIELD, paydirt::search::id(&stale)),
+                line(4, "zz-stale".into()),
+            ],
+        })])
+        .await
+        .unwrap();
+    // What a call wrote is left to the loop, as the walled writes of payday's.
+    let mut left = Fresh::new(k.index.clone());
+    left.most = 0;
+    let s = k.serve(k.store(), Some((left, SearchLimits::default())));
+    let found = async || {
+        let res = search(&s, json!({"query":"zz"})).await.unwrap();
+        assert!(!k.engine.take_queries().is_empty(), "answered by the index, and not by the Lists");
+        let mut names = names(&res);
+        names.sort();
+        names
+    };
+    assert_eq!(found().await, ["zz-before", "zz-erased"], "the stale document is no row, and shows nothing");
+
+    // Held at the first write to the new index; the first call is the begin.
+    let (into, filling) = tokio::sync::oneshot::channel::<()>();
+    let into = std::sync::Mutex::new(Some(into));
+    let calls = std::sync::Mutex::new(0);
+    let go = Arc::new(tokio::sync::Notify::new());
+    let released = go.clone();
+    k.engine.on_fill().before(Arc::new(move || {
+        let mut n = calls.lock().unwrap();
+        *n += 1;
+        let into = if *n == 2 { into.lock().unwrap().take() } else { None };
+        drop(n);
+        let go = released.clone();
+        Box::pin(async move {
+            if let Some(into) = into {
+                let _ = into.send(());
+                go.notified().await;
+            }
+            Ok(())
+        })
+    }));
+    let index = k.index.clone();
+    let done = tokio::spawn(async move { index.reindex().await });
+    filling.await.unwrap();
+
+    // The robots have been read into the new index; the things not yet.
+    let patch: fleet::proto::app::RobotPatchRequest = serde_json::from_value(
+        json!({"ref":{"id":STANDARD.encode(renamed)},"alias":"zz-after","dateUpdatedForce":true}),
+    )
+    .unwrap();
+    s.robots.patch(patch).await.unwrap();
+    let named: fleet::proto::app::RobotRef =
+        serde_json::from_value(json!({"id":STANDARD.encode(erased)})).unwrap();
+    s.robots.erase(named).await.unwrap();
+    let thing = k.thing("zz-thing");
+    k.drain().await;
+    assert_eq!(found().await, ["zz-after", "zz-thing"], "answered while it fills, by the old index");
+
+    go.notify_one();
+    done.await.unwrap().unwrap();
+    k.engine.on_fill().heal();
+    assert_eq!(found().await, ["zz-after", "zz-thing"]);
+    assert!(k.engine.doc("robot", stale).is_none(), "the old index's stale document is gone");
+    assert!(k.engine.doc("robot", erased).is_none());
+    assert!(k.engine.doc("thing", thing).is_some());
+    let st = paydirt::search::Reindexer::index_state(&k.engine).await.unwrap();
+    assert_eq!(st.shape, k.index.shape);
+}
+
+/// payday's version_test.go:200. A row written from a replica whose clock is
+/// behind the one that stamped it is put at a later version, so the engine
+/// takes the new document and a search finds the row by what it says now.
+#[tokio::test]
+async fn index_follows_a_write_from_a_clock_behind() {
+    let k = kept();
+    let v = k.robot("ve-first", "");
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    let get: fleet::proto::app::RobotGetRequest =
+        serde_json::from_value(json!({"ref":{"id":STANDARD.encode(v)}})).unwrap();
+    let held = s.robots.get(get).await.unwrap().into_owned();
+    let stamped = held.date_updated.as_option().unwrap();
+    let behind = chrono::DateTime::from_timestamp(stamped.seconds - 1, stamped.nanos as u32).unwrap();
+    // The replica: the same database, its clock a second behind the row's version.
+    let replica = k
+        .store()
+        .with_inputs(paydirt_store::Inputs::new(move || behind, |domain| {
+            paydirt_test::id(domain, 1 << 40)
+        }));
+    let mut fresh = Fresh::new(k.index.clone());
+    fresh.most = 0;
+    let r = k.serve(replica, Some((fresh, SearchLimits::default())));
+    let patch: fleet::proto::app::RobotPatchRequest = serde_json::from_value(
+        json!({"ref":{"id":STANDARD.encode(v)},"alias":"ve-second","dateUpdatedForce":true}),
+    )
+    .unwrap();
+    r.robots.patch(patch).await.unwrap();
+    k.drain().await;
+
+    let d = k.engine.doc("robot", v).unwrap();
+    let aliases: Vec<_> = d.lines.iter().filter(|l| l.field == 4).map(|l| l.text.clone()).collect();
+    assert_eq!(aliases, ["ve-second"], "the put of the second write is the newer");
+    let found = async |q: &str| {
+        names(&search(&s, json!({"query":q,"types":["app.Robot"],"match":CONTAINS})).await.unwrap())
+    };
+    assert_eq!(found("ve-second").await, ["ve-second"]);
+    assert!(found("ve-first").await.is_empty());
 }

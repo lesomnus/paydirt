@@ -359,11 +359,20 @@ impl Tree {
                 if !help {
                     return Ok(Some((cmd, &args[i..])));
                 }
-                println!(
-                    "{} {}",
-                    path.replace('/', " "),
-                    self.complete(&path).join(" ")
-                );
+                // The help of --tz names the variable this app reads the zone
+                // from when no --tz is given (`operator::zone_variable`).
+                let flags: Vec<String> = self
+                    .complete(&path)
+                    .into_iter()
+                    .map(|f| {
+                        if f == "--tz" {
+                            format!("--tz [${}]", crate::operator::zone_variable())
+                        } else {
+                            f
+                        }
+                    })
+                    .collect();
+                println!("{} {}", path.replace('/', " "), flags.join(" "));
                 return Ok(None);
             }
             if help || next.is_none() {

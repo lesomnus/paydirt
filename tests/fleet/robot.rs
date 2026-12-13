@@ -195,6 +195,23 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
         };
         Response::ok(Box::pin(stream))
     }
+    // payday's foreign_test: Stamp takes and answers protobuf's own messages,
+    // not this app's, and answers the time it was served at.
+    async fn stamp(
+        &self,
+        _: &N,
+        _: RequestContext,
+        _: ServiceRequest<'_, buffa_types::google::protobuf::Empty>,
+    ) -> ServiceResult<buffa_types::google::protobuf::Timestamp> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| ConnectError::internal(e.to_string()))?;
+        Response::ok(buffa_types::google::protobuf::Timestamp {
+            seconds: now.as_secs() as i64,
+            nanos: now.subsec_nanos() as i32,
+            ..Default::default()
+        })
+    }
     async fn survey(
         &self,
         _: &N,

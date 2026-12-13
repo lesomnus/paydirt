@@ -1061,16 +1061,17 @@ impl Indexer {
     }
 
     /// Makes the index again from the rows beside the one that answers, and
-    /// swaps it in: one at a time across the deployment.
-    pub async fn reindex(&self) -> Result<Reindexed, String> {
+    /// swaps it in: one at a time across the deployment. An engine that makes
+    /// no index beside the one that answers is [`Error::Unsupported`], told
+    /// apart from a reindex that failed ([`Error::Failed`]).
+    pub async fn reindex(&self) -> Result<Reindexed, Error> {
         if self.shape.is_empty() {
-            return Err("search: an indexer has no shape to make an index for: paydirt::search::shape_of(names)".into());
+            return Err(Error::Failed("search: an indexer has no shape to make an index for: paydirt::search::shape_of(names)".into()));
         }
         let Some(r) = self.engine.reindexer() else {
             return Err(Error::Unsupported(
                 "the engine makes no index beside the one that answers; the loop keeps the index it has current from the queue".into(),
-            )
-            .to_string());
+            ));
         };
         let _held = self.hold().await?;
         let began = Instant::now();
@@ -1083,11 +1084,11 @@ impl Indexer {
         };
         if let Err(e) = self.fill(&*f, &mut out.docs).await {
             self.abandon(&*f).await;
-            return Err(e);
+            return Err(e.into());
         }
         if let Err(e) = guard(f.swap()).await {
             self.abandon(&*f).await;
-            return Err(format!("search: swap the new index in: {e}"));
+            return Err(format!("search: swap the new index in: {e}").into());
         }
         out.took = began.elapsed();
         let counts: Vec<_> = out.docs.iter().map(|(k, n)| format!("{k}={n}")).collect();
@@ -1265,13 +1266,14 @@ impl Indexer {
         Ok(s)
     }
 
-    /// Removes every index this deployment made in the engine.
-    pub async fn remove_indexes(&self) -> Result<(), String> {
+    /// Removes every index this deployment made in the engine. An engine that
+    /// cannot say which of its indexes are this deployment's is
+    /// [`Error::Unsupported`].
+    pub async fn remove_indexes(&self) -> Result<(), Error> {
         let Some(r) = self.engine.index_remover() else {
             return Err(Error::Unsupported(
                 "the engine cannot say which of its indexes are this deployment's; remove them with the engine's own tools".into(),
-            )
-            .to_string());
+            ));
         };
         let _held = self.hold().await?;
         guard(r.remove_indexes())
