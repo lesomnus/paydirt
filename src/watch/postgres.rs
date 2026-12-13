@@ -31,12 +31,19 @@ impl Broker for Postgres {
             let (client, mut connection) = tokio_postgres::connect(&self.url, NoTls)
                 .await
                 .map_err(|e| e.to_string())?;
-            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            let (tx, mut rx) = tokio::sync::mpsc::channel(super::BACKLOG);
+            // Set when this subscriber is cut off for falling behind, so that
+            // its stream ends with [`super::BEHIND`] and not a lost connection.
+            let behind = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cut = behind.clone();
             tokio::spawn(async move {
                 while let Some(Ok(message)) = poll_fn(|ctx| connection.poll_message(ctx)).await {
                     if let AsyncMessage::Notification(n) = message
-                        && tx.try_send(n.payload().to_owned()).is_err()
+                        && let Err(e) = tx.try_send(n.payload().to_owned())
                     {
+                        if matches!(e, tokio::sync::mpsc::error::TrySendError::Full(_)) {
+                            cut.store(true, std::sync::atomic::Ordering::Release);
+                        }
                         break;
                     }
                 }
@@ -50,7 +57,7 @@ impl Broker for Postgres {
                 let mut parts=wire::Receiver::default();
                 loop{
                     let payload=tokio::select!{
-                        p=rx.recv()=>p.ok_or("PostgreSQL watch connection interrupted"),
+                        p=rx.recv()=>p.ok_or(if behind.load(std::sync::atomic::Ordering::Acquire){super::BEHIND}else{"PostgreSQL watch connection interrupted"}),
                         _=wire::expiration(parts.deadline())=>Err("incomplete PostgreSQL watch publication"),
                     }?;
                     let packet:serde_json::Value=serde_json::from_str(&payload).map_err(|e|e.to_string())?;

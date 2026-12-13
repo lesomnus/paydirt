@@ -82,9 +82,14 @@ impl Interest {
     }
 }
 pub type Result<T> = std::result::Result<T, String>;
+/// What a subscription a broker cut off for falling behind ends with, in
+/// payday's words (`watch.ErrBehind`). A stream answers it ResourceExhausted:
+/// a client asks again and is given what matches now.
+pub const BEHIND: &str =
+    "this stream fell behind and was cut off; ask again and you will be given what is there now";
 /// How many events a subscriber may fall behind by before the memory broker
-/// cuts it off, as payday's `watch.Backlog`: its stream then ends saying to
-/// reconnect, and a client that reconnects starts from what matches now.
+/// cuts it off, as payday's `watch.Backlog`: its stream then ends with
+/// [`BEHIND`], and a client that asks again starts from what matches now.
 /// Generous, because falling behind costs a client its stream; bounded,
 /// because the one who pays for a slow subscriber is not the write path.
 pub const BACKLOG: usize = 64;
@@ -140,7 +145,7 @@ impl Broker for Memory {
             Ok(async_stream::try_stream! {
                 let _registration=registration;
                 while let Some(event)=rx.next().await {yield event}
-                Err("watch subscription interrupted; reconnect".to_string())?;
+                Err(BEHIND.to_string())?;
             }
             .boxed())
         })
