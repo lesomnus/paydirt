@@ -643,6 +643,13 @@ impl Transaction<'_> {
             req["alias"] = json!(crate::naming::parse(given)?);
         }
         let req = &req;
+        // Read under the row's lock: `FOR UPDATE` on PostgreSQL, and on SQLite
+        // the write transaction, which is begun IMMEDIATE and so is the only
+        // one. The version this write stamps is decided from what this read
+        // finds, so a writer that waits here stamps past the one it waited
+        // for. Without the lock it would read the row as it was, wait only at
+        // its UPDATE, and stamp a version earlier than the one it overwrites
+        // (runtime/tests/reference_cases/times.rs).
         let row = self.lookup(e, &req["ref"], true)?;
         let mut q = Query::new("");
         let mut sets = Vec::new();
@@ -753,14 +760,28 @@ impl Transaction<'_> {
         }
         let mut post = None;
         q.sql = if let Some(stamp) = e.erased() {
-            let at = self.inputs.stamp();
+            // An Erase that keeps the row is a write of it: it stamps a new
+            // version by the rule every write does -- the later of the clock
+            // and one step past the version the row holds, read under this
+            // write's lock -- and the erased mark carries that same time.
+            let version = e.fields.iter().find(|f| f.version && f.is_column());
+            let at = match version {
+                Some(v) => value::next_stamp(&row[&v.json], (self.inputs.clock)())?,
+                None => self.inputs.stamp(),
+            };
             let p = q.param(value::bind(stamp, &at)?, self.db.dialect());
+            let mut sets = vec![format!("{}={p}", quote(&stamp.column()))];
             let mut image = row.clone();
-            image[&stamp.json] = at;
+            image[&stamp.json] = at.clone();
+            if let Some(v) = version {
+                let p = q.param(value::bind(v, &at)?, self.db.dialect());
+                sets.push(format!("{}={p}", quote(&v.column())));
+                image[&v.json] = at;
+            }
             post = Some(image);
             format!(
-                "UPDATE {table} AS r SET {}={p} WHERE {}",
-                quote(&stamp.column()),
+                "UPDATE {table} AS r SET {} WHERE {}",
+                sets.join(","),
                 conditions.join(" AND ")
             )
         } else {

@@ -293,10 +293,12 @@ fn a_write_that_waits_on_another_stamps_past_it() {
         let (locked, acquired) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let (done, finished) = mpsc::channel();
-        let (who, row, at) = (&who, &row, &at);
+        // Both opened before the race: opening a store sets up its tables,
+        // which would wait on the first writer for a reason of its own.
+        let (mut a, mut b) = (at(20), at(5));
+        let (who, row) = (&who, &row);
         std::thread::scope(|scope| {
             let first = scope.spawn(move || {
-                let mut a = at(20);
                 a.handle(Packet::Begin {
                     id: "first".into(),
                     frame: who.clone(),
@@ -323,7 +325,6 @@ fn a_write_that_waits_on_another_stamps_past_it() {
             });
             acquired.recv_timeout(Duration::from_secs(10)).unwrap();
             scope.spawn(move || {
-                let mut b = at(5);
                 done.send(invoke(
                     &mut b,
                     who,
@@ -355,5 +356,50 @@ fn a_write_that_waits_on_another_stamps_past_it() {
             );
             assert_eq!(second["alias"], "vr-second");
         });
+    });
+}
+
+/// payday's version_test.go:93, its soft Erase, as the rule is now: an Erase
+/// that keeps the row is a write of it. From a clock behind the row's version
+/// it stamps one step past it, and the erased mark carries that same time.
+#[test]
+fn an_erase_that_keeps_the_row_stamps_a_version_past_the_one_it_held() {
+    backends(|f, url, _| {
+        let (mut db, clock) = clocked(f.open(url, &f.policies, false));
+        let (t, _) = world(&mut db);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        clock.store(10_000_000_000, Ordering::SeqCst);
+        let row = invoke(
+            &mut db,
+            &who,
+            call(
+                "Robot",
+                "Add",
+                json!({"tenant":owner(t),"alias":"ve-erased"}),
+            ),
+        )
+        .unwrap();
+        clock.store(9_000_000_000, Ordering::SeqCst);
+        let erased = invoke(&mut db, &who, call("Robot", "Erase", key(&row))).unwrap();
+        assert_eq!(erased["erased"], true);
+        let past = (version(&row) + chrono::TimeDelta::nanoseconds(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let id = STANDARD.decode(row["id"].as_str().unwrap()).unwrap();
+        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let key = if url.starts_with("postgres") {
+            format!("decode('{hex}','hex')")
+        } else {
+            format!("x'{hex}'")
+        };
+        assert_eq!(
+            count_sql(
+                url,
+                &format!(
+                    "SELECT COUNT(*) AS n FROM \"pd_app__Robot\" WHERE \"f1\"={key} AND \"f13\"='{past}' AND \"f14\"='{past}'"
+                ),
+            ),
+            1,
+            "the erased row holds one step past its version, as its version and as its erased mark"
+        );
     });
 }
