@@ -1,6 +1,6 @@
 # Paydirt
 
-Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `35f81e3`](https://github.com/lesomnus/payday/tree/35f81e3c4dc63605541849c49d6e547b869d87a5).
+Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `7eeb8aa`](https://github.com/lesomnus/payday/tree/7eeb8aaf478f32f7f6886a00596e90e48dd586da).
 
 ## Create an app
 
@@ -69,7 +69,7 @@ The server reads its start values from `env`, by the names in `paydirt::environm
 | `PAYDIRT_SEEDS` | Rows for an empty database: a JSON array of `{"entity": ..., "row": ...}`. |
 | `PAYDAY_SANDBOX_DIR` | Payday's. Absent or empty keeps the database and the files in memory. |
 
-The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `35f81e3`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
+The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `7eeb8aa`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
 
 ## Run the original Robot fixture
 

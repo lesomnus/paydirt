@@ -24,12 +24,12 @@ addmany_test.go	281	TestAnAddManyAnswersWithNoSecret	verified	store/sqlite+postg
 addmany_test.go	320	TestAnAddManyIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1980	-	
 addmany_test.go	350	TestAnAddManyAsksAboutARowOnceInATransaction	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1980	-	
 addmany_test.go	402	TestAnAddManyThatFailsPartwayIsNotCommitted	verified	store/sqlite+postgres	runtime/tests/entity.rs#L134	-	
-admission_test.go	40	TestAdmissionHasBothPrincipalsAndRedactsEveryImage	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L738	-	
-admission_test.go	96	TestAdmissionCannotExpandGateOrWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L738	-	
+admission_test.go	40	TestAdmissionHasBothPrincipalsAndRedactsEveryImage	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L744	-	
+admission_test.go	96	TestAdmissionCannotExpandGateOrWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L744	-	
 admission_test.go	115	TestAdmissionOuterRequestAndJoinedRefusal	verified	connect/sqlite+postgres;drpc/opfs	web/generated-pair.js#L10	-	
-admission_test.go	140	TestAdmissionTimeoutRollsBackAndDirectEntCannotBypass	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L738	-	
+admission_test.go	140	TestAdmissionTimeoutRollsBackAndDirectEntCannotBypass	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L744	-	
 admission_test.go	152	TestAdmissionRejectsUnknownAndInternalEntitySelection	verified	store/sqlite+postgres	runtime/tests/admission.rs#L111	-	
-admission_test.go	168	TestACallAdmissionIsNotAskedAboutIsAdmittedAsOneLetThrough	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L449	-	contract half; the Go call counts are not ported
+admission_test.go	168	TestACallAdmissionIsNotAskedAboutIsAdmittedAsOneLetThrough	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L665	-	contract half; the Go call counts are not ported
 aftercmd_test.go	44	TestAnAppIsToldAfterAGeneratedCall	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	88	TestAnAppIsToldAfterAUnaryCall	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	123	TestNothingIsToldOfACallThatWasNotMade	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
@@ -54,10 +54,10 @@ assetclient_test.go	192	TestACommandWithNoClientSendsTheFileInTheCall	tracked			
 assetclient_test.go	229	TestACommandRefusesAFileItCannotReadBeforeAnyCall	tracked			135	
 assetclient_test.go	267	TestAStrictRequestNamesNoFile	tracked			135	
 assetclient_test.go	298	TestACommandUploadsForTheTenantItIsTold	tracked			135	
-assetkeep_test.go	84	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
-assetkeep_test.go	103	TestEraseNowPassesOverWhatARowRefersTo	tracked			135	
-assetkeep_test.go	123	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
-assetkeep_test.go	145	TestTheReadOfTheRowsIsEveryRowInPages	tracked			135	
+assetkeep_test.go	85	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
+assetkeep_test.go	104	TestEraseNowPassesOverWhatARowRefersTo	tracked			135	
+assetkeep_test.go	124	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
+assetkeep_test.go	146	TestTheReadOfTheRowsIsEveryRowInPages	tracked			135	
 broker_test.go	32	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
 broker_test.go	79	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
@@ -107,8 +107,8 @@ digest_test.go	636	TestAKindACheckDoesNotReadIsSaidWithWhy	verified	store/sqlite
 digest_test.go	651	TestARowNobodyWroteSinceItsWindowIsCarriedForward	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L443	-	
 domains_test.go	54	TestTheManifestAndTheAccessRecordAreTheDomainsTheAppGivesThem	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L836	-	
 entitle_test.go	194	TestTheCopyIsWhatTheSourceSays	verified	connect/sqlite+postgres	web/generated-billing.mjs#L23	-	
-entitle_test.go	304	TestTwoWritesCannotBothPassALimitOfOne	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1101	-	
-entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1101	-	
+entitle_test.go	304	TestTwoWritesCannotBothPassALimitOfOne	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1107	-	
+entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1107	-	
 entitle_test.go	445	TestTheCopyGoesWithItsTenant	verified	connect/sqlite+postgres	web/generated-billing.mjs#L20	-	
 entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/grant-source	web/generated-grant-follower.mjs#L74	-	
 files_test.go	137	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L956	-	
@@ -144,7 +144,7 @@ labels_test.go	135	TestListByLabelsKeyIsTheCallersString	verified	store/sqlite+p
 layers_test.go	205	TestTenantIsNotPutUpFromInsideOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 layers_test.go	230	TestAHolderIsAddedToATenantYouCanSee	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 layers_test.go	266	TestARowIsAddedToATenantYouCanSee	verified	connect/sqlite+postgres	web/generated-cell.mjs#L81	-	
-layers_test.go	331	TestTheTrailIsFiledUnderWhatChanged	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
+layers_test.go	331	TestTheTrailIsFiledUnderWhatChanged	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 layers_test.go	383	TestTheTrailOfASoftEraseIsFiledUnderWhatWasErased	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 layers_test.go	437	TestTheTrailOfASoftEraseIsReadableByTheErased	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 layers_test.go	477	TestTheTrailOfAHardEraseIsFiledUnderTheActor	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
@@ -154,18 +154,18 @@ layers_test.go	624	TestTheTrailIsNotWrittenByHand	verified	store/sqlite+postgres
 layers_test.go	648	TestEveryWriteIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
 layers_test.go	709	TestTheTrailTakesNoNullFromPayday	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
 layers_test.go	785	TestAWriteNothingCouldRecordIsUndone	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
-layers_test.go	877	TestARecorderMayDropAWriteItIsNotFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
-layers_test.go	961	TestTheTrailNamesWhatChangedByKind	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
-layers_test.go	1005	TestASoftErasedRowIsGoneToEveryReadAndStillThere	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
-layers_test.go	1058	TestTheWallReadsTheKeyRatherThanWalkingToIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
-layers_test.go	1130	TestAHookGivenTwiceIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
-layers_test.go	1150	TestTheWallAndSomethingElse	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
-layers_test.go	1208	TestBothSidesOfAWriteAboutTwoTenantsReadIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
-layers_test.go	1285	TestAnEdgeIsARead	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L17	-	
-layers_test.go	1355	TestAnEdgeThatCanMoveIsAskedAgainWhenItDoes	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
-layers_test.go	1451	TestAStampIsNotAssertedByARequest	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
-layers_test.go	1516	TestAStampOnPaydaysHolderIsNotAssertedEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
-layers_test.go	1576	TestAnEdgeAnOverlayGivesTheHolderIsARead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
+layers_test.go	879	TestARecorderMayDropAWriteItIsNotFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
+layers_test.go	963	TestTheTrailNamesWhatChangedByKind	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
+layers_test.go	1007	TestASoftErasedRowIsGoneToEveryReadAndStillThere	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
+layers_test.go	1060	TestTheWallReadsTheKeyRatherThanWalkingToIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
+layers_test.go	1132	TestAHookGivenTwiceIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
+layers_test.go	1152	TestTheWallAndSomethingElse	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
+layers_test.go	1210	TestBothSidesOfAWriteAboutTwoTenantsReadIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
+layers_test.go	1287	TestAnEdgeIsARead	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L17	-	
+layers_test.go	1357	TestAnEdgeThatCanMoveIsAskedAgainWhenItDoes	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
+layers_test.go	1453	TestAStampIsNotAssertedByARequest	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
+layers_test.go	1518	TestAStampOnPaydaysHolderIsNotAssertedEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
+layers_test.go	1578	TestAnEdgeAnOverlayGivesTheHolderIsARead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 list_select_test.go	19	TestAListTakesASelect	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L41	-	
 list_test.go	35	TestListReadsThroughInPages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L19	-	
 list_test.go	77	TestAFullLastPageEndsTheCursor	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L23	-	
@@ -183,18 +183,13 @@ meter_test.go	136	TestEveryDeclaredMeterCountsWhatItSays	verified	connect/sqlite
 meter_test.go	261	TestMeterTenantsIsEveryTenant	verified	store/sqlite	runtime/tests/meter.rs#L145	-	
 meter_test.go	306	TestTheAppReadsItsMetersOnASchedule	verified	unit	runtime/tests/meter.rs#L34	-	
 move_test.go	22	TestMove	verified	connect/sqlite+postgres;drpc/opfs	web/generated-move.js#L21	-	
-move_test.go	104	TestMoveIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
-named_test.go	135	TestANameThroughARowTheCallerCannotSeeIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L62	-	
-named_test.go	236	TestAFilterOrAWatchByANameThroughAnotherTenantIsANameOfNoRow	verified	connect/sqlite	tests/fleet/contract.rs#L226	-	TokenScope is not ported: Paydirt has no token scope (scope_test.go:62)
-named_test.go	293	TestARowANameGoesThroughIsReadOnceATransaction	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
-named_test.go	361	TestASinkWithNoGateInFrontDoesNotReadWhatANameGoesThrough	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
-named_test.go	408	TestAStepThatNamesNothingIsRefusedAsTheServerRefusesIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L174	-	the code; the Go server's words are not ported
-named_test.go	470	TestTheGateAsksTheRelationsNothingAboutAStep	tracked			137	
-named_test.go	564	TestACallerRefusedItsTenantsRowWritesItsRobotsByName	tracked			137	
-named_test.go	597	TestWhatAStepsReadFoundAnswersNoReadOfAnEdge	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
-named_test.go	723	TestOnlyTheGatesReadOfAStepIsTheScopesAlone	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
-named_test.go	772	TestAStepsReadSentOnAsACopyIsTheGatesRead	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
-named_test.go	807	TestTheGatesReadOfAStepIsAnsweredOnce	not-applicable			-	pins the gate's step-read machinery, which payday removes: a name is resolved under the scope inside Patch and Apply (owner 2026-12-13)
+move_test.go	104	TestMoveIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
+named_test.go	104	TestANameThroughARowTheCallerCannotSeeIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L113	-	
+named_test.go	205	TestAFilterOrAWatchByANameThroughAnotherTenantIsANameOfNoRow	verified	connect/sqlite	tests/fleet/contract.rs#L226	-	TokenScope is not ported: Paydirt has no token scope (scope_test.go:62)
+named_test.go	259	TestAWalledSinkWithNoGateAnswersANameThroughAnotherTenantAsNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L271	-	the store is the walled sink, and the served stack calls the same store, so the gate half is the same answer
+named_test.go	315	TestAStepThatNamesNothingIsRefusedAsTheServerRefusesIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L338	-	the code and the field path, before a scope is asked; the Go server's words are not ported
+named_test.go	377	TestTheGateAsksTheRelationsNothingAboutAStep	tracked			137	
+named_test.go	471	TestACallerRefusedItsTenantsRowWritesItsRobotsByName	tracked			137	
 names_test.go	27	TestANameIsFoldedOnTheWayIn	verified	store/sqlite+postgres	runtime/tests/naming.rs#L49	-	
 names_test.go	59	TestANameThatIsNotOneIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L172	-	
 names_test.go	86	TestTheDeploymentPathIsNotAWayAround	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L172	-	
@@ -251,7 +246,7 @@ page_test.go	15	TestAllPagesPreserveTheRequestAndStopWhenTheConsumerStops	verifi
 page_test.go	54	TestAllPagesYieldAPartialFailureWithoutRetrying	verified	unit	tests/page.rs#L33	-	
 page_test.go	85	TestAllPagesStopOnFailureAndCancellation	verified	unit	tests/page.rs#L33	-	
 page_test.go	133	TestAllPagesWalkTheRealServerAndClient	verified	connect/sqlite	tests/fleet/pages.rs#L16	-	
-pallet_test.go	21	TestAnAddOfAnEntityInNoTenantSetsItsEdgeOnlyInsideTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L202	-	
+pallet_test.go	21	TestAnAddOfAnEntityInNoTenantSetsItsEdgeOnlyInsideTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L418	-	
 past_test.go	54	TestThePastIsWrittenAndReadBack	verified	connect/sqlite+postgres;drpc/opfs	web/generated-past.js#L17	-	
 past_test.go	234	TestAnEventIsReadBackByItsKind	verified	store/sqlite+postgres	runtime/tests/reference_cases/history.rs#L376	-	
 pastexpire_test.go	499	TestAnExpiryIsWhatItsDryRunSays	verified	store/sqlite+postgres	runtime/tests/past_expiry.rs#L127	-	
@@ -327,8 +322,8 @@ pdcmd_test.go	1041	TestACommandOfTheAppsOwnGetsTheSameConnection	verified	connec
 pdcmd_test.go	1097	TestListReadsTheOtherWayAndInANamedOrder	verified	connect/sqlite+postgres	web/generated-operator.mjs#L80	-	
 pdcmd_test.go	1158	TestAWrongFlagIsRefusedBeforeTheConnectorIsAsked	verified	connect/sqlite+postgres	web/generated-operator.mjs#L125	-	
 pdcmd_test.go	1201	TestATemplateThatDoesNotParseNamesItsFlag	verified	connect/sqlite+postgres	web/generated-operator.mjs#L134	-	
-plate_test.go	53	TestAWriteOfAnEntityNoRequestAddsMovesItsEdgeOnlyInsideTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L269	-	
-plate_test.go	96	TestAWriteOfAnEntityNoRequestAddsByANameThroughAnotherTenantIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L269	-	
+plate_test.go	53	TestAWriteOfAnEntityNoRequestAddsMovesItsEdgeOnlyInsideTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L485	-	
+plate_test.go	96	TestAWriteOfAnEntityNoRequestAddsByANameThroughAnotherTenantIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L485	-	
 policy_test.go	61	TestAPolicyIsWhatASecondBinaryIsBuiltFrom	verified	connect/sqlite	web/generated-web-contracts.mjs#L68	-	
 portrait_test.go	67	TestAPortraitIsTheHoldersGet	tracked			135	
 portrait_test.go	108	TestAPortraitWithNoCredentialIsRefusedAsTheCallIs	tracked			135	
@@ -345,7 +340,7 @@ reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgr
 reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-	
 reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-	
 reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-	
-recordcause_test.go	129	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
+recordcause_test.go	141	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	86	TestTheKindIsCheckedOnEveryVerbThatTakesOne	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
@@ -422,14 +417,13 @@ relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	defer
 relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relationships_guide_test.go	160	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relationships_guide_test.go	296	TestRelationshipsGuideProjectorHidesAnEventTheEngineDenies	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relationships_guide_test.go	495	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relationships_guide_test.go	322	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRemainNull	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	52	TestDirectMethodRefusesRepresentationAtTransportAndInsideTheProcess	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	69	TestDelegatedWriteRecordsTheCallerAsAnAskedOneDoes	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	held over a delegation the verifier marks (Person.delegated); the trail line is read from the store
 representation_test.go	90	TestDirectMethodRefusesADelegatedCall	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every represented call, delegated or not, is refused a direct method
-representing_guide_test.go	62	TestRepresentingGuideDelegationCoversWhatItNames	tracked	connect/sqlite	tests/fleet/delegation.rs#L76	134	Watch and the dispatched methods are held to Covers; the Search half waits on the cross-type search of #134
+representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	tracked	connect/sqlite	tests/fleet/delegation.rs#L76	134	Watch and the dispatched methods are held to Covers; the Search half waits on the cross-type search of #134
 resource_callers_test.go	152	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
 resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	tracked			137	
 resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	tracked			137	
@@ -453,17 +447,17 @@ scope_test.go	62	TestATokensScopeIsWhatItsHandlerReads	tracked			137
 sealrace_test.go	45	TestASealBlankedStaysBlankedBesideACarry	verified	store/postgres	runtime/tests/trail_integrity.rs#L497	-	
 search_callers_test.go	63	TestSearchServedToAnybodyFindsNothing	tracked	connect/sqlite+postgres	web/generated-search.mjs#L135	134	
 search_callers_test.go	98	TestSearchByADelegationFindsNothing	tracked			134	
-search_callers_test.go	153	TestSearchServedToAnybodyFindsWhatThePublicSetNames	tracked			134	
-search_callers_test.go	202	TestSearchByADelegationFindsWhatItCovers	tracked			134	
-search_callers_test.go	242	TestSearchAsAnAccountItselfFindsNothing	tracked			134	
-search_callers_test.go	277	TestSearchIsAskedOfTheRelationsAsSearch	tracked			134	
-search_callers_test.go	316	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	tracked			134	
+search_callers_test.go	150	TestSearchServedToAnybodyFindsWhatThePublicSetNames	tracked			134	
+search_callers_test.go	199	TestSearchByADelegationFindsWhatItCovers	tracked			134	
+search_callers_test.go	239	TestSearchAsAnAccountItselfFindsNothing	tracked			134	
+search_callers_test.go	274	TestSearchIsAskedOfTheRelationsAsSearch	tracked			134	
+search_callers_test.go	313	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	tracked			134	
 search_doc_test.go	40	TestTheDocumentOfEachSearchedRow	tracked			134	
 search_doc_test.go	193	TestSearchNamesListsTheEntitiesThatDeclareASearch	verified	connect/sqlite+postgres	web/generated-search.mjs#L16	-	
 search_guide_test.go	94	TestSearchNarrowedByTheGuidesWrapper	not-applicable			-	the guide's Go wrapper example; the rule it shows is search_test.go:685
 search_guide_test.go	168	TestASearchIsRecordedAndItsQueryIsNot	tracked			134	
 search_reads_test.go	151	TestSearchReadsThroughALayerMoreRowsThanItAnswers	not-applicable			-	pins how many List and Get calls a search makes through a Go layer
-search_reads_test.go	350	TestALayerTellsACallersOwnReadByWhatWasDispatched	not-applicable			-	pins what grpc.Method answers inside a Go layer's read
+search_reads_test.go	352	TestALayerTellsACallersOwnReadByWhatWasDispatched	not-applicable			-	pins what grpc.Method answers inside a Go layer's read
 search_test.go	323	TestSearchFindsWhatAPersonTypes	tracked	connect/sqlite+postgres	web/generated-search.mjs#L63	134	
 search_test.go	377	TestSearchForANumberFindsNoRowByItsIdentifier	tracked	connect/sqlite+postgres	web/generated-search.mjs#L84	134	
 search_test.go	428	TestSearchSaysWhatItDidNotRead	tracked	connect/sqlite+postgres	web/generated-search.mjs#L147	134	
@@ -476,8 +470,8 @@ search_test.go	785	TestSearchFailsWithItsEngine	verified	connect/sqlite	tests/fl
 search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	tracked			134	
 search_test.go	859	TestSearchWithNoFrameFindsNothing	tracked	connect/sqlite+postgres	web/generated-search.mjs#L135	134	
 search_test.go	897	TestSearchAsARepresentedCaller	tracked			134	
-search_test.go	966	TestSearchAsAnAccount	tracked			134	
-search_test.go	1026	TestSearchAsksAboutEverySearchableType	tracked			134	
+search_test.go	970	TestSearchAsAnAccount	tracked			134	
+search_test.go	1030	TestSearchAsksAboutEverySearchableType	tracked			134	
 search_unread_test.go	101	TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere	tracked			134	
 search_unread_test.go	233	TestSearchCannotBePaddedToReadARowItsScopeHides	tracked			134	
 search_unread_test.go	278	TestSearchAsksNoMoreRoundsForARowItsScopeHides	tracked			134	
@@ -492,6 +486,7 @@ search_unread_test.go	836	TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrou
 search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead	tracked			134	
 search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	verified	connect/sqlite	tests/fleet/search.rs#L294	-	
 search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	verified	connect/tls-sqlite	web/generated-serving.mjs#L82	-	
+searcher_test.go	23	TestASearcherMakesEverythingOfOneEngine	not-applicable			-	pins what Go's pd.NewSearcher wires into Build: its fields, Unary interceptors and Spin list
 searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L710	-	
 searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L746	134	store half held (every write path, Get NotFound with the document gone); the app RPC (Move) and ResourceService search halves are not yet ported
 searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L908	-	
@@ -536,9 +531,10 @@ secret_test.go	219	TestASecretIsNotStreamed	verified	connect/sqlite+postgres	web
 secret_test.go	268	TestASecretIsNotAnsweredWithByAnRpcOfTheAppsOwn	verified	connect/sqlite	tests/fleet/contract.rs#L117	-	
 secret_test.go	301	TestASecretIsNotAnsweredWithThroughAnEdge	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L651	-	
 secret_test.go	339	TestASecretIsNotAnsweredWithFromInsideAnAnswer	verified	connect/sqlite	tests/fleet/contract.rs#L184	-	
+secretgate_test.go	30	TestAGatedStackAnswersNoSecretWithNoLayerNamingIt	verified	connect/sqlite	tests/fleet/contract.rs#L117	-	the generated interceptor clears a secret from every answer it serves, so nothing in the app names it, and the app's own handler beneath it holds the value as stored
 seen_test.go	74	TestATransactionAsksAboutARowOnce	verified	store/sqlite+postgres	runtime/src/seen.rs#L109	-	
 seen_test.go	118	TestWhatOneFrameSawIsNotAnotherFramesAnswer	verified	store/sqlite+postgres	runtime/src/seen.rs#L137	-	
-seen_test.go	146	TestTheSinkComparesWhatItRemembers	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
+seen_test.go	146	TestTheSinkComparesWhatItRemembers	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 seen_test.go	189	TestARowWrittenInTheTransactionIsAskedAboutAgain	verified	store/sqlite+postgres	runtime/src/seen.rs#L113	-	
 select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L206	-	
 serve_test.go	26	TestTheAppIsWhatTheAppWrote	verified	connect/sqlite+postgres	web/generated-cell.mjs#L119	-	
@@ -566,7 +562,7 @@ spicedb_test.go	972	TestSpiceDBRefusesToStartOnANameItCannotTake	deferred			133	
 spicedb_test.go	1012	TestSpiceDBWatchSendsOnlyWhatTheCallerMayRead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 spicedb_walk_test.go	33	TestSpiceDBRefusesEveryGeneratedPath	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 stale_test.go	23	TestAPatchWhoseVersionMovedIsRefused	verified	store/sqlite+postgres	runtime/tests/entity.rs#L109	-	
-stamp_test.go	23	TestAStampIsWrittenByTheServer	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L895	-	
+stamp_test.go	23	TestAStampIsWrittenByTheServer	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 stamp_test.go	53	TestAStampIsNotTheCallersToWrite	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L27	-	
 stamp_test.go	82	TestTheWallReadsTheStamp	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L25	-	
 stamp_test.go	127	TestAReadingWithNoRobotIsRefused	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L26	-	
@@ -611,14 +607,14 @@ valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRef
 verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-	
 verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-	
 verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-	
-version_test.go	93	TestAVersionGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
-version_test.go	140	TestAVersionGoesBackByACheckedWriteFromAClockBehind	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
-version_test.go	181	TestAVersionThatComesBackToOneAReaderHoldsIsNoChange	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L223	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
-version_test.go	209	TestIndexKeepsTheEarlierDocumentWhenAVersionGoesBack	tracked			134	its premise, a write stamped behind, is gone (a version never goes back, owner 2026-12-13); a literal re-match of a stale engine document is not yet ported
+version_test.go	90	TestAVersionNeverGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
+version_test.go	134	TestACheckedWriteFromAClockBehindStepsPastTheVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
+version_test.go	173	TestAVersionNeverComesBackToOneAReaderHolds	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L223	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
+version_test.go	200	TestIndexFollowsAWriteFromAClockBehind	tracked			134	its premise, a write stamped behind, is gone (a version never goes back, owner 2026-12-13); a literal re-match of a stale engine document is not yet ported
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
-wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L370	-	
-wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L370	-	
+wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
+wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
 watch_test.go	70	TestWatchBeginsWithWhatIsThere	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L38	-	
 watch_test.go	98	TestWatchSendsStateAndNotADelta	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L41	-	
 watch_test.go	136	TestARemovalIsSaidByAbsence	verified	connect/sqlite+postgres;drpc/opfs	web/generated-query.js#L44	-	
