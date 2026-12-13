@@ -5,6 +5,7 @@ edition = "2024"
 license = "Apache-2.0"
 [dependencies]
 paydirt = {path="..",features=["watch-postgres"]}
+paydirt-store = {path="../runtime"}
 axum = {version="0.8",default-features=false,features=["tokio","http1","http2"]}
 connectrpc = {version="=0.8.2",default-features=false,features=["server","json"]}
 serde = {version="1",features=["derive"]}
