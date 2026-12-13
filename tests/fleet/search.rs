@@ -7,12 +7,16 @@ use buffa::Message;
 use connectrpc::{ErrorCode, client::ClientConfig};
 use fleet::{
     proto::{
-        app::{Robot, RobotAddRequest, Tenant},
+        app::{Reading, Robot, RobotAddRequest, Tenant},
         payday::{SearchRequest, SearchResponse},
         shared::Thing,
     },
     router,
-    services::{app::RobotServiceClient, payday::ResourceServiceClient},
+    services::{
+        app::{RobotServiceClient, TenantServiceClient},
+        payday::ResourceServiceClient,
+        shared::ThingServiceClient,
+    },
     storage::SEARCH_TABLE,
     transport::{Database, MODEL, POLICIES, SearchLimits},
 };
@@ -58,11 +62,18 @@ fn kept() -> Kept {
     k
 }
 
+type Transport = connectrpc::client::ServiceTransport<connectrpc::ConnectRpcService>;
+
 /// Clients of a server of the app, as the tenant's member.
 struct Served {
-    resources: ResourceServiceClient<connectrpc::client::ServiceTransport<connectrpc::ConnectRpcService>>,
-    robots: RobotServiceClient<connectrpc::client::ServiceTransport<connectrpc::ConnectRpcService>>,
+    resources: ResourceServiceClient<Transport>,
+    robots: RobotServiceClient<Transport>,
+    tenants: TenantServiceClient<Transport>,
+    things: ThingServiceClient<Transport>,
 }
+
+/// The member's credential.
+const MEMBER: (&str, &str) = ("authorization", "Bearer member");
 
 impl Kept {
     /// The store every write goes through: a line on the queue for each.
@@ -73,24 +84,89 @@ impl Kept {
     /// A server of `store` that asks `engine` and indexes what a call wrote
     /// with `fresh`; one with no engine when `engine` is none.
     fn serve(&self, store: Store, engine: Option<(Fresh, SearchLimits)>) -> Served {
-        let mut db = Database::from_store(
-            store,
-            &json!({"member":hex::encode(self.tenant)}).to_string(),
-        )
-        .unwrap()
-        .allow_general_writes(true);
+        self.serve_as(self.database(store, engine), &[MEMBER])
+    }
+
+    /// The server [`Kept::serve`] makes, before it is served.
+    fn database(&self, store: Store, engine: Option<(Fresh, SearchLimits)>) -> Database {
+        self.database_of(store, engine, json!({"member":hex::encode(self.tenant)}))
+    }
+
+    /// [`Kept::database`] with the callers `principals` names.
+    fn database_of(&self, store: Store, engine: Option<(Fresh, SearchLimits)>, principals: Value) -> Database {
+        let mut db = Database::from_store(store, &principals.to_string())
+            .unwrap()
+            .allow_general_writes(true);
         if let Some((fresh, limits)) = engine {
             db = db.with_search(fresh, limits);
         }
-        let (transport, config) = paydirt_test::client(router(db, "search".into()));
-        let config: ClientConfig = config.with_default_header(
-            "authorization",
-            http::HeaderValue::from_static("Bearer member"),
-        );
+        db
+    }
+
+    /// `db` served to a caller who sends `headers`.
+    fn serve_as(&self, db: Database, headers: &[(&'static str, &'static str)]) -> Served {
+        let (transport, mut config) = paydirt_test::client(router(db, "search".into()));
+        for (k, v) in headers {
+            config = config.with_default_header(*k, http::HeaderValue::from_static(v));
+        }
+        let config: ClientConfig = config;
         Served {
             resources: ResourceServiceClient::new(transport.clone(), config.clone()),
-            robots: RobotServiceClient::new(transport, config),
+            robots: RobotServiceClient::new(transport.clone(), config.clone()),
+            tenants: TenantServiceClient::new(transport.clone(), config.clone()),
+            things: ThingServiceClient::new(transport, config),
         }
+    }
+
+    /// A server of each path: with no engine, and with the engine and the
+    /// index caught up with every write.
+    async fn paths(&self, limits: SearchLimits) -> [(bool, Served); 2] {
+        self.drain().await;
+        [
+            (false, self.serve(self.store(), None)),
+            (true, self.served(limits)),
+        ]
+    }
+
+    /// A second tenant, "other", which the member is not.
+    fn other(&self) -> [u8; 16] {
+        let other = paydirt_test::id(1, 301);
+        self.store()
+            .seed(vec![(
+                "app.Tenant".into(),
+                json!({"id":STANDARD.encode(other),"alias":"other"}),
+            )])
+            .unwrap();
+        other
+    }
+
+    /// `method` of `entity` called as `tenant`, beneath the servers.
+    fn call_in(&self, tenant: [u8; 16], entity: &str, method: &str, request: Value) -> Value {
+        self.store()
+            .call(
+                &Scope::Tenant(tenant.to_vec()),
+                Call {
+                    entity: entity.into(),
+                    method: method.into(),
+                    request,
+                },
+            )
+            .unwrap()
+    }
+
+    fn robot_in(&self, tenant: [u8; 16], alias: &str, keeper: &str) -> [u8; 16] {
+        id_of(&self.call_in(
+            tenant,
+            "app.Robot",
+            "Add",
+            json!({"tenant":{"id":STANDARD.encode(tenant)},"alias":alias,"keeper":keeper}),
+        )["id"])
+    }
+
+    /// Erases a row beneath the servers, as `tenant`: the index has it until
+    /// a pass takes the line.
+    fn erase_in(&self, tenant: [u8; 16], entity: &str, id: [u8; 16]) {
+        self.call_in(tenant, entity, "Erase", json!({"id":STANDARD.encode(id)}));
     }
 
     /// A server with the engine, which indexes what a call wrote.
@@ -169,6 +245,7 @@ fn names(res: &SearchResponse) -> Vec<String> {
                 "app.Robot" => Robot::decode_from_slice(bytes).unwrap().alias,
                 "shared.Thing" => Thing::decode_from_slice(bytes).unwrap().alias,
                 "app.Tenant" => Tenant::decode_from_slice(bytes).unwrap().alias,
+                "app.Reading" => hex::encode(Reading::decode_from_slice(bytes).unwrap().id),
                 other => panic!("a hit of {other}"),
             }
         })
@@ -637,4 +714,1151 @@ async fn index_follows_a_write_from_a_clock_behind() {
     };
     assert_eq!(found("ve-second").await, ["ve-second"]);
     assert!(found("ve-first").await.is_empty());
+}
+
+const PREFIX: &str = "SEARCH_MATCH_PREFIX";
+const EXACT: &str = "SEARCH_MATCH_EXACT";
+const UNSPECIFIED: &str = "SEARCH_MATCH_UNSPECIFIED";
+
+/// The type and reason of each type a search said it did not read.
+fn reasons(res: &SearchResponse) -> Vec<(String, String)> {
+    res.incomplete
+        .iter()
+        .map(|v| {
+            let reason = serde_json::to_value(&v.reason).unwrap();
+            (v.r#type.clone(), reason.as_str().unwrap_or_default().to_owned())
+        })
+        .collect()
+}
+
+/// An identifier of the shared things' domain, its hex digits with `0057` at
+/// `at`.
+fn thing_holding(at: usize) -> [u8; 16] {
+    let mut h = hex::encode(paydirt::mint(13)).into_bytes();
+    h[at..at + 4].copy_from_slice(b"0057");
+    hex::decode(h).unwrap().try_into().unwrap()
+}
+
+/// payday's TestSearchFindsWhatAPersonTypes, on both paths: a fragment finds
+/// rows of two types at once; typed in full-width, a name stored in
+/// half-width; typed composed, Hangul stored decomposed; two Hangul letters in
+/// the middle of a word; a label's value under the key named and not under
+/// another; and a row by the first and the last 8 hex digits of its
+/// identifier.
+#[tokio::test]
+async fn search_finds_what_a_person_types() {
+    let k = kept();
+    // 회의실 decomposed, as a Mac stores it.
+    let nfd = "\u{1112}\u{116c}\u{110b}\u{1174}\u{1109}\u{1175}\u{11af}";
+    assert_ne!(nfd, "회의실");
+    k.call_in(
+        k.tenant,
+        "app.Tenant",
+        "Patch",
+        json!({"ref":{"id":STANDARD.encode(k.tenant)},"name":nfd,"desc":"회의실의자",
+            "labels":{"cad/file":"Cover.STEP","note":"housing"},"dateUpdatedForce":true}),
+    );
+    k.robot("acme-arm", "");
+    k.robot("ARM-01", "");
+    let bolt = k.thing("bolt");
+    k.thing("nut");
+    for (engine, s) in k.paths(SearchLimits::default()).await {
+        let ask = async |q: Value| names(&search(&s, q).await.unwrap());
+        assert_eq!(ask(json!({"query":"Acme"})).await, ["acme", "acme-arm"], "{engine}: the tenant equal, then the robot by prefix");
+        assert_eq!(ask(json!({"query":"ａｒｍ－０","match":PREFIX})).await, ["arm-01"], "{engine}: full-width");
+        assert_eq!(ask(json!({"query":"회의실","fields":["name"]})).await, ["acme"], "{engine}: NFC finds NFD");
+        assert_eq!(ask(json!({"query":"의자"})).await, ["acme"], "{engine}: two Hangul letters");
+        let labels = |keys: Value| json!({"query":"housing","fields":["labels"],"labelKeys":keys});
+        assert_eq!(ask(labels(json!([]))).await, ["acme"], "{engine}");
+        assert_eq!(ask(labels(json!(["note"]))).await, ["acme"], "{engine}");
+        assert!(ask(labels(json!(["cad/file"]))).await.is_empty(), "{engine}: a value under another key");
+        let hex = hex::encode(bolt);
+        let by_id = |q: &str| json!({"query":q,"types":["shared.Thing"],"fields":["id"]});
+        for q in [
+            hex[..8].to_owned(),
+            hex[24..].to_owned(),
+            hex[24..].to_uppercase(),
+            paydirt::format_id(&bolt).unwrap(),
+        ] {
+            assert!(ask(by_id(&q)).await.contains(&"bolt".to_owned()), "{engine}: {q}");
+        }
+        assert_eq!(ask(by_id(&hex[24..])).await, ["bolt"], "{engine}: the last digits name one row");
+    }
+}
+
+/// payday's TestSearchForANumberFindsNoRowByItsIdentifier (payday#391), on
+/// both paths: a person typing the digits of a number finds the alias that
+/// holds them, in no mode and CONTAINS, and no row whose identifier does,
+/// whether or not the request names `id`; eight digits of an identifier still
+/// find its row.
+#[tokio::test]
+async fn search_for_a_number_finds_no_row_by_its_identifier() {
+    let k = kept();
+    let thing_at = |id: [u8; 16], alias: &str| {
+        k.add("shared.Thing", json!({"id":STANDARD.encode(id),"alias":alias}))
+    };
+    let start = thing_at(thing_holding(0), "crane-a");
+    let inside = thing_at(thing_holding(24), "crane-b");
+    thing_at(thing_holding(21), "crane-c");
+    let mut motor = paydirt::mint(13);
+    while hex::encode(motor).contains("0057") {
+        motor = paydirt::mint(13);
+    }
+    thing_at(motor, "motor-0057");
+    let inside = hex::encode(inside);
+    for (engine, s) in k.paths(SearchLimits::default()).await {
+        let ask = async |q: Value| names(&search(&s, q).await.unwrap());
+        for m in [UNSPECIFIED, CONTAINS] {
+            assert_eq!(ask(json!({"query":"0057","match":m})).await, ["motor-0057"], "{engine} {m}: every type, every field");
+            assert_eq!(ask(json!({"query":"0057","match":m,"types":["shared.Thing"]})).await, ["motor-0057"], "{engine} {m}");
+            assert!(ask(json!({"query":"0057","match":m,"types":["shared.Thing"],"fields":["id"]})).await.is_empty(), "{engine} {m}: the identifier named alone");
+            assert!(ask(json!({"query":&inside[22..29],"match":m,"fields":["id"]})).await.is_empty(), "{engine} {m}: seven digits");
+            assert_eq!(ask(json!({"query":&inside[22..30],"match":m})).await, ["crane-b"], "{engine} {m}: eight digits");
+            let dashed = format!("{}-{}", &inside[22..26], &inside[26..30]);
+            assert_eq!(ask(json!({"query":dashed,"match":m,"fields":["id"]})).await, ["crane-b"], "{engine} {m}");
+            let first = &paydirt::format_id(&start).unwrap()[..8];
+            assert_eq!(ask(json!({"query":first,"match":m,"types":["shared.Thing"]})).await, ["crane-a"], "{engine} {m}: the first eight");
+        }
+    }
+}
+
+/// payday's TestSearchSaysWhatItDidNotRead: with no engine, a type read to
+/// its cap with rows left is said, and so is a type with no List; neither is
+/// cut short silently. With an engine the type with no List is searched, and
+/// read back by its Get, and nothing is said. (The fleet's type with no List
+/// is Reading, found by its identifier; payday's apptest has Joint and
+/// Machine, found by their names.)
+#[tokio::test]
+async fn search_says_what_it_did_not_read() {
+    let k = kept();
+    let robot = k.robot("arm-1", "");
+    k.robot("arm-2", "");
+    k.robot("arm-3", "");
+    let reading = k.add("app.Reading", json!({"robot":{"id":STANDARD.encode(robot)},"celsius":20.5}));
+    let digits = hex::encode(reading)[24..].to_owned();
+    let no_list = ("app.Reading".to_owned(), "REASON_NO_LIST".to_owned());
+    let unfinished = ("app.Robot".to_owned(), "REASON_UNFINISHED".to_owned());
+
+    let s = k.serve(k.store(), None);
+    let res = search(&s, json!({"query":"arm"})).await.unwrap();
+    assert_eq!(reasons(&res), [no_list.clone()]);
+    assert_eq!(names(&res).len(), 3);
+    let res = search(&s, json!({"query":digits,"types":["app.Reading"],"fields":["id"]})).await.unwrap();
+    assert!(res.hits.is_empty());
+    assert_eq!(reasons(&res), [no_list.clone()]);
+    // A List read to its cap with rows left.
+    for i in 0..10 {
+        let items: Vec<_> = (0..100)
+            .map(|j| json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":format!("arm-bulk-{}",i*100+j)}))
+            .collect();
+        k.call_in(k.tenant, "app.Robot", "AddMany", json!({"items":items}));
+    }
+    let res = search(&s, json!({"query":"arm"})).await.unwrap();
+    let mut said = reasons(&res);
+    said.sort();
+    assert_eq!(said, [no_list, unfinished]);
+    assert_eq!(res.hits.len(), 20);
+    assert!(res.more);
+
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    let res = search(&s, json!({"query":"arm"})).await.unwrap();
+    assert!(res.incomplete.is_empty(), "{:?}", reasons(&res));
+    assert_eq!(res.hits.len(), 20);
+    let res = search(&s, json!({"query":digits,"types":["app.Reading"],"fields":["id"]})).await.unwrap();
+    assert_eq!(names(&res), [hex::encode(reading)], "the type with no List, by the engine and its Get");
+    assert!(res.incomplete.is_empty());
+}
+
+/// payday's TestSearchAnswersNoRowItsReadWouldNot, but for its relations half
+/// (#133), on both paths: never answered -- a row of a tenant the caller does
+/// not see; any row of a type whose List the caller's policy refuses; a row
+/// erased (and still in the engine's index). The engine is asked with the
+/// wall as a condition.
+#[tokio::test]
+async fn search_answers_no_row_its_read_would_not() {
+    let k = kept();
+    let other = k.other();
+    k.robot("zk-mine", "");
+    k.robot_in(other, "zk-theirs", "");
+    k.thing("zk-thing");
+    let erased = k.thing("zk-erased");
+    // Erased after it was indexed, so that the engine's index still holds it.
+    k.drain().await;
+    k.erase_in(k.tenant, "shared.Thing", erased);
+    assert!(k.engine.doc("thing", erased).is_some());
+    for engine in [false, true] {
+        let store = || k.store();
+        let fresh = || engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+        let s = k.serve(store(), fresh());
+        k.engine.take_queries();
+        let res = search(&s, json!({"query":"zk"})).await.unwrap();
+        let mut found = names(&res);
+        found.sort();
+        assert_eq!(found, ["zk-mine", "zk-thing"], "{engine}");
+        assert!(!res.more, "{engine}");
+        for q in k.engine.take_queries() {
+            for kind in q.kinds {
+                if kind.kind == "robot" {
+                    assert_eq!(kind.tenants, paydirt::search::Set::only([k.tenant]), "the wall, as a condition");
+                }
+            }
+        }
+
+        let refusing = k
+            .database(store(), fresh())
+            .with_tenant_policy(|_, method| {
+                if method == "/app.RobotService/List" {
+                    Err(connectrpc::ConnectError::permission_denied(format!("{method} is not for this caller")))
+                } else {
+                    Ok(None)
+                }
+            });
+        let s = k.serve_as(refusing, &[MEMBER]);
+        let res = search(&s, json!({"query":"zk"})).await.unwrap();
+        assert_eq!(names(&res), ["zk-thing"], "{engine}: a type the caller may not List");
+    }
+}
+
+/// payday's TestSearchHoldsALyingEngineToTheReadPath, but for its relations
+/// half (#133): whatever the engine answers -- rows of every tenant, rows
+/// that do not exist, past its limit, `more` the wrong way round, or anything
+/// at all -- only rows the caller's own reads answer leave (the index here
+/// holds the tenants' documents too, which payday's fixture does not), and
+/// the query it
+/// was asked carried the wall as a condition, the limit, one and the slack,
+/// and no more than the cap.
+#[tokio::test]
+async fn search_holds_a_lying_engine_to_the_read_path() {
+    use paydirt::search::{Candidate, Set};
+    let k = kept();
+    let other = k.other();
+    let mine = k.robot("zk-mine", "");
+    let theirs = k.robot_in(other, "zk-theirs", "");
+    let ghost = paydirt::mint(mine[9]);
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    let robot = |id| Candidate { kind: "robot".into(), id };
+    let lies: Vec<(&str, Box<dyn Fn(&Memory)>)> = vec![
+        ("every tenant", Box::new(|e: &Memory| { e.ignore_tenants(); })),
+        ("every row", Box::new(|e: &Memory| { e.ignore_readable(); })),
+        ("any text", Box::new(|e: &Memory| { e.ignore_text().ignore_tenants().ignore_readable(); })),
+        ("no limit", Box::new(|e: &Memory| { e.ignore_limit().ignore_tenants().ignore_readable(); })),
+        ("more flipped", Box::new(|e: &Memory| { e.flip_more().ignore_tenants(); })),
+        ("invented", Box::new(move |e: &Memory| { e.invent([robot(ghost), robot(theirs)]); })),
+        ("anything", Box::new(move |e: &Memory| {
+            let tenant = Candidate { kind: "tenant".into(), id: other };
+            let cell = Candidate { kind: "cell".into(), id: mine };
+            e.find_with(Arc::new(move |_| Found {
+                hits: vec![robot(theirs), robot(ghost), tenant.clone(), cell.clone(), robot(mine)],
+                more: true,
+            }));
+        })),
+    ];
+    for (what, tell) in lies {
+        k.engine.honest();
+        tell(&k.engine);
+        k.engine.take_queries();
+        let res = search(&s, json!({"query":"zk","limit":5})).await.unwrap();
+        let got = names(&res);
+        // The caller's robot, and -- to an engine that ignores the text --
+        // the caller's own tenant, which its read answers too.
+        assert!(got.iter().all(|v| v == "zk-mine" || v == "acme"), "{what}: only the caller's rows: {got:?}");
+        assert!(got.contains(&"zk-mine".to_owned()), "{what}: {got:?}");
+        assert!(!res.more, "{what}");
+        let qs = k.engine.take_queries();
+        assert!(!qs.is_empty(), "{what}");
+        assert_eq!(qs[0].limit, 5 + 1 + 64, "{what}: the limit, one, and the slack");
+        for q in qs {
+            assert!(q.limit <= 1000, "{what}: asked past the cap");
+            for kind in q.kinds {
+                let want = if kind.kind == "thing" { Set::every() } else { Set::only([k.tenant]) };
+                assert_eq!(kind.tenants, want, "{what}: {}", kind.kind);
+            }
+        }
+    }
+    k.engine.honest();
+}
+
+/// payday's TestSearchByFragmentsOfAnUnreadableRowTellsNothing, but for its
+/// relations half (#133): asking by longer and longer fragments of the name
+/// of another tenant's row is answered exactly as it is when no such name
+/// exists -- the same hits, the same `more`, the same report -- on both
+/// paths.
+#[tokio::test]
+async fn search_by_fragments_of_an_unreadable_row_tells_nothing() {
+    let k = kept();
+    let other = k.other();
+    k.robot("qx-public-1", "");
+    k.robot("qx-public-2", "");
+    // Three of theirs, so that what an engine would say of them past one more
+    // than the limit -- its own `more` -- is something to tell.
+    let theirs: Vec<_> = ["qx-secret-77", "qx-secret-78", "qx-secret-79"]
+        .iter()
+        .map(|v| k.robot_in(other, v, ""))
+        .collect();
+    let name = "qx-secret-77";
+    let fragments: Vec<_> = (1..=name.len()).map(|i| &name[..i]).collect();
+    let answers = async || {
+        let mut out = Vec::new();
+        for (engine, s) in k.paths(SearchLimits::default()).await {
+            for q in &fragments {
+                for m in [UNSPECIFIED, PREFIX] {
+                    let res = search(&s, json!({"query":q,"limit":1,"match":m})).await.unwrap();
+                    out.push((engine, q.to_string(), m, res));
+                }
+            }
+        }
+        out
+    };
+    let before = answers().await;
+    // Their rows named otherwise, as if their names had never been.
+    for id in &theirs {
+        k.call_in(
+            other,
+            "app.Robot",
+            "Patch",
+            json!({"ref":{"id":STANDARD.encode(id)},"alias":format!("zz-{}",hex::encode(id)),"dateUpdatedForce":true}),
+        );
+    }
+    let after = answers().await;
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!(b.3, a.3, "{} {:?} {}: {:?} and with no such name {:?}", b.0, b.1, b.2, names(&b.3), names(&a.3));
+    }
+    // And they are worth comparing: the short fragments find the caller's own
+    // rows, and say there are more.
+    for (engine, q, m, res) in &after {
+        if q == "qx" && *m == UNSPECIFIED {
+            assert_eq!(names(res), ["qx-public-1"], "{engine}");
+            assert!(res.more, "{engine}");
+        }
+    }
+}
+
+/// payday's TestSearchMatchesTheRowAsTheCallerReadsIt: what a search with no
+/// engine matches is the row as the List answered it, so a field the app's
+/// own layer cleared matches nothing, even when the request names it. With an
+/// engine a literal mode is checked on the row as read back, and holds the
+/// same; the unspecified mode takes the engine's word, and the row is
+/// answered as read.
+#[tokio::test]
+async fn search_matches_the_row_as_the_caller_reads_it() {
+    let k = kept();
+    k.robot("arm-k", "Kim Minsu");
+    k.drain().await;
+    let hiding = [MEMBER, ("x-keeper-hidden", "1")];
+    for engine in [false, true] {
+        let fresh = engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+        let s = k.serve_as(k.database(k.store(), fresh), &hiding);
+        for q in [
+            json!({"query":"minsu","match":CONTAINS}),
+            json!({"query":"kim","match":PREFIX,"fields":["keeper"]}),
+            json!({"query":"kim minsu","match":EXACT}),
+        ] {
+            assert!(search(&s, q.clone()).await.unwrap().hits.is_empty(), "{engine}: {q}");
+        }
+        let res = search(&s, json!({"query":"minsu"})).await.unwrap();
+        if !engine {
+            assert!(res.hits.is_empty());
+        } else {
+            // The engine's word stands in the unspecified mode: the row is
+            // found by a value it is answered without.
+            assert_eq!(names(&res), ["arm-k"]);
+            let any = res.hits[0].value.as_option().unwrap();
+            assert!(Robot::decode_from_slice(&any.value).unwrap().keeper.is_empty(), "and answered as read");
+        }
+    }
+}
+
+/// payday's TestSearchAnswersEachRowAsItsGetDoes: every row a search answers
+/// is, byte for byte, what that type's Get answers the same caller -- with a
+/// field the app's own layer clears cleared -- on both paths, of every type
+/// found.
+#[tokio::test]
+async fn search_answers_each_row_as_its_get_does() {
+    let k = kept();
+    k.robot("eq-robot", "Kim Minsu");
+    k.thing("eq-thing");
+    k.call_in(
+        k.tenant,
+        "app.Tenant",
+        "Patch",
+        json!({"ref":{"id":STANDARD.encode(k.tenant)},"name":"eq-tenant","dateUpdatedForce":true}),
+    );
+    k.drain().await;
+    for hidden in [false, true] {
+        let headers: &[(&'static str, &'static str)] =
+            if hidden { &[MEMBER, ("x-keeper-hidden", "1")] } else { &[MEMBER] };
+        for engine in [false, true] {
+            let fresh = engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+            let s = k.serve_as(k.database(k.store(), fresh), headers);
+            let res = search(&s, json!({"query":"eq-"})).await.unwrap();
+            assert_eq!(res.hits.len(), 3, "{hidden} {engine}: {:?}", names(&res));
+            for hit in &res.hits {
+                let any = hit.value.as_option().unwrap();
+                let id = match any.type_url.rsplit('/').next().unwrap() {
+                    "app.Robot" => Robot::decode_from_slice(&any.value).unwrap().id,
+                    "shared.Thing" => Thing::decode_from_slice(&any.value).unwrap().id,
+                    _ => Tenant::decode_from_slice(&any.value).unwrap().id,
+                };
+                let get = json!({"ref":{"id":STANDARD.encode(&id)}});
+                let got = match any.type_url.rsplit('/').next().unwrap() {
+                    "app.Robot" => {
+                        let v = s.robots.get(serde_json::from_value(get).unwrap()).await.unwrap().into_owned();
+                        assert_eq!(!hidden, !v.keeper.is_empty(), "{hidden} {engine}");
+                        v.encode_to_vec()
+                    }
+                    "shared.Thing" => s.things.get(serde_json::from_value(get).unwrap()).await.unwrap().into_owned().encode_to_vec(),
+                    _ => s.tenants.get(serde_json::from_value(get).unwrap()).await.unwrap().into_owned().encode_to_vec(),
+                };
+                assert_eq!(got, any.value.to_vec(), "{hidden} {engine}: {}", any.type_url);
+            }
+        }
+    }
+}
+
+/// payday's TestSearchWithNoFrameFindsNothing, but for its relations half
+/// (#133), and TestSearchServedToAnybodyFindsNothing: a call nobody vouched
+/// for -- which gets this far because this deployment serves Search to
+/// anybody -- is refused every type, Unauthenticated where the request names
+/// it, global or not, and an empty answer where it does not; the type's own
+/// List is refused it on the way in. The engine is asked nothing; with a
+/// credential, the same search finds. On both paths.
+#[tokio::test]
+async fn search_with_no_frame_finds_nothing() {
+    let k = kept();
+    k.robot("nf-robot", "");
+    k.thing("nf-thing");
+    k.drain().await;
+    for engine in [false, true] {
+        let fresh = || engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+        let anybody = k.serve_as(k.database(k.store(), fresh()), &[]);
+        k.engine.take_queries();
+        for ty in ["app.Robot", "shared.Thing"] {
+            let err = search(&anybody, json!({"query":"nf","types":[ty]})).await.unwrap_err();
+            assert_eq!(err.code, ErrorCode::Unauthenticated, "{engine} {ty}");
+        }
+        let res = search(&anybody, json!({"query":"nf"})).await.unwrap();
+        assert!(res.hits.is_empty() && !res.more && res.incomplete.is_empty(), "{engine}");
+        let listed = anybody.things.list(serde_json::from_value(json!({})).unwrap()).await;
+        assert_eq!(listed.unwrap_err().code, ErrorCode::Unauthenticated, "its List is not served to anybody");
+        assert!(k.engine.take_queries().is_empty(), "{engine}: the engine was asked for nobody");
+        let s = k.serve(k.store(), fresh());
+        let mut found = names(&search(&s, json!({"query":"nf"})).await.unwrap());
+        found.sort();
+        assert_eq!(found, ["nf-robot", "nf-thing"], "{engine}: with a credential, found");
+    }
+}
+
+/// payday's TestSearchAtItsCapSaysThereMayBeMore: entries the index has not
+/// caught up with, ranked above the caller's row, fill the cap -- the answer
+/// is empty and says there may be more, the engine asked the limit, one and
+/// the slack, then up to the cap; an engine that answers as many as it is
+/// asked for, of nothing, is asked to the cap and no further; caught up, the
+/// caller's row is found.
+#[tokio::test]
+async fn search_at_its_cap_says_there_may_be_more() {
+    use paydirt::search::Candidate;
+    let k = kept();
+    let gone: Vec<_> = ["cap-1", "cap-2", "cap-3", "cap-4", "cap-5", "cap-6"]
+        .iter()
+        .map(|v| k.robot(v, ""))
+        .collect();
+    // Found only inside its name, and so ranked below every stale one.
+    k.robot("x-cap", "");
+    k.drain().await;
+    for id in &gone {
+        k.erase_in(k.tenant, "app.Robot", *id);
+    }
+    let capped = |limits| k.serve(k.store(), Some((Fresh::new(k.index.clone()), limits)));
+    let small = SearchLimits { slack: 1, candidates: 4, ..Default::default() };
+    let ask = json!({"query":"cap","types":["app.Robot"],"limit":1,"match":CONTAINS});
+
+    k.engine.take_queries();
+    let res = search(&capped(small.clone()), ask.clone()).await.unwrap();
+    assert!(res.hits.is_empty());
+    assert!(res.more, "at the cap, there may be more");
+    assert!(res.incomplete.is_empty());
+    assert_eq!(limits_of(&k.engine), [3, 4]);
+
+    let domain = gone[0][9];
+    k.engine.find_with(Arc::new(move |q| Found {
+        hits: (0..q.limit)
+            .map(|_| Candidate { kind: "robot".into(), id: paydirt::mint(domain) })
+            .collect(),
+        more: false,
+    }));
+    k.engine.take_queries();
+    let res = search(&capped(SearchLimits::default()), json!({"query":"cap","types":["app.Robot"]})).await.unwrap();
+    assert!(res.hits.is_empty());
+    assert!(res.more);
+    assert_eq!(limits_of(&k.engine), [21 + 64, 4 * (21 + 64), 1000]);
+    k.engine.honest();
+
+    k.drain().await;
+    let res = search(&capped(small), ask).await.unwrap();
+    assert_eq!(names(&res), ["x-cap"], "caught up, the caller's row is found");
+    assert!(!res.more);
+}
+
+/// payday's TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough, but for
+/// its relations half (#133): of the candidates an engine answers -- another
+/// tenant's row, an identifier of another type named as a robot, a type no
+/// search finds, the same row twice, a row past the limit -- only the
+/// caller's row is answered, and the engine was asked with the wall as a
+/// condition.
+#[tokio::test]
+async fn search_reads_on_an_engines_word_only_what_its_query_let_through() {
+    use paydirt::search::{Candidate, Set};
+    let k = kept();
+    let other = k.other();
+    let mine = k.robot("lx-mine", "");
+    let theirs = k.robot_in(other, "lx-theirs", "");
+    let past = k.robot("lx-past", "");
+    let thing = k.thing("lx-thing");
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    let robot = |id| Candidate { kind: "robot".into(), id };
+    k.engine.find_with(Arc::new(move |q| {
+        let mut vs = vec![
+            robot(mine),
+            robot(theirs),
+            robot(thing),
+            Candidate { kind: "cell".into(), id: mine },
+            robot(mine),
+        ];
+        while vs.len() < q.limit {
+            vs.push(robot(mine));
+        }
+        vs.push(robot(past));
+        Found { hits: vs, more: true }
+    }));
+    k.engine.take_queries();
+    let res = search(&s, json!({"query":"lx","limit":5})).await.unwrap();
+    assert_eq!(names(&res), ["lx-mine"]);
+    for q in k.engine.take_queries() {
+        for kind in q.kinds {
+            if kind.kind == "robot" {
+                assert_eq!(kind.tenants, Set::only([k.tenant]));
+            }
+        }
+    }
+    // The identifier's domain is all that tells a thing from a robot before it
+    // is read.
+    k.engine.find_with(Arc::new(move |_| Found {
+        hits: vec![robot(thing), robot(mine)],
+        more: false,
+    }));
+    let res = search(&s, json!({"query":"lx","limit":5})).await.unwrap();
+    assert_eq!(names(&res), ["lx-mine"]);
+    k.engine.honest();
+}
+
+/// A host's scope rule that shows the caller the robots kept by "here" and
+/// no other: what no condition an engine is handed can say.
+fn kept_here(entity: &str, _: Option<&paydirt_store::Frame>) -> paydirt_store::Result<Vec<(String, Value)>> {
+    Ok(if entity == "app.Robot" { vec![("keeper".into(), json!("here"))] } else { Vec::new() })
+}
+
+/// payday's TestSearchReadsATypeItsScopeNarrowsAsWithNoEngine: a type the
+/// scope narrows is read by its List with an engine as with none, to the
+/// same caps, and said the same way: REASON_UNFINISHED where its List had
+/// more than the cap, and REASON_NO_LIST for a type with no List, which with
+/// an engine is otherwise found by it. The engine is asked nothing.
+#[tokio::test]
+async fn search_reads_a_type_its_scope_narrows_as_with_no_engine() {
+    let k = kept();
+    let robot = k.robot("uf-0", "here");
+    for i in 0..11 {
+        let items: Vec<_> = (0..100)
+            .map(|j| json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":format!("uf-{}",1+i*100+j),"keeper":"here"}))
+            .collect();
+        k.call_in(k.tenant, "app.Robot", "AddMany", json!({"items":items}));
+    }
+    let reading = k.add("app.Reading", json!({"robot":{"id":STANDARD.encode(robot)},"celsius":20.5}));
+    k.drain().await;
+    let scoped = |rule: ScopeRule| {
+        let store = k.store().with_scopes(vec![rule]).unwrap();
+        k.serve(store, Some((Fresh::new(k.index.clone()), SearchLimits::default())))
+    };
+
+    let s = scoped(Arc::new(kept_here));
+    k.engine.take_queries();
+    let res = search(&s, json!({"query":"uf","types":["app.Robot"]})).await.unwrap();
+    assert_eq!(res.hits.len(), 20);
+    assert_eq!(reasons(&res), [("app.Robot".to_owned(), "REASON_UNFINISHED".to_owned())]);
+    assert!(k.engine.take_queries().is_empty());
+
+    // Readings narrowed to none, which an engine would have found by its
+    // identifier.
+    let s = scoped(Arc::new(|entity, _| {
+        Ok(if entity == "app.Reading" { vec![("celsius".into(), json!(-1.0))] } else { Vec::new() })
+    }));
+    let digits = &hex::encode(reading)[24..];
+    let res = search(&s, json!({"query":digits,"types":["app.Reading"],"fields":["id"]})).await.unwrap();
+    assert!(res.hits.is_empty());
+    assert_eq!(reasons(&res), [("app.Reading".to_owned(), "REASON_NO_LIST".to_owned())]);
+    assert!(k.engine.take_queries().is_empty());
+}
+
+
+/// The guesses and names of payday's search_unread_test.go:101.
+const GUESSES: [&str; 12] = ["h", "hu", "hus", "hush", "hush-", "hush-a", "hush-al", "hush-alp", "hush-b", "hush-x", "hx", "q"];
+const UNREADABLE: [&str; 9] = ["hush", "hush-alpha", "h-1", "h-2", "h-3", "h-4", "h-5", "h-6", "q-hidden"];
+
+type Asked = (bool, usize, &'static str, &'static str, u32);
+
+/// Every guess searched, as payday's case does: with no engine and with one,
+/// with the first slack and a slack of one, in every mode, at limits 1 and 2;
+/// and how many searches and engine queries that took with a slack of one.
+async fn guessed(k: &Kept, store: &dyn Fn() -> Store) -> (std::collections::BTreeMap<Asked, SearchResponse>, usize, usize) {
+    let mut out = std::collections::BTreeMap::new();
+    let (mut searches, mut queries) = (0, 0);
+    for engine in [false, true] {
+        for (i, limits) in [SearchLimits::default(), SearchLimits { slack: 1, ..Default::default() }].into_iter().enumerate() {
+            let one = limits.slack == 1;
+            let s = k.serve(store(), engine.then(|| (Fresh::new(k.index.clone()), limits)));
+            k.engine.take_queries();
+            for m in [UNSPECIFIED, EXACT, PREFIX, CONTAINS] {
+                for g in GUESSES {
+                    for n in [1, 2] {
+                        let res = search(&s, json!({"query":g,"types":["app.Robot"],"limit":n,"match":m})).await.unwrap();
+                        out.insert((engine, i, m, g, n), res);
+                        if engine && one {
+                            searches += 1;
+                        }
+                    }
+                }
+            }
+            if engine && one {
+                queries += k.engine.take_queries().len();
+            }
+        }
+    }
+    (out, searches, queries)
+}
+
+/// That `after`, with the rows the caller cannot read erased, is `before`,
+/// which named none of them; and that the two are worth comparing.
+fn the_same(before: &std::collections::BTreeMap<Asked, SearchResponse>, after: &std::collections::BTreeMap<Asked, SearchResponse>) {
+    for (k, res) in before {
+        for v in names(res) {
+            assert!(!["hush", "hush-alpha", "hush-theirs", "q-hidden"].contains(&v.as_str()), "{k:?}: {v}");
+        }
+    }
+    for (k, res) in after {
+        assert_eq!(res, &before[k], "{k:?}: {:?} more={}, and with the rows it cannot read erased {:?} more={}", names(&before[k]), before[k].more, names(res), res.more);
+    }
+    for engine in [false, true] {
+        let res = &after[&(engine, 0, PREFIX, "hush-", 1)];
+        assert_eq!(res.hits.len(), 1, "{engine}");
+        assert!(res.more, "{engine}");
+        let res = &after[&(engine, 0, PREFIX, "hush-alp", 2)];
+        assert_eq!(names(res), ["hush-alpz1", "hush-alpz2"], "{engine}");
+        assert!(!res.more, "{engine}");
+    }
+}
+
+/// The caller's rows payday's case compares by, two for each guess, and
+/// another tenant's.
+fn guessed_rows(k: &Kept) -> ([u8; 16], [u8; 16]) {
+    for g in GUESSES {
+        k.robot(&format!("{g}z1"), "here");
+        k.robot(&format!("{g}z2"), "here");
+    }
+    let other = k.other();
+    (other, k.robot_in(other, "hush-theirs", "here"))
+}
+
+/// payday's TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere, but for its
+/// relations half (#133): every guess at the name of a row the caller cannot
+/// read -- several, one equal to a guess and so ranked above every row the
+/// caller can read -- with a row of another tenant beside them, in every mode
+/// and at two limits, with the first slack and a slack of one, is answered
+/// exactly as it is once those rows are erased. On both paths, for rows
+/// hidden by the app's own scope, whose type is then never asked of the
+/// engine, and for entries the index has not caught up with, enough of them
+/// to have the engine asked a second time.
+#[tokio::test]
+async fn search_answers_as_if_the_rows_it_cannot_read_were_not_there() {
+    // Hidden by its scope.
+    let k = kept();
+    let hidden: Vec<_> = UNREADABLE.iter().map(|v| k.robot(v, "hid")).collect();
+    let (other, theirs) = guessed_rows(&k);
+    k.drain().await;
+    let scoped = || k.store().with_scopes(vec![Arc::new(kept_here)]).unwrap();
+    let get: fleet::proto::app::RobotGetRequest = serde_json::from_value(json!({"ref":{"id":STANDARD.encode(hidden[1])}})).unwrap();
+    let err = k.serve(scoped(), None).robots.get(get).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "the hidden row is readable; the test is wrong");
+    let (before, _, queries) = guessed(&k, &scoped).await;
+    assert_eq!(queries, 0, "the engine was asked about a type the scope narrows");
+    for id in hidden {
+        k.erase_in(k.tenant, "app.Robot", id);
+    }
+    k.erase_in(other, "app.Robot", theirs);
+    k.drain().await;
+    let (after, _, _) = guessed(&k, &scoped).await;
+    the_same(&before, &after);
+
+    // Stale in the index.
+    let k = kept();
+    let gone: Vec<_> = UNREADABLE.iter().map(|v| k.robot(v, "")).collect();
+    let (other, theirs) = guessed_rows(&k);
+    k.drain().await;
+    for id in gone {
+        k.erase_in(k.tenant, "app.Robot", id);
+    }
+    let plain = || k.store();
+    let (before, searches, queries) = guessed(&k, &plain).await;
+    // With a slack of one, the entries ranked first are what has it asked
+    // again.
+    assert!(queries > searches, "the engine was never asked again; the test is not about that");
+    k.erase_in(other, "app.Robot", theirs);
+    k.drain().await;
+    let (after, _, _) = guessed(&k, &plain).await;
+    the_same(&before, &after);
+}
+
+/// payday's TestSearchCannotBePaddedToReadARowItsScopeHides: a caller that
+/// makes rows of its own up to the cap -- rows the app's scope hides from it
+/// too, or rows it erases while the index is a moment behind -- learns nothing
+/// from the answer of whether a row the scope hides matches its guess: the
+/// type the scope narrows is never asked of the engine. (A cap of 20 here,
+/// where payday pads to its default of 1000.)
+#[tokio::test]
+async fn search_cannot_be_padded_to_read_a_row_its_scope_hides() {
+    for how in ["scope", "stale"] {
+        let k = kept();
+        let target = k.robot("hush-alpha", "hid");
+        let keeper = if how == "scope" { "hid" } else { "here" };
+        let mine: Vec<_> = (0..19).map(|i| k.robot(&format!("pad{i}-hush-a-hush-b"), keeper)).collect();
+        k.drain().await;
+        if how == "stale" {
+            for id in mine {
+                k.erase_in(k.tenant, "app.Robot", id);
+            }
+        }
+        let store = k.store().with_scopes(vec![Arc::new(kept_here)]).unwrap();
+        let s = k.serve(store, Some((Fresh::new(k.index.clone()), SearchLimits { candidates: 20, ..Default::default() })));
+        let get: fleet::proto::app::RobotGetRequest = serde_json::from_value(json!({"ref":{"id":STANDARD.encode(target)}})).unwrap();
+        assert_eq!(s.robots.get(get).await.unwrap_err().code, ErrorCode::NotFound, "the target is readable; the test is wrong");
+        let ask = async |g: &str| search(&s, json!({"query":g,"types":["app.Robot"],"limit":1,"match":CONTAINS})).await.unwrap();
+        let (a, b) = (ask("hush-a").await, ask("hush-b").await);
+        assert_eq!(a, b, "{how}: the answer tells whether a row the caller cannot read matches its guess");
+    }
+}
+
+/// payday's TestSearchAsksNoMoreRoundsForARowItsScopeHides: with a slack's
+/// worth of rows the scope hides ahead of the caller's own, the type the
+/// scope narrows is never asked of the engine, so it is asked the same number
+/// of times, none, whether or not one more hidden row matches the guess, and
+/// the answers are the same.
+#[tokio::test]
+async fn search_asks_no_more_rounds_for_a_row_its_scope_hides() {
+    let k = kept();
+    k.robot("hush-alpha", "hid");
+    for i in 0..64 {
+        k.robot(&format!("pad{i}-hush-a-hush-b"), "hid");
+    }
+    k.robot("mine1-hush-a-hush-b", "here");
+    k.robot("mine2-hush-a-hush-b", "here");
+    k.drain().await;
+    let store = k.store().with_scopes(vec![Arc::new(kept_here)]).unwrap();
+    let s = k.serve(store, Some((Fresh::new(k.index.clone()), SearchLimits::default())));
+    // An engine across a network.
+    k.engine.on_find().delay(Duration::from_millis(100));
+    let ask = async |g: &str| {
+        k.engine.take_queries();
+        let res = search(&s, json!({"query":g,"types":["app.Robot"],"limit":1,"match":CONTAINS})).await.unwrap();
+        (res, limits_of(&k.engine))
+    };
+    let (a, b) = (ask("hush-a").await, ask("hush-b").await);
+    assert_eq!(a.0, b.0, "the answers differ");
+    assert_eq!(a.1, b.1, "how many times the engine is asked depends on one hidden row");
+    assert!(a.1.is_empty());
+    k.engine.heal();
+}
+
+/// payday's TestSearchTellsOfARowALayerHidesToACallerWhoPadsItsCandidates,
+/// the documented limit held as it is: a row an app's layer hides whole is a
+/// candidate -- nothing before the read can know of it -- and the read back
+/// drops it. A caller that can make droppable candidates of its own -- rows of
+/// its own erased while the index is a moment behind -- learns whether that
+/// row matches its guess: by the answer, once enough are dropped to reach the
+/// cap, and by how many times the engine is asked, once more than the slack
+/// are dropped.
+#[tokio::test]
+async fn search_tells_of_a_row_a_layer_hides_to_a_caller_who_pads_its_candidates() {
+    let k = kept();
+    let target = k.robot("hush-alpha", "");
+    let hiding: &'static str = Box::leak(hex::encode(target).into_boxed_str());
+    let ask = async |limits: SearchLimits, g: &str| {
+        let s = k.serve_as(k.database(k.store(), Some((Fresh::new(k.index.clone()), limits))), &[MEMBER, ("x-robots-hidden", hiding)]);
+        k.engine.take_queries();
+        let res = search(&s, json!({"query":g,"types":["app.Robot"],"limit":1,"match":CONTAINS})).await.unwrap();
+        (res, limits_of(&k.engine), s)
+    };
+
+    // The cap.
+    let pads: Vec<_> = (0..4).map(|i| k.robot(&format!("pad{i}-hush-a-hush-b"), "")).collect();
+    let mine = k.robot("mine-hush-a-hush-b", "");
+    k.drain().await;
+    for id in pads {
+        k.erase_in(k.tenant, "app.Robot", id);
+    }
+    let limits = SearchLimits { slack: 1, candidates: 5, ..Default::default() };
+    let (a, _, s) = ask(limits.clone(), "hush-a").await;
+    let get: fleet::proto::app::RobotGetRequest = serde_json::from_value(json!({"ref":{"id":STANDARD.encode(target)}})).unwrap();
+    assert_eq!(s.robots.get(get).await.unwrap_err().code, ErrorCode::NotFound, "the target is readable; the test is wrong");
+    let (b, _, _) = ask(limits, "hush-b").await;
+    assert!(names(&a).is_empty());
+    assert!(a.more);
+    assert_eq!(names(&b), ["mine-hush-a-hush-b"]);
+    assert!(b.more);
+    k.erase_in(k.tenant, "app.Robot", mine);
+    k.drain().await;
+
+    // The rounds.
+    let pad = k.robot("pad-hush-a-hush-b", "");
+    k.robot("mine1-hush-a-hush-b", "");
+    k.robot("mine2-hush-a-hush-b", "");
+    k.drain().await;
+    k.erase_in(k.tenant, "app.Robot", pad);
+    let limits = SearchLimits { slack: 1, ..Default::default() };
+    let (a, ra, _) = ask(limits.clone(), "hush-a").await;
+    let (b, rb, _) = ask(limits, "hush-b").await;
+    assert_eq!(a, b, "the answers are the same: {:?} and {:?}", names(&a), names(&b));
+    assert_eq!(names(&a), ["mine1-hush-a-hush-b"]);
+    assert_eq!(ra, [3, 12], "the target, dropped, has it asked a second time");
+    assert_eq!(rb, [3]);
+}
+
+/// payday's TestSearchAsksAnEngineAboutASetOnlyForACallerOfEverySet: a caller
+/// of every set has the robots asked of the engine; a caller held to one set
+/// has them read by their List, and finds the robots of its set alone. Each
+/// finds what its List answers.
+#[tokio::test]
+async fn search_asks_an_engine_about_a_set_only_for_a_caller_of_every_set() {
+    let k = kept();
+    let cell = |alias: &str| k.add("app.Cell", json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":alias}));
+    let (a, b) = (cell("cell-a"), cell("cell-b"));
+    let robot_in_cell = |c: [u8; 16], alias: &str| {
+        k.add("app.Robot", json!({"tenant":{"id":STANDARD.encode(k.tenant)},"cell":{"id":STANDARD.encode(c)},"alias":alias}))
+    };
+    robot_in_cell(a, "set-a");
+    robot_in_cell(b, "set-b");
+    k.robot("set-none", "");
+    k.drain().await;
+    let principals = json!({
+        "member": hex::encode(k.tenant),
+        "held": {"tenant": hex::encode(k.tenant), "sets": [hex::encode(a)]},
+    });
+    for (who, token, asked, robots) in [
+        ("every set", "Bearer member", true, vec!["set-a", "set-b", "set-none"]),
+        ("one set", "Bearer held", false, vec!["set-a"]),
+    ] {
+        let db = k.database_of(k.store(), Some((Fresh::new(k.index.clone()), SearchLimits::default())), principals.clone());
+        let s = k.serve_as(db, &[("authorization", token)]);
+        let listed = s.robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap().into_owned();
+        let mut listed: Vec<_> = listed.items.iter().map(|r| r.alias.clone()).filter(|v| v.starts_with("set-")).collect();
+        listed.sort();
+        assert_eq!(listed, robots, "{who}: the List, which a search answers as");
+        k.engine.take_queries();
+        let res = search(&s, json!({"query":"set-","types":["app.Robot"],"match":PREFIX})).await.unwrap();
+        let mut found = names(&res);
+        found.sort();
+        assert_eq!(found, robots, "{who}");
+        assert_eq!(!k.engine.take_queries().is_empty(), asked, "{who}: whether the engine was asked about robots");
+    }
+}
+
+/// A server of `k` whose verifier answers each presence reference: whether it
+/// lets the call in at all for the method asked, whether the agent is
+/// delegated, and what the delegation covers. The agent is of the other
+/// tenant; the person is the member's.
+fn represented(
+    k: &Kept,
+    engine: bool,
+    verify: fn(&str, &str) -> Option<(bool, Option<Vec<String>>)>,
+) -> Database {
+    use fleet::transport::presence::{Authentication, Lease, Person};
+    let other = paydirt_test::id(1, 301);
+    let (agent, person) = (paydirt_test::id(2, 302), paydirt_test::id(2, 303));
+    let tenant = k.tenant;
+    let principals = json!({"agent":{"tenant":hex::encode(other),"actor":hex::encode(agent),"name":"@other/agent"}});
+    k.database_of(k.store(), engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default())), principals)
+        .with_presence(move |claim| {
+            let (delegated, covers) = verify(claim.reference, claim.method)
+                .ok_or_else(|| connectrpc::ConnectError::permission_denied("not delegated"))?;
+            let mut frame = claim.caller.clone();
+            frame.actor = Some(person.to_vec());
+            frame.tenant = tenant.to_vec();
+            frame.tenants = None;
+            Ok(Person {
+                frame,
+                name: None,
+                methods: None,
+                authentication: Authentication { method: "delegation".into(), at: None },
+                lease: Lease { until: chrono::Utc::now() + chrono::TimeDelta::minutes(5), active: Arc::new(|| true) },
+                delegated,
+                covers,
+            })
+        })
+}
+
+const AGENT: (&str, &str) = ("authorization", "Bearer agent");
+const SEARCH: &str = "/payday.ResourceService/Search";
+const ROBOT_LIST: &str = "/app.RobotService/List";
+
+fn presence(reference: &'static str) -> [(&'static str, &'static str); 3] {
+    // The person, paydirt_test::id(2, 303), as the subject.
+    let subject: &'static str = Box::leak(hex::encode(paydirt_test::id(2, 303)).into_boxed_str());
+    [AGENT, ("payday-presence", reference), ("payday-subject", subject)]
+}
+
+fn delegation_refused(err: &connectrpc::ConnectError, what: &str) {
+    assert_eq!(err.code, ErrorCode::PermissionDenied, "{what}: {err:?}");
+    assert!(err.message.as_deref().unwrap_or_default().contains("delegation"), "{what}: {err:?}");
+}
+
+/// payday's TestSearchByADelegationFindsNothing: an agent holding a
+/// delegation whose verifier said nothing of what it covers is refused every
+/// method, PermissionDenied -- the List and Search themselves, whatever the
+/// verifier let in -- and the engine is never asked; the member, undelegated,
+/// finds the row. On both paths, with a verifier that lets in Search alone,
+/// and Search and the Robot List.
+#[tokio::test]
+async fn search_by_a_delegation_finds_nothing() {
+    let k = kept();
+    k.other();
+    k.robot("dg-robot", "");
+    k.drain().await;
+    fn search_only(reference: &str, method: &str) -> Option<(bool, Option<Vec<String>>)> {
+        (reference == "d" && method == SEARCH).then_some((true, None))
+    }
+    fn search_and_list(reference: &str, method: &str) -> Option<(bool, Option<Vec<String>>)> {
+        (reference == "d" && [SEARCH, ROBOT_LIST].contains(&method)).then_some((true, None))
+    }
+    for (let_in, verify) in [("Search", search_only as fn(&str, &str) -> _), ("Search and the List", search_and_list)] {
+        for engine in [false, true] {
+            let s = k.serve_as(represented(&k, engine, verify), &presence("d"));
+            k.engine.take_queries();
+            let err = s.robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap_err();
+            assert_eq!(err.code, ErrorCode::PermissionDenied, "{let_in} {engine}");
+            if let_in != "Search" {
+                delegation_refused(&err, "let in by the verifier, refused by what it said the delegation covers");
+            }
+            for q in [json!({"query":"dg","types":["app.Robot"]}), json!({"query":"dg"})] {
+                delegation_refused(&search(&s, q.clone()).await.unwrap_err(), &format!("{let_in} {engine} {q}"));
+            }
+            assert!(k.engine.take_queries().is_empty(), "{let_in} {engine}");
+            let member = k.serve(k.store(), engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default())));
+            assert_eq!(names(&search(&member, json!({"query":"dg"})).await.unwrap()), ["dg-robot"], "undelegated, found");
+        }
+    }
+}
+
+/// payday's TestSearchAsARepresentedCaller, its delegated half, and the
+/// Search half of TestRepresentingGuideDelegationCoversWhatItNames, on both
+/// paths: a delegated call is held to what its delegation covers, of the
+/// method decided and of each List a search reads -- one covering the Robot
+/// List lists the person's robot, one covering Search and the Robot List
+/// finds it and no Thing (PermissionDenied where the request names Things),
+/// one covering Search and not that List finds no Robot (PermissionDenied
+/// where the request names the type, and the engine asked nothing), and one
+/// whose verifier said nothing of what it covers is refused the List itself.
+#[tokio::test]
+async fn search_as_a_delegated_caller_finds_what_its_delegation_covers() {
+    let k = kept();
+    let other = k.other();
+    k.robot("rg-robot", "");
+    k.robot_in(other, "rg-theirs", "");
+    k.thing("rg-thing");
+    k.drain().await;
+    fn covers(reference: &str, _: &str) -> Option<(bool, Option<Vec<String>>)> {
+        let some = |v: &[&str]| Some(v.iter().map(|m| m.to_string()).collect());
+        Some(match reference {
+            "list" => (true, some(&[ROBOT_LIST])),
+            "search-list" => (true, some(&[SEARCH, ROBOT_LIST])),
+            "search" => (true, some(&[SEARCH])),
+            "none" => (true, None),
+            _ => return None,
+        })
+    }
+    for engine in [false, true] {
+        let s = |r: &'static str| k.serve_as(represented(&k, engine, covers), &presence(r));
+        let listed = s("list").robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap().into_owned();
+        let listed: Vec<_> = listed.items.iter().map(|r| r.alias.clone()).collect();
+        assert_eq!(listed, ["rg-robot"], "{engine}: the person's robots");
+        delegation_refused(&s("none").robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap_err(), "a verifier that said nothing covers nothing");
+
+        let both = s("search-list");
+        k.engine.take_queries();
+        assert_eq!(names(&search(&both, json!({"query":"rg"})).await.unwrap()), ["rg-robot"], "{engine}: robots found, and things not");
+        delegation_refused(&search(&both, json!({"query":"rg","types":["shared.Thing"]})).await.unwrap_err(), "a type it does not cover, named");
+
+        let only = s("search");
+        k.engine.take_queries();
+        delegation_refused(&search(&only, json!({"query":"rg","types":["app.Robot"]})).await.unwrap_err(), "the List it does not cover, named");
+        let res = search(&only, json!({"query":"rg"})).await.unwrap();
+        assert!(res.hits.is_empty(), "{engine}: {:?}", names(&res));
+        assert!(k.engine.take_queries().is_empty(), "{engine}: the engine was asked for a delegation");
+    }
+}
+
+/// payday's TestSearchAsAnAccount: an account served as one of its
+/// memberships is searched as its List reads -- the robots of the tenant it
+/// named, and of no other -- on both paths; with an engine, found by the
+/// engine.
+#[tokio::test]
+async fn search_as_an_account() {
+    let k = kept();
+    let other = k.other();
+    let holder = |tenant: [u8; 16], tag: u64, alias: &str, account: [u8; 16]| {
+        (
+            "app.Holder".to_owned(),
+            json!({"id":STANDARD.encode(paydirt_test::id(2, tag)),"alias":alias,"tenant":{"id":STANDARD.encode(tenant)},"account":STANDARD.encode(account)}),
+        )
+    };
+    let (both, one) = (paydirt_test::id(2, 320), paydirt_test::id(2, 321));
+    k.store()
+        .seed(vec![holder(k.tenant, 322, "alice", both), holder(other, 323, "alice", both), holder(k.tenant, 324, "bob", one)])
+        .unwrap();
+    k.robot("arm-acme", "");
+    k.robot_in(other, "arm-other", "");
+    k.drain().await;
+    let principals = json!({"both":{"account":paydirt::format_id(&both).unwrap()},"one":{"account":paydirt::format_id(&one).unwrap()}});
+    let acme: &'static str = Box::leak(paydirt::format_id(&k.tenant).unwrap().into_boxed_str());
+    let theirs: &'static str = Box::leak(paydirt::format_id(&other).unwrap().into_boxed_str());
+    for engine in [false, true] {
+        for call in [
+            vec![("authorization", "Bearer both"), ("paydirt-tenant", acme)],
+            vec![("authorization", "Bearer both"), ("paydirt-tenant", theirs)],
+            vec![("authorization", "Bearer one")],
+        ] {
+            let db = k.database_of(k.store(), engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default())), principals.clone());
+            let s = k.serve_as(db, &call);
+            let listed = s.robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap().into_owned();
+            let listed: Vec<_> = listed.items.iter().map(|r| r.alias.clone()).collect();
+            assert!(!listed.is_empty(), "{engine} {call:?}");
+            k.engine.take_queries();
+            let res = search(&s, json!({"query":"arm","types":["app.Robot"]})).await.unwrap();
+            assert_eq!(names(&res), listed, "{engine} {call:?}: the robots its List answers");
+            if engine {
+                assert!(!k.engine.take_queries().is_empty(), "{call:?}: found by the engine, and not by the List");
+            }
+        }
+    }
+}
+
+/// payday's TestIndexEveryWritePathEndsInTheRightDocument, its served halves
+/// (the store half is reference_cases/search.rs): a robot added with a keeper
+/// is found by the keeper's name, by the index; patched with the keeper
+/// cleared, the old name finds it no more; moved by an RPC of the app's own,
+/// its document is put at a later version.
+#[tokio::test]
+async fn index_follows_the_served_write_paths() {
+    let k = kept();
+    let s = k.served(SearchLimits::default());
+    let robot: RobotAddRequest =
+        serde_json::from_value(json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":"arm-01","keeper":"Ada"})).unwrap();
+    let id: [u8; 16] = s.robots.add(robot).await.unwrap().into_owned().id.as_slice().try_into().unwrap();
+    k.drain().await;
+    let found = async |q: &str| {
+        let res = search(&s, json!({"query":q})).await.unwrap();
+        assert!(!k.engine.take_queries().is_empty(), "answered by the index, and not by the Lists");
+        names(&res)
+    };
+    assert_eq!(found("ada").await, ["arm-01"]);
+
+    let patch: fleet::proto::app::RobotPatchRequest =
+        serde_json::from_value(json!({"ref":{"id":STANDARD.encode(id)},"keeper":"","dateUpdatedForce":true})).unwrap();
+    s.robots.patch(patch).await.unwrap();
+    k.drain().await;
+    assert!(found("ada").await.is_empty(), "the old name finds it no more");
+
+    let cell = k.add("app.Cell", json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":"floor-1"}));
+    let before = k.engine.doc("robot", id).unwrap().version;
+    let moved = serde_json::from_value(json!({"ref":{"id":STANDARD.encode(id)},"to":{"id":STANDARD.encode(cell)}})).unwrap();
+    s.robots.r#move(moved).await.unwrap();
+    k.drain().await;
+    let after = k.engine.doc("robot", id).unwrap().version;
+    assert!(after > before, "Move, an RPC of the app's own: a later version ({before} then {after})");
+}
+
+/// payday's TestIndexFilledByTheLoopShowsNothingUnreadable, but for its
+/// relations half (#133): with the index filled by the loop from this app's
+/// writes, another tenant's row and an erased row are never answered, with
+/// the engine honest and lying about tenants and readable rows; the erased
+/// row's document is gone once its line is taken.
+#[tokio::test]
+async fn index_filled_by_the_loop_shows_nothing_unreadable() {
+    let k = kept();
+    let other = k.other();
+    k.robot("zk-mine", "");
+    k.robot_in(other, "zk-theirs", "");
+    k.thing("zk-thing");
+    let erased = k.thing("zk-erased");
+    k.drain().await;
+    k.erase_in(k.tenant, "shared.Thing", erased);
+    let s = k.served(SearchLimits::default());
+    let lies: [(&str, fn(&Memory)); 3] = [
+        ("honest", |_| {}),
+        ("every tenant", |e| { e.ignore_tenants(); }),
+        ("every row", |e| { e.ignore_readable().ignore_tenants(); }),
+    ];
+    for (what, tell) in lies {
+        k.engine.honest();
+        tell(&k.engine);
+        k.engine.take_queries();
+        let mut found = names(&search(&s, json!({"query":"zk"})).await.unwrap());
+        found.sort();
+        assert_eq!(found, ["zk-mine", "zk-thing"], "{what}");
+        assert!(!k.engine.take_queries().is_empty(), "{what}: answered by the index, and not by the Lists");
+    }
+    k.engine.honest();
+    assert!(k.engine.doc("thing", erased).is_some(), "still there, its line not taken yet");
+    k.drain().await;
+    assert!(k.engine.doc("thing", erased).is_none());
+}
+
+/// payday's TestAnIndexMadeAgainShowsNothingUnreadable, but for its relations
+/// half (#133): with the index made by a reindex, an erased row is not in it,
+/// and another tenant's row and the erased one are never answered, with the
+/// engine honest, lying about tenants and readable rows, and answering rows
+/// that are not there.
+#[tokio::test]
+async fn an_index_made_again_shows_nothing_unreadable() {
+    use paydirt::search::Candidate;
+    let k = kept();
+    let other = k.other();
+    let mine = k.robot("zk-mine", "");
+    k.robot_in(other, "zk-theirs", "");
+    k.thing("zk-thing");
+    let erased = k.thing("zk-erased");
+    k.erase_in(k.tenant, "shared.Thing", erased);
+    k.drain().await;
+    k.engine.clear();
+    k.index.reindex().await.unwrap();
+    assert!(k.engine.doc("thing", erased).is_none(), "an erased row is not in an index made again");
+    let s = k.served(SearchLimits::default());
+    let ghost = paydirt::mint(mine[9]);
+    let lies: Vec<(&str, Box<dyn Fn(&Memory)>)> = vec![
+        ("honest", Box::new(|_| {})),
+        ("every tenant", Box::new(|e| { e.ignore_tenants(); })),
+        ("every row", Box::new(|e| { e.ignore_readable().ignore_tenants(); })),
+        ("rows that are not there", Box::new(move |e| {
+            e.invent([Candidate { kind: "thing".into(), id: erased }, Candidate { kind: "robot".into(), id: ghost }]);
+        })),
+    ];
+    for (what, tell) in lies {
+        k.engine.honest();
+        tell(&k.engine);
+        k.engine.take_queries();
+        let mut found = names(&search(&s, json!({"query":"zk"})).await.unwrap());
+        found.sort();
+        assert_eq!(found, ["zk-mine", "zk-thing"], "{what}");
+        assert!(!k.engine.take_queries().is_empty(), "{what}: answered by the index, and not by the Lists");
+    }
+    k.engine.honest();
 }
