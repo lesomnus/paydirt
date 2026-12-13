@@ -611,9 +611,9 @@ valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRef
 verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-	
 verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-	
 verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-	
-version_test.go	93	TestAVersionGoesBackByAWriteThatChecksNothing	tracked			139	
-version_test.go	140	TestAVersionGoesBackByACheckedWriteFromAClockBehind	tracked			139	
-version_test.go	181	TestAVersionThatComesBackToOneAReaderHoldsIsNoChange	tracked			139	
+version_test.go	93	TestAVersionGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
+version_test.go	140	TestAVersionGoesBackByACheckedWriteFromAClockBehind	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
+version_test.go	181	TestAVersionThatComesBackToOneAReaderHoldsIsNoChange	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L223	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
 version_test.go	209	TestIndexKeepsTheEarlierDocumentWhenAVersionGoesBack	tracked			134	
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
@@ -650,5 +650,5 @@ wordscmd_test.go	245	TestAHiddenCommandRunsAndIsNotShown	verified	connect/sqlite
 wordscmd_test.go	311	TestCompletionOffersNamesAndReadsAliases	verified	connect/sqlite+postgres	web/generated-operator.mjs#L49	-	
 wordscmd_test.go	335	TestTheTreeMountsWhereverItIsPut	verified	connect/sqlite+postgres	web/generated-operator.mjs#L56	-	
 wordscmd_test.go	406	TestAVerbOfAnRpcIsTheRpcsName	verified	connect/sqlite+postgres	web/generated-operator.mjs#L74	-	
-written_test.go	62	TestATimeWrittenIsWhatTheDatabaseKeeps	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L20	-	contract half; the microsecond is not a contract (owner 2026-12-13)
+written_test.go	62	TestATimeWrittenIsWhatTheDatabaseKeeps	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L24	-	contract half; the microsecond is not a contract (owner 2026-12-13)
 written_test.go	143	TestWhatPaydayWritesOfItsOwnIsAtTheMicrosecond	not-applicable			-	pins the microsecond of payday's own rows; time precision is not a contract (owner 2026-12-13)
