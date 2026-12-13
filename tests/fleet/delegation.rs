@@ -157,6 +157,11 @@ async fn a_delegated_call_is_held_to_what_its_delegation_covers_and_asks_the_per
     // no role and not the person's tenant.
     let err = robots("asked").list(list.clone()).await.expect_err("the agent is asked");
     assert_eq!(err.code, ErrorCode::PermissionDenied);
+    assert_eq!(err.message.as_deref(), Some("presence claim refused"));
+    // A call the policy refuses the agent is answered so, whatever the
+    // verifier says of the claim.
+    let err = robots("unknown").list(list.clone()).await.expect_err("the agent is asked");
+    assert_eq!(err.message.as_deref(), Some("presence claim refused"));
 
     // Delegated: the person alone is asked, and the method is held to what
     // the delegation covers -- served where it covers it.

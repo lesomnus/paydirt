@@ -150,6 +150,16 @@ impl Database {
         {
             return Err(denied());
         }
+        // The caller asked as a party: decided first, so that a call it may not
+        // make is answered so whatever the verifier says. The verifier is
+        // still asked, since only it says whether the caller is delegated, and
+        // a delegated caller is not asked as a party.
+        let refused = self.policy.as_ref().is_some_and(|policy| {
+            !device
+                .name
+                .as_deref()
+                .is_some_and(|n| policy.pin().1.allows(n, method))
+        });
         let who = self.presence.as_ref().ok_or_else(denied)?(Claim {
             caller: &device.frame,
             authentication: &auth,
@@ -158,7 +168,11 @@ impl Database {
             method,
             request: ctx.extensions().get::<Request>().map(|v| &v.0),
             recorded,
-        })?;
+        })
+        .map_err(|e| if refused { denied() } else { e })?;
+        if refused && !who.delegated {
+            return Err(denied());
+        }
         if who.frame.actor.as_deref() != Some(subject.as_slice())
             || who.frame.caller.is_some()
             || who.frame.tenant.is_empty()
@@ -176,13 +190,6 @@ impl Database {
                     "{method}: a delegation is held to the methods it covers, and this one does not cover that"
                 )));
             }
-        } else if let Some(policy) = &self.policy
-            && !device
-                .name
-                .as_deref()
-                .is_some_and(|n| policy.pin().1.allows(n, method))
-        {
-            return Err(denied());
         }
         if who
             .methods
