@@ -78,8 +78,10 @@ fn what_an_add_answers_is_what_a_get_answers() {
 
 // payday's version_test.go: a row's version never goes back. A write stamps
 // the later of its clock and one step past the version the row holds, decided
-// under the write's lock; the step is what the column keeps, and Paydirt keeps
-// a time as text to the nanosecond on both engines.
+// under the write's lock. The step is payday's microsecond, the unit a search
+// document carries a row's version in, though Paydirt keeps a time as text to
+// the nanosecond on both engines: the microsecond after the one the version
+// is in.
 
 /// A clock that answers what `at` holds, in nanoseconds past `moment(0)`.
 fn clocked(db: Store) -> (Store, Arc<AtomicI64>) {
@@ -178,7 +180,7 @@ fn a_version_does_not_go_back_by_a_write_from_a_clock_behind() {
                 .unwrap_or_else(|e| panic!("{name}: {}", e.message));
             assert_eq!(
                 version(&got) - version(&row),
-                chrono::TimeDelta::nanoseconds(1),
+                chrono::TimeDelta::microseconds(1),
                 "{name}: from a clock behind, the version is one step past the one it held"
             );
             let now = invoke(
@@ -382,7 +384,7 @@ fn an_erase_that_keeps_the_row_stamps_a_version_past_the_one_it_held() {
         clock.store(9_000_000_000, Ordering::SeqCst);
         let erased = invoke(&mut db, &who, call("Robot", "Erase", key(&row))).unwrap();
         assert_eq!(erased["erased"], true);
-        let past = (version(&row) + chrono::TimeDelta::nanoseconds(1))
+        let past = (version(&row) + chrono::TimeDelta::microseconds(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
         let id = STANDARD.decode(row["id"].as_str().unwrap()).unwrap();
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();

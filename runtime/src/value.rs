@@ -18,13 +18,23 @@ pub fn bytes(v: &Value) -> Result<Vec<u8>> {
 pub fn encoded(v: &[u8]) -> Value {
     json!(STANDARD.encode(v))
 }
+/// The version a write of a row stamps: the later of the clock and the
+/// microsecond after the one the row's version `old` is in.
+///
+/// The step is payday's microsecond and not the nanosecond the column keeps:
+/// a search document carries its row's version to the microsecond, as
+/// payday's does, and an engine drops a put older than the one it holds and
+/// lets one of the same version replace it. Two writes of a row in one
+/// microsecond would be one version to it, and the put of the first, landing
+/// after the second's, would put the row back as it was.
 pub fn next_stamp(old: &Value, now: DateTime<Utc>) -> Result<Value> {
     let time = DateTime::parse_from_rfc3339(old.as_str().unwrap_or(""))
         .map_err(|_| Fault::internal("bad stored timestamp"))?
         .to_utc();
+    let step = DateTime::from_timestamp_micros(time.timestamp_micros() + 1)
+        .ok_or_else(|| Fault::internal("bad stored timestamp"))?;
     Ok(json!(
-        now.max(time + chrono::TimeDelta::nanoseconds(1))
-            .to_rfc3339_opts(SecondsFormat::Nanos, true)
+        now.max(step).to_rfc3339_opts(SecondsFormat::Nanos, true)
     ))
 }
 pub fn bind(f: &Field, v: &Value) -> Result<Bind> {

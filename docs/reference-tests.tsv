@@ -452,7 +452,7 @@ search_callers_test.go	199	TestSearchByADelegationFindsWhatItCovers	tracked			13
 search_callers_test.go	239	TestSearchAsAnAccountItselfFindsNothing	tracked			134	
 search_callers_test.go	274	TestSearchIsAskedOfTheRelationsAsSearch	tracked			134	
 search_callers_test.go	313	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	tracked			134	
-search_doc_test.go	40	TestTheDocumentOfEachSearchedRow	tracked			134	
+search_doc_test.go	40	TestTheDocumentOfEachSearchedRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L2143	-	payday's typed function and its refusal of no message are its Go API
 search_doc_test.go	193	TestSearchNamesListsTheEntitiesThatDeclareASearch	verified	connect/sqlite+postgres	web/generated-search.mjs#L16	-	
 search_guide_test.go	94	TestSearchNarrowedByTheGuidesWrapper	not-applicable			-	the guide's Go wrapper example; the rule it shows is search_test.go:685
 search_guide_test.go	168	TestASearchIsRecordedAndItsQueryIsNot	tracked			134	
@@ -607,9 +607,9 @@ valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRef
 verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-	
 verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-	
 verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-	
-version_test.go	90	TestAVersionNeverGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
-version_test.go	134	TestACheckedWriteFromAClockBehindStepsPastTheVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
-version_test.go	173	TestAVersionNeverComesBackToOneAReaderHolds	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L223	-	one step past the version is the column's unit: payday's a microsecond, Paydirt's a nanosecond, which its text column keeps
+version_test.go	90	TestAVersionNeverGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L132	-	
+version_test.go	134	TestACheckedWriteFromAClockBehindStepsPastTheVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L132	-	
+version_test.go	173	TestAVersionNeverComesBackToOneAReaderHolds	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L225	-	
 version_test.go	200	TestIndexFollowsAWriteFromAClockBehind	verified	connect/sqlite	tests/fleet/search.rs#L606	-	the replica is a store of the same database with its clock a second behind the row's version
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	

@@ -2128,3 +2128,201 @@ fn reindex_a_fill_does_not_outlive_a_tenant_erased_whole() {
         assert_eq!(in_(&k.e, k.tenant), 1, "another tenant's are kept");
     });
 }
+
+/// payday's search_doc_test.go:40: the document of each row of a type that
+/// declares a search, as the loop reads it: its type, its key, its tenant --
+/// its own for a tenant, through two steps for a joint, through its stamp for
+/// a reading, none for a joint that names no robot and for a global thing --
+/// and a line for each value of a declared field, in the order declared, the
+/// text folded, a map's entries in the order of their keys, an empty value
+/// none. The version is the row's `date_updated` where the entity has one,
+/// and none (0) where it has none: the moment a row is read is the loop's to
+/// give it (`index_versions`). Payday's typed function and its refusal of no
+/// message are its Go API, and not ported.
+#[test]
+fn the_document_of_each_searched_row() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        let tenant = k.ungated(
+            "Tenant",
+            "Add",
+            json!({"alias":"acme","name":"Ａｃｍｅ Corp","labels":{"region":"Seoul","cad/File":"Cover.STEP","empty":""}}),
+        );
+        let acme = id(&tenant["id"]);
+        let owned = json!({"id":tenant["id"]});
+        let robot = k.ungated(
+            "Robot",
+            "Add",
+            json!({"tenant":owned,"alias":"arm-01","keeper":"Kim MINSU"}),
+        );
+        let joint = k.ungated(
+            "Joint",
+            "Add",
+            json!({"robot":{"id":robot["id"]},"alias":"Elbow"}),
+        );
+        let orphan = k.ungated("Joint", "Add", json!({"alias":"orphan"}));
+        let machine = k.ungated(
+            "Machine",
+            "Add",
+            json!({"tenant":owned,"alias":"press-1","model":"ＨＰ-200","settings":{"speed":"Fast","mode":""}}),
+        );
+        let reading = k.ungated(
+            "Reading",
+            "Add",
+            json!({"robot":{"id":robot["id"]},"celsius":21.5}),
+        );
+        let thing = k.ungated("Thing", "Add", json!({"alias":"Bolt"}));
+        // Each as a Get answers it: a row as a reader holds it.
+        let got = |k: &mut Kept, kind: &str, v: &Value| {
+            k.ungated(kind, "Get", json!({"ref":{"id":v["id"]}}))
+        };
+        let tenant = got(&mut k, "Tenant", &tenant);
+        let robot = got(&mut k, "Robot", &robot);
+        let machine = got(&mut k, "Machine", &machine);
+
+        let line = |field: i32, key: &str, text: &str| search::Line {
+            field,
+            key: key.into(),
+            text: text.into(),
+        };
+        let hex = |v: &Value| search::id(&id(&v["id"]));
+        for (what, kind, v, tenant_of, version, lines) in [
+            (
+                "the tenant",
+                "tenant",
+                &tenant,
+                acme,
+                micros(&tenant["dateUpdated"]),
+                vec![
+                    line(4, "", "acme"),
+                    line(5, "", "acme corp"),
+                    line(7, "cad/File", "cover.step"),
+                    line(7, "region", "seoul"),
+                ],
+            ),
+            (
+                "a robot",
+                "robot",
+                &robot,
+                acme,
+                micros(&robot["dateUpdated"]),
+                vec![line(4, "", "arm-01"), line(32, "", "kim minsu")],
+            ),
+            (
+                "a machine",
+                "machine",
+                &machine,
+                acme,
+                micros(&machine["dateUpdated"]),
+                vec![
+                    line(1, "", &hex(&machine)),
+                    line(4, "", "press-1"),
+                    line(8, "", "hp-200"),
+                    line(23, "speed", "fast"),
+                ],
+            ),
+            (
+                "a joint, two steps from its tenant",
+                "joint",
+                &joint,
+                acme,
+                0,
+                vec![line(4, "", "elbow")],
+            ),
+            (
+                "a joint that names no robot, in no tenant",
+                "joint",
+                &orphan,
+                [0; 16],
+                0,
+                vec![line(4, "", "orphan")],
+            ),
+            (
+                "a reading, in the tenant its stamp says",
+                "reading",
+                &reading,
+                acme,
+                0,
+                vec![line(1, "", &hex(&reading))],
+            ),
+            (
+                "a thing, global and so in no tenant, its description empty, its identifier declared last",
+                "thing",
+                &thing,
+                [0; 16],
+                0,
+                vec![line(4, "", "bolt"), line(1, "", &hex(&thing))],
+            ),
+        ] {
+            let read = k.source.read(kind, &[id(&v["id"])]).unwrap();
+            assert_eq!(read.len(), 1, "{what}");
+            assert_eq!(read[0].erased, 0, "{what}");
+            assert_eq!(
+                read[0].doc,
+                search::Doc {
+                    kind: kind.into(),
+                    id: id(&v["id"]),
+                    tenant: tenant_of,
+                    version,
+                    lines,
+                },
+                "{what}"
+            );
+            if version != 0 {
+                assert_ne!(
+                    read[0].doc.version, 0,
+                    "{what}: a version field stamped on every write"
+                );
+            }
+            // Every document is one an engine takes.
+            let e = Memory::new();
+            run(e.write(&[search::Op::put(read[0].doc.clone())])).unwrap();
+            assert!(e.misuses().is_empty(), "{what}: {:?}", e.misuses());
+        }
+        // A row of an entity that declares no search has no document.
+        assert!(k.source.read("cell", &[paydirt::mint(10)]).is_err());
+    });
+}
+
+/// Two writes of a row in one microsecond of the clock are two versions to an
+/// engine: a search document carries its row's version to the microsecond, as
+/// payday's does, so a write steps the version to the next microsecond and not
+/// the next nanosecond. The put of the earlier read, landing after the later
+/// one's, does not put the row back as it was.
+#[test]
+fn index_two_writes_in_one_microsecond_are_two_versions() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        // A clock stopped 100ns into a microsecond.
+        let at = chrono::DateTime::from_timestamp(1_893_456_000, 100).unwrap();
+        k.db =
+            open(f, url, true).with_inputs(paydirt_store::Inputs::new(move || at, paydirt::mint));
+        let v = k.robot("arm-01");
+        let rid = id(&v["id"]);
+        let first = k.source.read("robot", &[rid]).unwrap().remove(0);
+        let mut versions = vec![micros(&v["dateUpdated"])];
+        for alias in ["arm-02", "arm-03"] {
+            let w = k
+                .walled(
+                    "Robot",
+                    "Patch",
+                    json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"alias":alias}),
+                )
+                .unwrap();
+            versions.push(micros(&w["dateUpdated"]));
+        }
+        assert!(
+            versions.windows(2).all(|w| w[0] < w[1]),
+            "each write a microsecond of its own: {versions:?}"
+        );
+        let last = k.source.read("robot", &[rid]).unwrap().remove(0);
+        assert!(last.doc.version > first.doc.version);
+        run(k.e.write(&[search::Op::put(last.doc.clone())])).unwrap();
+        run(k.e.write(&[search::Op::put(first.doc.clone())])).unwrap();
+        assert_eq!(
+            texts(&k.e.doc("robot", rid).unwrap()),
+            ["arm-03"],
+            "the earlier read, landing last, is dropped"
+        );
+    });
+}
