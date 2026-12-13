@@ -795,6 +795,13 @@ fn index_every_write_path_ends_in_the_right_document() {
         k.walled("Robot", "Erase", json!({"id":r["id"]})).unwrap();
         run(drain(&k.x));
         assert!(has(&k.e, "robot", rid).is_none(), "a soft Erase");
+        let err = k
+            .walled("Robot", "Get", json!({"ref":{"id":r["id"]}}))
+            .unwrap_err();
+        assert_eq!(
+            err.code, "not_found",
+            "out of the index exactly when its Get answers nothing"
+        );
         let gone = id(&many["items"][0]["id"]);
         sql("DELETE FROM \"pd_app__Robot\" WHERE \"f4\"='arm-02'");
         k.record("Robot", &[gone], true).unwrap();
@@ -1435,43 +1442,81 @@ fn index_an_engine_named_again_makes_what_it_missed() {
 
 #[test]
 fn index_a_rolling_deploy_to_no_engine_keeps_the_mark() {
-    backends(|f, url, _| {
-        let k = kept(f, url);
+    backends(|f, url, sql| {
+        let mut k = kept(f, url);
         run(k.x.reindex()).unwrap();
+        let v = k.robot("zz-forgotten");
+        let gone = id(&v["id"]);
+        run(drain(&k.x));
         let begun = k.e.begun();
-        k.source.mark().unwrap();
+        // The replica with no engine, as it runs: it says so on the queue.
+        let replica = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        let (leave, left) = tokio::sync::oneshot::channel::<()>();
+        let unkept = replica.spawn(search::unkept(
+            k.source.clone(),
+            Arc::new(|_, _| {}),
+            async {
+                let _ = left.await;
+            },
+        ));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while k.x.behind().unwrap().unkept == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the replica never said it runs"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let spin = |x: Indexer| {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_time()
-                .build()
-                .unwrap();
-            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-            let spun = rt.spawn(async move {
-                x.spin(async {
-                    let _ = stopped.await;
-                })
-                .await
-            });
+            let spun = Spinning::new(x);
             std::thread::sleep(Duration::from_millis(300));
-            stop.send(()).unwrap();
-            rt.block_on(spun).unwrap().unwrap();
+            spun.stop();
         };
         spin(k.x.clone());
-        assert_eq!(k.in_queue(url), 1, "the loop leaves the line");
+        assert_eq!(k.in_queue(url), 1, "the old loop leaves the line");
         assert_eq!(k.e.begun(), begun, "and makes nothing for it");
-        assert_ne!(
-            k.x.behind().unwrap().unkept,
-            0,
-            "and the line is there to say so"
-        );
+        // With no engine, a person forgotten and a row written: no line for
+        // either, the mark alone.
+        let mut off = open(f, url, false);
+        sql("DELETE FROM \"pd_app__Robot\" WHERE \"f4\"='zz-forgotten'");
+        off.transaction(&Scope::Internal, |tx| {
+            tx.record_objects("app.Robot", &[gone], "/test/Forget", true)
+        })
+        .unwrap();
+        let who = frame(k.tenant, k.actor, &[k.tenant], "");
+        let new = invoke(
+            &mut off,
+            &who,
+            call(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":STANDARD.encode(k.tenant)},"alias":"zz-new"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(k.in_queue(url), 1, "the mark alone");
+        // Named again while the replica still runs: nothing is made.
+        spin(k.x.clone());
+        assert_eq!(k.e.begun(), begun, "nothing made while it runs");
+        assert_ne!(k.x.behind().unwrap().unkept, 0, "and the line says so");
+        leave.send(()).unwrap();
+        replica.block_on(unkept).unwrap();
+        // Once it is gone a few minutes: made again, once.
         spin(ahead(&k.x, 4 * MINUTE));
-        assert_eq!(
-            k.e.begun(),
-            begun + 1,
-            "made again once, when the last replica with no engine was gone a few minutes"
-        );
+        assert_eq!(k.e.begun(), begun + 1, "made again once");
         assert_eq!(k.in_queue(url), 0);
+        assert!(
+            k.e.doc("robot", gone).is_none(),
+            "the person forgotten is not in it"
+        );
+        assert!(
+            k.e.doc("robot", id(&new["id"])).is_some(),
+            "and the row written is"
+        );
     });
 }
 
@@ -1497,5 +1542,453 @@ fn the_status_of_an_index() {
         let s = run(k.x.status()).unwrap();
         assert!(!s.index.exists);
         assert!(s.types.iter().all(|t| !t.counted), "no index to count");
+    });
+}
+
+/// `sql` run on the database at `url`, by a value a closure can own.
+fn exec_sql(url: &str, sql: &str) {
+    #[cfg(feature = "postgres")]
+    if url.starts_with("postgres") {
+        diesel::PgConnection::establish(url)
+            .unwrap()
+            .batch_execute(sql)
+            .unwrap();
+        return;
+    }
+    diesel::SqliteConnection::establish(url)
+        .unwrap()
+        .batch_execute(sql)
+        .unwrap()
+}
+
+/// An engine that can write and find, and nothing beside: no reindex, no
+/// count, no tenant taken out at once.
+struct Unable(Memory);
+impl search::Engine for Unable {
+    fn write<'a>(&'a self, ops: &'a [search::Op]) -> search::Answer<'a, ()> {
+        self.0.write(ops)
+    }
+    fn find<'a>(&'a self, q: &'a search::Query) -> search::Answer<'a, search::Found> {
+        self.0.find(q)
+    }
+}
+
+/// The rows as `inner` reads them, with `then` run once after the first read
+/// of `kind` -- by `read` or by `all`, as `on` says.
+struct ReadThen {
+    inner: Arc<Source>,
+    kind: &'static str,
+    on_all: bool,
+    then: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+impl ReadThen {
+    fn after(&self, kind: &str, all: bool) {
+        if kind == self.kind && all == self.on_all {
+            if let Some(f) = self.then.lock().unwrap().take() {
+                f();
+            }
+        }
+    }
+}
+impl Rows for ReadThen {
+    fn types(&self) -> Vec<String> {
+        self.inner.types()
+    }
+    fn read(&self, kind: &str, ids: &[search::Id]) -> Result<Vec<search::Row>, String> {
+        let rows = self.inner.read(kind, ids);
+        self.after(kind, false);
+        rows
+    }
+    fn tenant(
+        &self,
+        kind: &str,
+        tenant: search::Id,
+        after: search::Id,
+        n: usize,
+    ) -> Result<Vec<search::Row>, String> {
+        self.inner.tenant(kind, tenant, after, n)
+    }
+    fn all(&self, kind: &str, after: search::Id, n: usize) -> Result<Vec<search::Row>, String> {
+        let rows = self.inner.all(kind, after, n);
+        self.after(kind, true);
+        rows
+    }
+    fn count(&self, kind: &str) -> Result<usize, String> {
+        Rows::count(&*self.inner, kind)
+    }
+}
+
+/// A loop of `x` spun on threads of its own until the returned sender is
+/// dropped or sent to; `until` waits on what it keeps.
+struct Spinning {
+    rt: tokio::runtime::Runtime,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    ended: Option<tokio::task::JoinHandle<Result<(), String>>>,
+}
+impl Spinning {
+    fn new(mut x: Indexer) -> Self {
+        x.every = Duration::from_millis(1);
+        x.retry = Duration::from_millis(1);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_time()
+            .build()
+            .unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let ended = rt.spawn(async move {
+            x.spin(async {
+                let _ = stopped.await;
+            })
+            .await
+        });
+        Self {
+            rt,
+            stop: Some(stop),
+            ended: Some(ended),
+        }
+    }
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "never: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    fn stop(mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        self.rt
+            .block_on(self.ended.take().unwrap())
+            .unwrap()
+            .unwrap();
+    }
+}
+
+fn arm(kind: &str) -> search::Query {
+    search::Query {
+        text: "arm".into(),
+        mode: search::Mode::Prefix,
+        kinds: vec![search::Kind {
+            kind: kind.into(),
+            tenants: search::Set::every(),
+            readable: search::Set::every(),
+            fields: vec![4],
+            keys: vec![],
+        }],
+        limit: 10,
+    }
+}
+
+/// payday's searchreindex_test.go:286. A fill the engine stops partway is
+/// abandoned: the old index answers as it did, nothing is left beside it, and
+/// the next reindex succeeds.
+#[test]
+fn a_reindex_that_fails_leaves_the_old_index() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        for alias in ["arm-01", "arm-02", "lift-01"] {
+            k.robot(alias);
+        }
+        k.ungated("Thing", "Add", json!({"alias":"armature"}));
+        run(drain(&k.x));
+        run(k.x.reindex()).unwrap();
+        let before = k.e.docs();
+        let calls = Arc::new(Mutex::new(0));
+        let counted = calls.clone();
+        k.e.on_fill().before(Arc::new(move || {
+            let mut n = counted.lock().unwrap();
+            *n += 1;
+            // The begin, the first write, and then the disk is full.
+            let full = *n == 3;
+            Box::pin(async move {
+                if full {
+                    Err(search::Error::Failed("disk full".into()))
+                } else {
+                    Ok(())
+                }
+            })
+        }));
+        let err = run(k.x.reindex()).unwrap_err();
+        assert!(err.contains("disk full"), "{err}");
+        assert!(*calls.lock().unwrap() >= 3, "stopped partway");
+        assert_eq!(k.e.docs(), before, "the old index answers as it did");
+        assert!(!k.e.filling().1, "nothing is left beside it");
+        k.e.on_fill().heal();
+        run(k.x.reindex()).unwrap();
+        assert_eq!(k.e.docs().len(), before.len(), "the next reindex succeeds");
+    });
+}
+
+/// payday's searchreindex_test.go:394. An index cleared answers nothing, and
+/// made again from the rows by a reindex answers as it did.
+#[test]
+fn a_reindex_answers_as_before() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        for alias in ["arm-01", "arm-02", "lift-01"] {
+            k.robot(alias);
+        }
+        k.ungated("Thing", "Add", json!({"alias":"armature"}));
+        run(drain(&k.x));
+        let strip = |ds: Vec<search::Doc>| -> Vec<_> {
+            ds.into_iter()
+                .map(|d| (d.kind, d.id, d.tenant, d.lines))
+                .collect()
+        };
+        let before = strip(k.e.docs());
+        let found = run(k.e.find(&arm("robot"))).unwrap().hits.len();
+        assert_eq!(found, 2);
+        k.e.clear();
+        assert!(
+            run(k.e.find(&arm("robot"))).unwrap().hits.is_empty(),
+            "cleared, it answers nothing"
+        );
+        run(k.x.reindex()).unwrap();
+        assert_eq!(strip(k.e.docs()), before);
+        assert_eq!(run(k.e.find(&arm("robot"))).unwrap().hits.len(), found);
+    });
+}
+
+/// payday's searchreindex_test.go:533. An engine without the abilities the
+/// loop may use: a reindex and a removal of the indexes are refused, saying
+/// why; the loop runs and drains the queue, making nothing; the status says
+/// the rows and the queue, and that it cannot say the rest.
+#[test]
+fn an_engine_without_the_abilities_in_the_app() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        k.robot("arm-01");
+        let mut x = k.x.clone();
+        x.engine = Arc::new(Unable(k.e.clone()));
+        let begun = k.e.begun();
+        let err = run(x.reindex()).unwrap_err();
+        assert!(err.contains("the engine cannot do this"), "{err}");
+        let err = run(x.remove_indexes()).unwrap_err();
+        assert!(err.contains("the engine cannot do this"), "{err}");
+        let spun = Spinning::new(x.clone());
+        spun.until("the queue drained", || k.in_queue(url) == 0);
+        spun.stop();
+        assert_eq!(k.e.begun(), begun, "nothing made");
+        let s = run(x.status()).unwrap();
+        assert!(!s.known, "it cannot say which index it has");
+        assert!(s.types.iter().all(|t| !t.counted), "nor count");
+        let robots = s.types.iter().find(|t| t.kind == "robot").unwrap();
+        assert_eq!(robots.rows, 1);
+        assert_eq!(s.behind.due, 0);
+    });
+}
+
+/// payday's searchreindex_test.go:330. As the loop starts: an index of this
+/// build's shape is left as it is; one of another shape is made again; and
+/// with none, the engine answers no search until the loop has made one.
+#[test]
+fn the_loop_makes_the_index_as_it_starts() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        k.robot("arm-01");
+        k.e.made(&k.x.shape);
+        let begun = k.e.begun();
+        let spun = Spinning::new(k.x.clone());
+        spun.until("the queue drained", || k.in_queue(url) == 0);
+        spun.stop();
+        assert_eq!(k.e.begun(), begun, "of this shape: left as it is");
+
+        k.e.made("payday.search.doc/0\nanother\n");
+        let spun = Spinning::new(k.x.clone());
+        spun.until("made again", || {
+            k.e.begun() == begun + 1 && !k.e.filling().1
+        });
+        spun.stop();
+        assert_eq!(
+            run(k.x.status()).unwrap().index.shape,
+            k.x.shape,
+            "of this shape now"
+        );
+        assert_eq!(run(k.e.find(&arm("robot"))).unwrap().hits.len(), 1);
+
+        run(k.x.remove_indexes()).unwrap();
+        assert_eq!(
+            run(k.e.find(&arm("robot"))).unwrap_err(),
+            search::Error::NoIndex,
+            "with none, no search is answered"
+        );
+        // The fill waits until it is let go: no search is answered meanwhile.
+        let (into, filling) = std::sync::mpsc::channel::<()>();
+        let go = Arc::new(tokio::sync::Notify::new());
+        let (into, released) = (Mutex::new(Some(into)), go.clone());
+        k.e.on_fill().before(Arc::new(move || {
+            let into = into.lock().unwrap().take();
+            let go = released.clone();
+            Box::pin(async move {
+                if let Some(into) = into {
+                    let _ = into.send(());
+                    go.notified().await;
+                }
+                Ok(())
+            })
+        }));
+        let spun = Spinning::new(k.x.clone());
+        filling.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            run(k.e.find(&arm("robot"))).unwrap_err(),
+            search::Error::NoIndex,
+            "not while it is filled"
+        );
+        go.notify_one();
+        spun.until("made", || run(k.e.find(&arm("robot"))).is_ok());
+        spun.stop();
+        k.e.on_fill().heal();
+        assert_eq!(
+            run(k.e.find(&arm("robot"))).unwrap().hits.len(),
+            1,
+            "found by the index made"
+        );
+    });
+}
+
+/// payday's searchkept_test.go:122. A caller cannot choose a row's version:
+/// a Patch naming a `dateUpdated` the row does not hold is refused, and one
+/// forced is stamped past the version the row held, so the index takes it.
+#[test]
+fn index_a_caller_cannot_choose_a_version() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        let v = k.robot("m-old");
+        let rid = id(&v["id"]);
+        run(drain(&k.x));
+        let held = k.e.doc("robot", rid).unwrap().version;
+        let err = k
+            .walled(
+                "Robot",
+                "Patch",
+                json!({"ref":{"id":v["id"]},"dateUpdated":"2001-02-03T04:05:06Z","alias":"m-new"}),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "failed_precondition");
+        let forced = k
+            .walled(
+                "Robot",
+                "Patch",
+                json!({"ref":{"id":v["id"]},"dateUpdatedForce":true,"alias":"m-new"}),
+            )
+            .unwrap();
+        assert!(
+            micros(&forced["dateUpdated"]) > held,
+            "stamped past what it held"
+        );
+        run(drain(&k.x));
+        let doc = k.e.doc("robot", rid).unwrap();
+        assert!(doc.version > held);
+        assert!(
+            texts(&doc).contains(&"m-new".to_owned()),
+            "{:?}",
+            texts(&doc)
+        );
+    });
+}
+
+/// payday's searchkept_test.go:61. The loop reads a row erased; the row is put
+/// back -- stamped before the loop's read ended -- and the loop writes its
+/// removal after. The removal is versioned by the row alone, the put of the
+/// row put back is past it, and the row is found.
+#[test]
+fn index_a_row_put_back_while_the_loop_reads_it_erased_is_found() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        let v = k.robot("zz-back");
+        let rid = id(&v["id"]);
+        run(drain(&k.x));
+        k.walled("Robot", "Erase", json!({"id":v["id"]})).unwrap();
+        let (owned, mut back) = (url.to_owned(), open(f, url, true));
+        let mut x = k.x.clone();
+        x.rows = Arc::new(ReadThen {
+            inner: k.source.clone(),
+            kind: "robot",
+            on_all: false,
+            then: Mutex::new(Some(Box::new(move || {
+                let at = chrono::Utc::now().timestamp_micros();
+                exec_sql(
+                    &owned,
+                    &format!(
+                        "UPDATE \"pd_app__Robot\" SET \"f14\"=NULL, \"f13\"='{}' WHERE \"f4\"='zz-back'",
+                        stamp(at)
+                    ),
+                );
+                back.transaction(&Scope::Internal, |tx| {
+                    tx.record_objects("app.Robot", &[rid], "/test/Restore", false)
+                })
+                .unwrap();
+            }))),
+        });
+        run(drain(&x));
+        run(drain(&k.x));
+        run(drain(&past_grace(&k.x)));
+        assert_eq!(k.in_queue(url), 0);
+        k.walled("Robot", "Get", json!({"ref":{"id":v["id"]}}))
+            .expect("put back");
+        let doc = k.e.doc("robot", rid).expect("found");
+        assert!(texts(&doc).contains(&"zz-back".to_owned()));
+    });
+}
+
+/// payday's searchkept_test.go:150. A fill reads a page of a tenant's rows;
+/// the tenant is taken out whole and its line done while the fill runs; the
+/// fill writes the page. The line's second removal, a grace later, is against
+/// the index swapped in, takes the tenant's documents out, and the line with
+/// it.
+#[test]
+fn reindex_a_fill_does_not_outlive_a_tenant_erased_whole() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        let theirs = paydirt::mint(1);
+        k.ungated(
+            "Tenant",
+            "Add",
+            json!({"id":STANDARD.encode(theirs),"alias":"other"}),
+        );
+        for alias in ["zz-1", "zz-2"] {
+            k.ungated(
+                "Robot",
+                "Add",
+                json!({"tenant":{"id":STANDARD.encode(theirs)},"alias":alias}),
+            );
+        }
+        k.robot("arm-01");
+        run(drain(&k.x));
+        let (owned, mut gone, loop_) = (url.to_owned(), open(f, url, true), k.x.clone());
+        let mut x = k.x.clone();
+        x.rows = Arc::new(ReadThen {
+            inner: k.source.clone(),
+            kind: "robot",
+            on_all: true,
+            then: Mutex::new(Some(Box::new(move || {
+                exec_sql(
+                    &owned,
+                    "DELETE FROM \"pd_app__Robot\" WHERE \"f4\" IN ('zz-1','zz-2')",
+                );
+                gone.transaction(&Scope::Internal, |tx| tx.search_tenant_erased(theirs))
+                    .unwrap();
+                // The line is taken while the fill runs, on a loop of its own.
+                std::thread::spawn(move || run(drain(&loop_)))
+                    .join()
+                    .unwrap();
+            }))),
+        });
+        let in_ = |e: &Memory, t: [u8; 16]| {
+            e.docs()
+                .iter()
+                .filter(|d| d.tenant == t && d.kind == "robot")
+                .count()
+        };
+        run(x.reindex()).unwrap();
+        assert_eq!(in_(&k.e, theirs), 2, "the fill wrote the page it read");
+        assert_eq!(
+            k.in_queue(url),
+            1,
+            "the line waits a grace for its second removal"
+        );
+        run(drain(&past_grace(&k.x)));
+        assert_eq!(in_(&k.e, theirs), 0, "taken out of the index swapped in");
+        assert_eq!(k.in_queue(url), 0, "and the line with it");
+        assert_eq!(in_(&k.e, k.tenant), 1, "another tenant's are kept");
     });
 }

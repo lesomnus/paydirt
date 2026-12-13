@@ -243,8 +243,8 @@ outbox_test.go	101	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqli
 outbox_test.go	125	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L118	-	
 outbox_test.go	167	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L123	-	
 outbox_test.go	191	TestTheQueueIsDrainedOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
-outbox_test.go	223	TestNoOutboxMeansNoRows	tracked	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	134	
-outbox_test.go	252	TestTheLoopIsFoundAndNotDeclared	tracked	connect/sqlite	web/generated-replicas.mjs#L132	134	
+outbox_test.go	223	TestNoOutboxMeansNoRows	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	-	the Spin list pins Go wiring
+outbox_test.go	252	TestTheLoopIsFoundAndNotDeclared	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	the Spinner list pins Go wiring; the drain loop running undeclared is held
 outbox_test.go	320	TestAWriteWhoseEventCouldNotBeQueuedDoesNotHappen	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 outboxsecret_test.go	29	TestTheQueueHoldsNoVerifierEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 page_test.go	15	TestAllPagesPreserveTheRequestAndStopWhenTheConsumerStops	verified	unit	tests/page.rs#L6	-	
@@ -493,22 +493,22 @@ search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRea
 search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	verified	connect/sqlite	tests/fleet/search.rs#L294	-	
 search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	verified	connect/tls-sqlite	web/generated-serving.mjs#L82	-	
 searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L710	-	
-searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L746	134	
-searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L901	-	
-searchindex_test.go	414	TestIndexWhileTheEngineIsDown	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1007	134	
-searchindex_test.go	463	TestIndexAWholeTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1062	-	
-searchindex_test.go	507	TestIndexMadeAgainFromTheRowsAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1176	-	
-searchindex_test.go	557	TestIndexNoEngineNoLoop	tracked			134	
-searchindex_test.go	583	TestIndexVersions	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1116	-	
-searchindex_test.go	639	TestIndexFilledByTheLoopShowsNothingUnreadable	tracked			134	
-searchkept_test.go	61	TestIndexARowPutBackWhileTheLoopReadsItErasedIsFound	tracked			134	
-searchkept_test.go	97	TestIndexARowPutBackUnderALoopWhoseClockRunsAheadIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1226	-	
-searchkept_test.go	122	TestIndexACallerCannotChooseAVersion	tracked			134	
-searchkept_test.go	150	TestReindexAFillDoesNotOutliveATenantErasedWhole	tracked			134	
-searchkept_test.go	194	TestReindexAPutOnItsWayAcrossBeginIsRemoved	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1257	-	
-searchkept_test.go	280	TestIndexAnEngineNamedAgainMakesWhatItMissed	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1372	-	
-searchkept_test.go	333	TestIndexARollingDeployToNoEngineKeepsTheMark	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1437	134	
-searchkept_test.go	401	TestIndexTheMarkIsOneLineAtOneKey	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1339	-	
+searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	tracked	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L746	134	store half held (every write path, Get NotFound with the document gone); the app RPC (Move) and ResourceService search halves are not yet ported
+searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L908	-	
+searchindex_test.go	414	TestIndexWhileTheEngineIsDown	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1014	-	the search half (Unavailable, asked once, answered once healed) is tests/fleet/search.rs#L263
+searchindex_test.go	463	TestIndexAWholeTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1069	-	
+searchindex_test.go	507	TestIndexMadeAgainFromTheRowsAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1183	-	
+searchindex_test.go	557	TestIndexNoEngineNoLoop	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L449	-	the Spin list and engine accessors pin Go wiring; the search with no engine reads Lists in web/generated-search.mjs
+searchindex_test.go	583	TestIndexVersions	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1123	-	
+searchindex_test.go	639	TestIndexFilledByTheLoopShowsNothingUnreadable	tracked			134	a row the relations refuse needs #133; the other tenant, erased row and lying engine halves are not yet ported
+searchkept_test.go	61	TestIndexARowPutBackWhileTheLoopReadsItErasedIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1894	-	
+searchkept_test.go	97	TestIndexARowPutBackUnderALoopWhoseClockRunsAheadIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1233	-	
+searchkept_test.go	122	TestIndexACallerCannotChooseAVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1852	-	a Patch naming another dateUpdated is refused; one forced is stamped past what the row held
+searchkept_test.go	150	TestReindexAFillDoesNotOutliveATenantErasedWhole	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1939	-	
+searchkept_test.go	194	TestReindexAPutOnItsWayAcrossBeginIsRemoved	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1264	-	
+searchkept_test.go	280	TestIndexAnEngineNamedAgainMakesWhatItMissed	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1379	-	
+searchkept_test.go	333	TestIndexARollingDeployToNoEngineKeepsTheMark	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1444	-	the replica with no engine is the real search::unkept loop
+searchkept_test.go	401	TestIndexTheMarkIsOneLineAtOneKey	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1346	-	
 searchqueue_test.go	98	TestEveryWriteOfASearchedRowIsALine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L190	-	
 searchqueue_test.go	178	TestAWriteThatIsNotCommittedLeavesNoLine	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L283	-	
 searchqueue_test.go	292	TestRecordAndRecordErasedAreLinesToo	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L371	-	
@@ -519,15 +519,15 @@ searchqueue_test.go	508	TestTheQueuesClockIsTheDatabases	verified	store/sqlite+p
 searchqueue_test.go	553	TestTheQueueGivesHalfABatchToEach	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L665	-	
 searchreindex_test.go	38	TestASavedRowIsFoundAtOnce	verified	connect/sqlite	tests/fleet/search.rs#L189	-	
 searchreindex_test.go	98	TestASaveIsNeverFailedByTheEngine	verified	connect/sqlite	tests/fleet/search.rs#L225	-	
-searchreindex_test.go	137	TestARolledBackOrRefusedWriteIsNeverIndexed	tracked			134	
-searchreindex_test.go	186	TestAWriteBeneathTheServersInACallIsIndexedToo	tracked			134	
-searchreindex_test.go	229	TestAReindexWhileTheAppIsWrittenTo	tracked			134	
-searchreindex_test.go	286	TestAReindexThatFailsLeavesTheOldIndex	tracked			134	
-searchreindex_test.go	330	TestTheLoopMakesTheIndexAsItStarts	tracked			134	
-searchreindex_test.go	394	TestAReindexAnswersAsBefore	tracked			134	
-searchreindex_test.go	429	TestAnIndexMadeAgainShowsNothingUnreadable	tracked			134	
-searchreindex_test.go	474	TestTheStatusOfAnIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1479	-	
-searchreindex_test.go	533	TestAnEngineWithoutTheAbilitiesInTheApp	tracked			134	
+searchreindex_test.go	137	TestARolledBackOrRefusedWriteIsNeverIndexed	verified	connect/sqlite	tests/fleet/search.rs#L443	-	50 items stand for 501; calling the interceptor directly is Go wiring
+searchreindex_test.go	186	TestAWriteBeneathTheServersInACallIsIndexedToo	tracked			134	an app RPC has no way to record rows inside the call so that Fresh indexes them before it answers
+searchreindex_test.go	229	TestAReindexWhileTheAppIsWrittenTo	tracked			134	portable at the store (held fill, rename, erase, stale document); not yet ported
+searchreindex_test.go	286	TestAReindexThatFailsLeavesTheOldIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1685	-	
+searchreindex_test.go	330	TestTheLoopMakesTheIndexAsItStarts	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1784	-	with no index the engine answers NoIndex, which the app answers Unavailable (tests/fleet/search.rs#L263)
+searchreindex_test.go	394	TestAReindexAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1724	-	
+searchreindex_test.go	429	TestAnIndexMadeAgainShowsNothingUnreadable	tracked			134	a row the relations refuse needs #133; the erased row and lying engine halves are not yet ported
+searchreindex_test.go	474	TestTheStatusOfAnIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1524	-	
+searchreindex_test.go	533	TestAnEngineWithoutTheAbilitiesInTheApp	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1756	-	ErrUnsupported is held by the error words; errors.Is is a Go API shape
 secret_test.go	22	TestASecretIsNotAnsweredWith	verified	connect/sqlite+postgres	web/generated-cell.mjs#L103	-	
 secret_test.go	63	TestASecretThatIsNotBytesIsNotAnsweredWith	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 secret_test.go	102	TestTheWriteHalfStillWorks	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
@@ -614,7 +614,7 @@ verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store
 version_test.go	93	TestAVersionGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
 version_test.go	140	TestAVersionGoesBackByACheckedWriteFromAClockBehind	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L130	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
 version_test.go	181	TestAVersionThatComesBackToOneAReaderHoldsIsNoChange	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L223	-	ported as the rule is now: a version never goes back (owner 2026-12-13)
-version_test.go	209	TestIndexKeepsTheEarlierDocumentWhenAVersionGoesBack	tracked			134	
+version_test.go	209	TestIndexKeepsTheEarlierDocumentWhenAVersionGoesBack	tracked			134	its premise, a write stamped behind, is gone (a version never goes back, owner 2026-12-13); a literal re-match of a stale engine document is not yet ported
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L370	-	
