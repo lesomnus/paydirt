@@ -209,3 +209,142 @@ async fn an_rpc_of_the_apps_own_is_served_refused_and_answers_no_secret() {
     task.abort();
     let _ = task.await;
 }
+
+/// What a call answered, whole: the robots it named, or its code and words.
+fn whole<T>(r: Result<T, ConnectError>, ids: impl Fn(T) -> Vec<Vec<u8>>) -> String {
+    match r {
+        Ok(v) => format!("ok {:?}", ids(v)),
+        Err(e) => format!("{:?}: {}", e.code, e.message.unwrap_or_default()),
+    }
+}
+
+/// payday's named_test.go:236. A Watch, which opens on the rows its filters
+/// name, and the app's own RPCs that read a robot by the reference they take,
+/// answer a name through a tenant the caller cannot see as a name nobody has
+/// in the caller's own tenant: the same answer, word for word.
+#[tokio::test]
+async fn a_watch_or_an_rpc_by_a_name_through_another_tenant_is_a_name_of_no_row() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    let mut store = fixture.store(MODEL, POLICIES).unwrap();
+    let mine = paydirt_test::id(1, 310);
+    let theirs = paydirt_test::id(1, 311);
+    let b64 = |t: [u8; 16]| STANDARD.encode(t);
+    let hex: String = mine.iter().map(|b| format!("{b:02x}")).collect();
+    store
+        .seed(vec![
+            ("app.Tenant".into(), json!({"id":b64(mine),"alias":"acme"})),
+            (
+                "app.Tenant".into(),
+                json!({"id":b64(theirs),"alias":"another"}),
+            ),
+        ])
+        .unwrap();
+    store
+        .call(
+            &Scope::Tenant(theirs.to_vec()),
+            Call {
+                entity: "app.Robot".into(),
+                method: "Add".into(),
+                request: json!({"tenant":{"id":b64(theirs)},"alias":"x"}),
+            },
+        )
+        .unwrap();
+    let db = Database::from_store(store, &json!({"member": hex}).to_string()).unwrap();
+    let server = connectrpc::Server::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", server.local_addr().unwrap());
+    let task = tokio::spawn(server.serve(router(db, "contract".into())));
+    let config = ClientConfig::new(endpoint.parse().unwrap()).with_default_header(
+        "authorization",
+        http::HeaderValue::from_static("Bearer member"),
+    );
+    let c = RobotServiceClient::new(HttpClient::plaintext_http2_only(), config);
+
+    let slug = |tenant: serde_json::Value, alias: &str| -> RobotRef {
+        serde_json::from_value(json!({"slug":{"tenant":tenant,"alias":alias}})).unwrap()
+    };
+    let nobody_here = slug(json!({"id":b64(mine)}), "nobody");
+    let names = [
+        (
+            "a name another tenant has",
+            slug(json!({"id":b64(theirs)}), "x"),
+        ),
+        (
+            "a name another tenant does not have",
+            slug(json!({"id":b64(theirs)}), "nobody"),
+        ),
+        (
+            "a name through a tenant there is none of",
+            slug(json!({"id":b64(paydirt_test::id(1, 312))}), "x"),
+        ),
+        (
+            "a name another tenant has, by its alias",
+            slug(json!({"alias":"another"}), "x"),
+        ),
+        (
+            "a name through a tenant alias nobody has",
+            slug(json!({"alias":"nowhere"}), "x"),
+        ),
+        (
+            "the caller's tenant by its alias",
+            slug(json!({"alias":"acme"}), "nobody"),
+        ),
+    ];
+    let answers = async |named: &RobotRef| -> Vec<(&'static str, String)> {
+        let robot = |v: Robot| vec![v.id];
+        let seal = c.seal(named.clone()).await.map(|v| v.into_owned());
+        let survey = c.survey(named.clone()).await.map(|v| v.into_owned());
+        let reading = async {
+            let mut s = c.reading(named.clone()).await?;
+            let mut vs = vec![];
+            while let Some(v) = s.message().await? {
+                vs.push(v.to_owned_message().id);
+            }
+            Ok(vs)
+        }
+        .await;
+        let request: fleet::proto::app::RobotWatchRequest =
+            serde_json::from_value(json!({"filters":[{"ref":named}]})).unwrap();
+        let watch = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut s = c.watch(request).await?;
+            match s.message().await? {
+                Some(v) => Ok(v
+                    .to_owned_message()
+                    .items
+                    .into_iter()
+                    .filter_map(|i| i.id)
+                    .collect()),
+                None => Ok(vec![]),
+            }
+        })
+        .await
+        .expect("the watch said nothing at all");
+        vec![
+            ("Seal", whole(seal, robot)),
+            (
+                "Survey",
+                whole(survey, |v| {
+                    v.found.is_some().then(Vec::new).unwrap_or_default()
+                }),
+            ),
+            ("Reading", whole(reading, |v| v)),
+            ("Watch", whole(watch, |v| v)),
+        ]
+    };
+    let want = answers(&nobody_here).await;
+    for (_, answer) in &want {
+        assert!(
+            !answer.starts_with("ok"),
+            "a name nobody has was answered: {want:?}"
+        );
+    }
+    for (name, named) in &names {
+        assert_eq!(
+            answers(named).await,
+            want,
+            "{name}, answered otherwise than a name nobody has here"
+        );
+    }
+
+    task.abort();
+    let _ = task.await;
+}
