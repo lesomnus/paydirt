@@ -197,7 +197,16 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
         .collect()
 }
 
-pub fn error(mut f: Fault) -> ConnectError {
+/// What a stream is told of a broker that failed: its words are the log's.
+fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
+    let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
+    error(Fault::internal(e).within(&method))
+}
+/// What a caller is told of `f`: as it is in a code a caller acts on, and in
+/// words of the server's own, its cause said on the log, when its words are
+/// not the caller's (`Fault::told`).
+pub fn error(f: Fault) -> ConnectError {
+    let mut f = f.told();
     if f.code == "invalid_argument" && (!f.violations.is_empty() || f.field.is_some()) {
         // google.rpc.BadRequest.field_violations with FieldViolation.field and description.
         fn entry(tag: u8, data: &[u8], out: &mut Vec<u8>) {
@@ -237,7 +246,8 @@ pub fn error(mut f: Fault) -> ConnectError {
         "permission_denied" => ConnectError::permission_denied(f.message),
         "unauthenticated" => ConnectError::unauthenticated(f.message),
         "unimplemented" => ConnectError::unimplemented(f.message),
-        _ => ConnectError::internal("database operation failed"),
+        "canceled" => ConnectError::canceled(f.message),
+        _ => ConnectError::internal(f.message),
     }
 }
 
@@ -429,7 +439,7 @@ impl Database {
         let mut changes = broker
             .subscribe(interest)
             .await
-            .map_err(ConnectError::unavailable)?;
+            .map_err(|e| broken(ctx, e))?;
         // A membership change can invalidate the frame even when the selected rows do not change.
         if ctx
             .extensions()
@@ -444,7 +454,7 @@ impl Database {
                         ..Default::default()
                     })
                     .await
-                    .map_err(ConnectError::unavailable)?;
+                    .map_err(|e| broken(ctx, e))?;
                 changes = futures_util::stream::select(changes, members).boxed();
             }
         }
@@ -467,7 +477,7 @@ impl Database {
                 let tick = futures_timer::Delay::new(std::time::Duration::from_millis(if reconcile_topics {1_000} else {100})).fuse();
                 futures_util::pin_mut!(tick);
                 futures_util::select_biased! {
-                    event=read=>return event.ok_or_else(||ConnectError::unavailable("watch ended"))?.map(|_|()).map_err(ConnectError::unavailable),
+                    event=read=>return event.ok_or_else(||ConnectError::unavailable("watch ended"))?.map(|_|()).map_err(|e|broken(ctx,e)),
                     _=tick=>{self.check_credential(ctx).await?; if reconcile_topics { return Ok(()); }},
                 }
             } else {
@@ -475,7 +485,7 @@ impl Database {
                     .await
                     .ok_or_else(|| ConnectError::unavailable("watch ended"))?
                     .map(|_| ())
-                    .map_err(ConnectError::unavailable);
+                    .map_err(|e| broken(ctx, e));
             }
         }
     }

@@ -57,6 +57,12 @@ impl From<Error> for Fault {
             Error::DatabaseError(DatabaseErrorKind::SerializationFailure, _) => {
                 Self::aborted("write raced another transaction")
             }
+            // A store the server lost, or could not reach: the driver's words
+            // name its address and its user, so they are the log's.
+            Error::DatabaseError(
+                DatabaseErrorKind::ClosedConnection | DatabaseErrorKind::UnableToSendCommand,
+                info,
+            ) => Self::unavailable(info.message().to_owned()).answered(crate::UNREACHABLE),
             e => Self::internal(e.to_string()),
         }
     }
@@ -124,7 +130,7 @@ impl Connection {
         if url.starts_with("postgres://") || url.starts_with("postgresql://") {
             return PgConnection::establish(url)
                 .map(Self::Postgres)
-                .map_err(|e| Fault::internal(e.to_string()));
+                .map_err(|e| Fault::unavailable(e.to_string()).answered(crate::UNREACHABLE));
         }
         #[cfg(feature = "sqlite")]
         if !url.contains("://") || url.starts_with("sqlite://") {

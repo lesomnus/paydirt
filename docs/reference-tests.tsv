@@ -345,7 +345,7 @@ reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgr
 reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-	
 reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-	
 reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-	
-recordcause_test.go	129	TestARecordersFailureKeepsItsCause	tracked			139	
+recordcause_test.go	129	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	86	TestTheKindIsCheckedOnEveryVerbThatTakesOne	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
@@ -572,12 +572,12 @@ stamp_test.go	82	TestTheWallReadsTheStamp	verified	connect/sqlite+postgres	web/g
 stamp_test.go	127	TestAReadingWithNoRobotIsRefused	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L26	-	
 stamp_test.go	144	TestPathsThatMustAgree	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L22	-	
 stamped_layer_test.go	54	TestAppLayerFillsStampedAddFieldsBehindTheGate	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1980	-	
-statusless_test.go	125	TestAPlainErrorIsInternalAndOnTheLog	tracked			139	
-statusless_test.go	145	TestAStatusPassesAsItIs	tracked			139	
-statusless_test.go	157	TestAContextsOwnErrorIsItsCode	tracked			139	
-statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	tracked			139	
-statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	tracked			139	
-statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	tracked			139	
+statusless_test.go	125	TestAPlainErrorIsInternalAndOnTheLog	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
+statusless_test.go	145	TestAStatusPassesAsItIs	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
+statusless_test.go	157	TestAContextsOwnErrorIsItsCode	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	DeadlineExceeded by the call timeout; a Canceled answer reaches no caller (it has left), so the case holds that nothing is said at ERROR
+statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	contract part: a caller who leaves mid-call leaves nothing at ERROR; SQLite interrupt wording and the Go call-log line are Go details
+statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
+statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	verified	store/postgres	runtime/tests/reference_cases/failures.rs#L142	-	a lost connection (backend ended) stands for a refused one; the next call opens the store again
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 testing_guide_test.go	27	TestTheTestingGuidesEngine	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
@@ -635,7 +635,7 @@ web_test.go	94	TestAPageReachesTheSameServer	verified	connect/sqlite	web/generat
 web_test.go	130	TestAPageIsBehindTheSameWall	verified	connect/sqlite	web/generated-web-contracts.mjs#L48	-	
 web_test.go	176	TestBothWiresABrowserCanSpeak	verified	connect/sqlite	web/generated-web-contracts.mjs#L58	-	
 web_test.go	241	TestAPageIsToldWhatIsWrongInItsOwnTerms	verified	connect/sqlite	web/generated-web-contracts.mjs#L51	-	
-web_test.go	260	TestWhatCannotBeReadIsTheCallers	tracked			139	
+web_test.go	260	TestWhatCannotBeReadIsTheCallers	verified	connect/sqlite	web/generated-web-contracts.mjs#L34	-	
 web_test.go	393	TestAnOriginNobodyNamedIsNotAnsweredFor	verified	connect/tls-sqlite	web/generated-serving.mjs#L77	-	
 web_test.go	428	TestTheAppsOwnRoutesGetTheSameAnswer	verified	connect/sqlite	web/generated-web-contracts.mjs#L56	-	
 web_test.go	465	TestAnAddressWithNothingConfiguredIsStillAMux	verified	connect/sqlite	web/generated-web-contracts.mjs#L44	-	

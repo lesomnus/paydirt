@@ -3,8 +3,31 @@ use paydirt_model::Entity;
 use serde_json::{Value, json};
 
 impl Transaction<'_> {
-    /// An outer request records every individual successful write on its SQL connection.
+    /// An outer request records every individual successful write on its SQL
+    /// connection. A recorder that fails for a reason of its own answers in
+    /// fixed words, `record the write by <method>`, and its cause is the log's.
     pub(crate) fn record(
+        &mut self,
+        e: &Entity,
+        method: &str,
+        resource_method: &str,
+        request: &Value,
+        before: Option<&Value>,
+        after: Option<&Value>,
+    ) -> Result<()> {
+        self.record_write(e, method, resource_method, request, before, after)
+            .map_err(|f| {
+                if f.answer.is_some() || f.code != "internal" {
+                    return f;
+                }
+                let by = self.frame.map_or_else(
+                    || format!("/{}Service/{method}", e.name),
+                    |f| f.action.clone(),
+                );
+                f.answered(format!("record the write by {by}"))
+            })
+    }
+    fn record_write(
         &mut self,
         e: &Entity,
         method: &str,

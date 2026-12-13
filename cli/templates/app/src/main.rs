@@ -73,6 +73,18 @@ struct Search {
     #[serde(default)]
     options: paydirt::search::Options,
 }
+/// The full name of the message each RPC path takes, from the app's descriptors.
+fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Error>> {
+    let pool = buffa_reflect::DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    Ok(pool
+        .services()
+        .flat_map(|s| {
+            s.methods()
+                .map(|m| (format!("{}/{}", s.full_name(), m.name()), m.input().full_name().to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
 /// Whether app.json names a search engine, for the commands that write
 /// without serving: every write of a searched row then puts a line on the
 /// queue its index is kept from, whatever wrote it.
@@ -455,6 +467,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(source) = config.grant_source {
         grants::register(&mut workers, &url, source)?;
     }
+    // The message each RPC takes, which a body that is not one is told it is not.
+    config.serving.inputs = rpc_inputs()?;
     let (routes, files) = serve(db.clone(), config.service_name.clone());
     // The files rows refer to, at `assets.path`, through the gate the calls go through.
     let mut http = routes::http(&db);

@@ -51,6 +51,18 @@ impl Fixture {
         })))
     }
 }
+impl Fixture {
+    /// Runs `sql` on the fixture's database behind the store's back: what a
+    /// test breaks to see the server answer a failure of its own.
+    pub fn execute(&self, sql: &str) {
+        use diesel::{Connection, connection::SimpleConnection};
+        let path = self.dir.path().join("app.sqlite3");
+        diesel::SqliteConnection::establish(path.to_str().expect("UTF-8 path"))
+            .expect("the fixture's database")
+            .batch_execute(sql)
+            .expect("the fixture's statement");
+    }
+}
 pub fn client(router: Router) -> (ServiceTransport<ConnectRpcService>, ClientConfig) {
     (
         ServiceTransport::new(ConnectRpcService::new(router)),
