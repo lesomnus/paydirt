@@ -127,13 +127,13 @@ try {
         });
         const readings = createFileRegistry(descriptors).getService("app.ComputedReadingService");
         await checkReadings(createClient(readings, createConnectTransport({baseUrl,useBinaryFormat:true})));
-        await runPair(typed,own,primary.id,true);
-        for(const [table,column] of [["Audit","f10"],["Outbox","f9"]]){
-          const sql='SELECT count(*) FROM "pd_app__'+table+'" WHERE '+column+"='/app.RobotService/RenamePair'";
-          const count= engine==="postgres" ? execFileSync("psql",[url,"-Atq","-c",sql],{encoding:"utf8"}).trim()
-            : execFileSync("python3",["-c","import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])",url,sql],{encoding:"utf8"}).trim();
-          assert.equal(count,"2",table+" must contain exactly the committed pair");
-        }
+        // What the pair's calls left in the trail and the outbox: the trail is
+        // counted, and the outbox, which the drain empties as it publishes, is
+        // read through what the drain published (pairCommitted).
+        const sqlCount=sql=>engine==="postgres" ? execFileSync("psql",[url,"-Atq","-c",sql],{encoding:"utf8"}).trim()
+          : execFileSync("python3",["-c","import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])",url,sql],{encoding:"utf8"}).trim();
+        await pairCommitted({resources,own,sqlCount,pair:()=>runPair(typed,own,primary.id,true)});
+        assert.equal(sqlCount(`SELECT count(*) FROM "pd_app__Audit" WHERE f10='/app.RobotService/RenamePair'`),"2","Audit must contain exactly the committed pair");
         const report=await queryScenario(robots,primary.id,own);
         const owned=name=>createClient(createFileRegistry(descriptors).getService("app."+name+"Service"),createConnectTransport({baseUrl,useBinaryFormat:true}));
         await notificationCases(owned("Notification"),owned("NotificationAccount"),primary.id,actor,opts);
@@ -182,4 +182,29 @@ try {
 function rename(alias){
   const choice=(name,value)=>({case:name,value});
   return {messageType:"app.Cell",delta:{entries:[{scope:choice("targets",{selectors:[{kind:choice("key",{kind:choice("field",{number:4})})}]}),kind:choice("assign",{value:{kind:choice("s",alias)}})}]}};
+}
+// The outbox holds what a call committed and nothing of a call that failed: the
+// RenamePair calls `pair` makes (two refused, one committed) leave exactly the
+// committed pair there. The drain deletes a row once it has published it, so the
+// rows are read as the drain publishes them: after the queue is empty, a stream
+// opened before the calls has been sent the pair's two events, each again by
+// the drain (the same ID, at least once), and no other RenamePair event.
+async function pairCommitted({resources,own,sqlCount,pair}){
+  const queued=(where="")=>Number(sqlCount(`SELECT count(*) FROM "pd_app__Outbox"${where}`));
+  const until=async(what,ok)=>{for(let i=0;i<300&&!ok();i++)await delay(50);assert.ok(ok(),what)};
+  // Every earlier write published, so the stream is not flooded behind them.
+  await until("the outbox drained before the pair",()=>queued()===0);
+  const controller=new AbortController();
+  let ready;const opened=new Promise(r=>ready=r);
+  const reader=resources.watch({filter:""},{...own,signal:controller.signal,timeoutMs:30000,onHeader:h=>{if(h.get("paydirt-watch-ready")==="1")ready()}})[Symbol.asyncIterator]();
+  const sent=new Map();
+  const read=(async()=>{try{for(;;){const r=await reader.next();if(r.done)return;if(r.value.callMethod==="/app.RobotService/RenamePair"){const id=Array.from(r.value.id).join(",");sent.set(id,(sent.get(id)??0)+1)}}}catch(e){if(!controller.signal.aborted)throw e}})();
+  try{
+    await opened;
+    await pair();
+    await until("the drain published the pair",()=>queued(` WHERE f9='/app.RobotService/RenamePair'`)===0);
+    await until("each of the pair's events sent by the call and again by the drain",()=>sent.size>=2&&[...sent.values()].every(n=>n>=2));
+    await delay(300);
+    assert.equal(sent.size,2,"Outbox must contain exactly the committed pair: "+JSON.stringify([...sent.values()]));
+  }finally{controller.abort();await read.catch(()=>{})}
 }
