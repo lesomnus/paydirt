@@ -145,6 +145,27 @@ driver!(PgConnection, diesel::pg::Pg, Dialect::Postgres);
 #[cfg(feature = "sqlite")]
 driver!(SqliteConnection, diesel::sqlite::Sqlite, Dialect::Sqlite);
 
+/// How the files of `assets.database: true` connect to the app's database
+/// (`paydirt::asset::Config::store_in`): each connection opened as
+/// [Connection::open] opens the app's own -- SQLite's foreign keys and busy
+/// timeout, PostgreSQL's options as the URL says them, `search_path` among
+/// them -- so the files' tables are made and read where the app's are.
+#[cfg(feature = "assets-sql")]
+pub fn files_connector(url: &str) -> paydirt::asset::flob::SqlConnector {
+    let url = url.to_owned();
+    std::sync::Arc::new(move || match Connection::open(&url) {
+        #[cfg(feature = "postgres")]
+        Ok(Connection::Postgres(c)) => Ok(c.into()),
+        #[cfg(feature = "sqlite")]
+        Ok(Connection::Sqlite(c)) => Ok(c.into()),
+        #[allow(unreachable_patterns)]
+        Ok(_) => Err(diesel::ConnectionError::BadConnection(
+            "no compiled database driver".into(),
+        )),
+        Err(e) => Err(diesel::ConnectionError::BadConnection(e.to_string())),
+    })
+}
+
 pub enum Connection {
     #[cfg(feature = "postgres")]
     Postgres(PgConnection),
