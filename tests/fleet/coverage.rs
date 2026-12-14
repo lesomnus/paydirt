@@ -188,3 +188,84 @@ async fn no_generated_path_gets_round_the_relations() {
     })
     .await;
 }
+
+/// TestSpiceDBRefusesEveryGeneratedPath: the walk above with the SpiceDB
+/// adapter in place of the engine in memory -- the same serving function,
+/// the same exceptions, every entity a pattern may select decided -- against
+/// a SpiceDB holding this app's schema (`spicedb.zed`) and no relationship
+/// at all, which refuses everything and lists nothing. A type or a
+/// permission the schema lacked, or a name the adapter spelled otherwise,
+/// would be Unavailable where the walk wants the refused read and the
+/// refused write. Only the refusing walks run: the others script their
+/// engine per call, for keys the walk makes up as it goes. It needs the
+/// SpiceDB PDTEST_SPICEDB names (spicedb.rs); without one it is skipped,
+/// except in CI.
+#[tokio::test]
+async fn spicedb_refuses_every_generated_path() {
+    use paydirt_store::relation::{
+        Failed,
+        spicedb::{
+            self, Adapter,
+            proto::authzed::api::v1::{
+                CheckBulkPermissionsRequest, CheckBulkPermissionsResponse, LookupResourcesRequest,
+                LookupResourcesResponse, WriteSchemaRequest,
+            },
+            services::authzed::api::v1::SchemaServiceClient,
+        },
+    };
+    use futures_util::{future::BoxFuture, stream::BoxStream};
+    use std::sync::Mutex;
+
+    /// The adapter's client, counted: the engine's round trips.
+    struct Counted(Arc<dyn spicedb::Client>, Mutex<(usize, usize)>);
+    impl spicedb::Client for Counted {
+        fn check_bulk_permissions(
+            &self,
+            r: CheckBulkPermissionsRequest,
+        ) -> BoxFuture<'_, Result<CheckBulkPermissionsResponse, Failed>> {
+            self.1.lock().unwrap().0 += 1;
+            self.0.check_bulk_permissions(r)
+        }
+        fn lookup_resources(
+            &self,
+            r: LookupResourcesRequest,
+        ) -> BoxFuture<'_, Result<BoxStream<'static, Result<LookupResourcesResponse, Failed>>, Failed>> {
+            self.1.lock().unwrap().1 += 1;
+            self.0.lookup_resources(r)
+        }
+    }
+
+    let Some(addr) = std::env::var("PDTEST_SPICEDB").ok().filter(|v| !v.is_empty()) else {
+        assert!(std::env::var_os("CI").is_none(), "no SpiceDB: PDTEST_SPICEDB=host:port of `spicedb serve-testing`");
+        eprintln!("skipped: no SpiceDB; PDTEST_SPICEDB=host:port of `spicedb serve-testing`");
+        return;
+    };
+    let (uri, token) = (format!("http://{addr}"), format!("walk-{}", hex::encode(paydirt::mint(0))));
+    let config = connectrpc::client::ClientConfig::new(uri.parse().unwrap())
+        .with_protocol(connectrpc::Protocol::Grpc)
+        .with_default_header("authorization", http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    SchemaServiceClient::new(connectrpc::client::HttpClient::plaintext_http2_only(), config)
+        .write_schema(WriteSchemaRequest { schema: include_str!("spicedb.zed").into(), ..Default::default() })
+        .await
+        .expect("the schema was not written");
+    let counted = Arc::new(Counted(Arc::new(spicedb::connect(&uri, Some(&token)).unwrap()), Mutex::default()));
+    let names = paydirt_store::relation::Names::from_storage(MODEL, POLICIES).unwrap();
+    let adapter = Adapter::new(counted.clone(), spicedb::Options { names, ..Default::default() }).unwrap();
+
+    covered(Coverage {
+        engine: Arc::new(adapter),
+        serve: &served,
+        descriptors: DESCRIPTORS,
+        except: UNWALKED,
+        engine_only: true,
+    })
+    .await;
+
+    // Asked of the engine, and not only refused by the adapter without
+    // asking -- as it refuses an Add naming no parent -- or the walk would
+    // have held the adapter and not the engine.
+    let (checks, lookups) = *counted.1.lock().unwrap();
+    assert!(checks > 0, "the engine was never asked to check");
+    assert!(lookups > 0, "the engine was never asked to list");
+    eprintln!("the engine was asked {checks} CheckBulkPermissions and {lookups} LookupResources");
+}

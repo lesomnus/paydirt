@@ -1,0 +1,138 @@
+// What the SpiceDB adapter (`paydirt_store::relation::spicedb`) says to
+// SpiceDB: the messages and fields of authzed/api v1 it sends and reads, with
+// their package, names and numbers as authzed/api has them
+// (github.com/authzed/api, authzed/api/v1/core.proto, permission_service.proto
+// and schema_service.proto at e89c0a673a7e234081ed186bd91dd8a30e3e2b03), and
+// none of their validation or HTTP annotations. A field left out is one the
+// adapter neither sets nor reads; a message read with one is read as it would
+// be with any field it does not know.
+//
+// WriteRelationships and SchemaService.WriteSchema are here for the tests,
+// which write a schema and tuples as an app does; the adapter writes neither.
+syntax = "proto3";
+
+package authzed.api.v1;
+
+import "google/rpc/status.proto";
+
+service PermissionsService {
+  rpc WriteRelationships(WriteRelationshipsRequest) returns (WriteRelationshipsResponse);
+  rpc CheckBulkPermissions(CheckBulkPermissionsRequest) returns (CheckBulkPermissionsResponse);
+  rpc LookupResources(LookupResourcesRequest) returns (stream LookupResourcesResponse);
+}
+
+service SchemaService {
+  rpc WriteSchema(WriteSchemaRequest) returns (WriteSchemaResponse);
+}
+
+message Relationship {
+  ObjectReference resource = 1;
+  string relation = 2;
+  SubjectReference subject = 3;
+}
+
+message SubjectReference {
+  ObjectReference object = 1;
+  string optional_relation = 2;
+}
+
+message ObjectReference {
+  string object_type = 1;
+  string object_id = 2;
+}
+
+message ZedToken {
+  string token = 1;
+}
+
+message RelationshipUpdate {
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_CREATE = 1;
+    OPERATION_TOUCH = 2;
+    OPERATION_DELETE = 3;
+  }
+  Operation operation = 1;
+  Relationship relationship = 2;
+}
+
+message Consistency {
+  oneof requirement {
+    bool minimize_latency = 1;
+    ZedToken at_least_as_fresh = 2;
+    ZedToken at_exact_snapshot = 3;
+    bool fully_consistent = 4;
+  }
+}
+
+message WriteRelationshipsRequest {
+  repeated RelationshipUpdate updates = 1;
+}
+
+message WriteRelationshipsResponse {
+  ZedToken written_at = 1;
+}
+
+message CheckPermissionResponse {
+  enum Permissionship {
+    PERMISSIONSHIP_UNSPECIFIED = 0;
+    PERMISSIONSHIP_NO_PERMISSION = 1;
+    PERMISSIONSHIP_HAS_PERMISSION = 2;
+    PERMISSIONSHIP_CONDITIONAL_PERMISSION = 3;
+  }
+}
+
+message CheckBulkPermissionsRequest {
+  Consistency consistency = 1;
+  repeated CheckBulkPermissionsRequestItem items = 2;
+}
+
+message CheckBulkPermissionsRequestItem {
+  ObjectReference resource = 1;
+  string permission = 2;
+  SubjectReference subject = 3;
+}
+
+message CheckBulkPermissionsResponse {
+  ZedToken checked_at = 1;
+  repeated CheckBulkPermissionsPair pairs = 2;
+}
+
+message CheckBulkPermissionsPair {
+  CheckBulkPermissionsRequestItem request = 1;
+  oneof response {
+    CheckBulkPermissionsResponseItem item = 2;
+    google.rpc.Status error = 3;
+  }
+}
+
+message CheckBulkPermissionsResponseItem {
+  CheckPermissionResponse.Permissionship permissionship = 1;
+}
+
+message LookupResourcesRequest {
+  Consistency consistency = 1;
+  string resource_object_type = 2;
+  string permission = 3;
+  SubjectReference subject = 4;
+}
+
+enum LookupPermissionship {
+  LOOKUP_PERMISSIONSHIP_UNSPECIFIED = 0;
+  LOOKUP_PERMISSIONSHIP_HAS_PERMISSION = 1;
+  LOOKUP_PERMISSIONSHIP_CONDITIONAL_PERMISSION = 2;
+}
+
+message LookupResourcesResponse {
+  ZedToken looked_up_at = 1;
+  string resource_object_id = 2;
+  LookupPermissionship permissionship = 3;
+}
+
+message WriteSchemaRequest {
+  string schema = 1;
+}
+
+message WriteSchemaResponse {
+  ZedToken written_at = 1;
+}

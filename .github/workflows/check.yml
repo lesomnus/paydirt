@@ -34,6 +34,8 @@ jobs:
           NATS_URL: nats://127.0.0.1:4222
       - run: cargo test --locked -p paydirt-store --features sqlite,postgres,workers
       - run: cargo fmt --all --check && cargo test --locked --workspace
+      - name: Hold the SpiceDB adapter to what it asks and believes
+        run: cargo test --locked -p paydirt-store --features relations-spicedb,sqlite --lib relation::spicedb
       # payday's own wrapper and image at the pinned commit: OpenSearch with nori and
       # the security plugin, an account narrowed to its prefix, removed when it ends.
       - uses: actions/checkout@v4

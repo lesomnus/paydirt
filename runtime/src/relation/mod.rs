@@ -36,6 +36,8 @@ mod bound;
 mod call;
 mod names;
 mod resolve;
+#[cfg(feature = "relations-spicedb")]
+pub mod spicedb;
 mod verdict;
 
 pub use bound::Sleep;
