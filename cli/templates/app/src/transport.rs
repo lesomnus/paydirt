@@ -296,6 +296,8 @@ pub struct Database {
     assets: Option<Arc<paydirt::asset::Store>>,
     /// What every call to the store is asked about first (`with_relations`).
     relations: Option<paydirt_store::relation::Guard>,
+    /// Which sets a caller may see (`with_sets`).
+    sets: Option<Arc<SetsOf>>,
     #[cfg(not(target_arch = "wasm32"))]
     queue: std::sync::mpsc::Sender<(
         Packet,
@@ -303,6 +305,18 @@ pub struct Database {
     )>,
 }
 
+/// payday's `frame.Sets`: which sets, the rows of the entity a schema's
+/// field 3 names, the party of `frame` may see -- `None` for every one.
+pub type SetsOf = dyn Fn(&Frame) -> futures_util::future::BoxFuture<'static, Result<Option<Vec<[u8; 16]>>, ConnectError>>
+    + Send
+    + Sync;
+/// What a call's sets are asked from, kept for a stream to ask again each
+/// time it reads: the credential's grant and the caller asked as a party.
+#[derive(Clone)]
+struct SetsAsked {
+    grant: Option<Vec<Vec<u8>>>,
+    caller: Option<Frame>,
+}
 type Resolver = dyn Fn(&RequestContext) -> Result<Option<String>, ConnectError> + Send + Sync;
 type Reply = Pin<Box<dyn Future<Output = Result<Value, ConnectError>> + Send>>;
 type Pending = futures_util::future::BoxFuture<'static, Result<Value, Fault>>;
@@ -353,6 +367,7 @@ impl Database {
             resolve: None,
             assets: None,
             relations: None,
+            sets: None,
         })
     }
     #[cfg(target_arch = "wasm32")]
@@ -372,6 +387,7 @@ impl Database {
             // The page's files, claimed in its memory as payday's sandbox does.
             assets: Some(paydirt::asset::Store::in_memory()),
             relations: None,
+            sets: None,
         })
     }
     /// Resolve an application credential to a host-registered principal.
@@ -386,6 +402,60 @@ impl Database {
     pub fn with_relations(mut self, guard: paydirt_store::relation::Guard) -> Self {
         self.relations = Some(guard);
         self
+    }
+    /// Narrows every read of a schema with a set at field 3 to the sets `of`
+    /// says the caller may see (payday's `pd.Grouped(of)`), beside the wall:
+    /// a set of another tenant opens none of its rows.
+    ///
+    /// `of` answers for the actor alone. A represented call that is not
+    /// delegated sees what both of its parties may see, each asked; the
+    /// credential's sets narrow what is left. A call an account makes as
+    /// itself is not asked. It is asked once a call, and by a stream each
+    /// time it reads, before any transaction is begun; an error fails the
+    /// call: answer `None` for every set, never an empty list for an engine
+    /// that could not say.
+    pub fn with_sets(
+        mut self,
+        of: impl Fn(&Frame) -> futures_util::future::BoxFuture<'static, Result<Option<Vec<[u8; 16]>>, ConnectError>>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.sets = Some(Arc::new(of));
+        self
+    }
+    /// The sets of `frame`'s call: what `of` says of each party asked, met,
+    /// and then with the credential's grant.
+    async fn sets_of(&self, frame: &Frame, asked: &SetsAsked) -> Result<Option<Vec<Vec<u8>>>, ConnectError> {
+        let Some(of) = &self.sets else {
+            return Ok(asked.grant.clone());
+        };
+        fn meet(a: Option<Vec<Vec<u8>>>, b: Option<Vec<Vec<u8>>>) -> Option<Vec<Vec<u8>>> {
+            match (a, b) {
+                (None, b) => b,
+                (a, None) => a,
+                (Some(a), Some(b)) => Some(a.into_iter().filter(|v| b.contains(v)).collect()),
+            }
+        }
+        let ask = |f: &Frame| {
+            let answer = of(f);
+            async move {
+                let Some(vs) = answer.await? else { return Ok(None) };
+                if vs.iter().any(|id| !paydirt::has_domain(id, id[9]) || *id == [0; 16]) {
+                    return Err(ConnectError::internal("sets returned an invalid identifier"));
+                }
+                Ok::<_, ConnectError>(Some(vs.into_iter().map(|id| id.to_vec()).collect()))
+            }
+        };
+        let mut given = ask(frame).await?;
+        if let Some(caller) = &asked.caller {
+            let caller = Frame {
+                action: frame.action.clone(),
+                ..caller.clone()
+            };
+            given = meet(given, ask(&caller).await?);
+        }
+        Ok(meet(given, asked.grant.clone()))
     }
     /// The Guard installed, if any.
     pub fn relations(&self) -> Option<&paydirt_store::relation::Guard> {
@@ -877,6 +947,14 @@ impl Database {
             frame.tenants = Some(tenants);
         }
         frame.action = action;
+        if self.sets.is_some() && !frame.tenant.is_empty() {
+            let asked = SetsAsked {
+                grant: frame.sets.clone(),
+                caller: bound.caller.clone(),
+            };
+            frame.sets = self.sets_of(&frame, &asked).await?;
+            ctx.extensions_mut().insert(asked);
+        }
         if let Some(trace) = ctx
             .headers()
             .get("traceparent")
@@ -1204,6 +1282,14 @@ impl Database {
             }
         }
         let mut ctx = ctx.clone();
+        // A stream reads over its whole life, and the sets it was opened with
+        // are a membership nobody could take away: asked again each read.
+        if let Some(asked) = ctx.extensions().get::<SetsAsked>().cloned()
+            && let Some(mut frame) = ctx.extensions().get::<Frame>().cloned()
+        {
+            frame.sets = self.sets_of(&frame, &asked).await?;
+            ctx.extensions_mut().insert(frame);
+        }
         let guard = self
             .begin(&mut ctx)
             .await?
