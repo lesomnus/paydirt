@@ -5,7 +5,7 @@ use crate::{
         search_incomplete::Reason,
     },
     services::payday::{ResourceService, ResourceServiceExt},
-    transport::{ADMISSION_SCHEMA, Database, POLICIES, error},
+    transport::{ADMISSION_SCHEMA, Database, POLICIES, Within, error},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa::Message;
@@ -327,6 +327,8 @@ impl Resources {
     /// The caller's context for reading `n` by the method it is read by -- its
     /// List, or its Get where it has none -- held to that method's grant, policy
     /// and public set as a call of it is, and charged nothing: the search was.
+    /// What the relations are asked of its reads is asked as the search, the
+    /// method read by their operation.
     /// A type the caller may not read is left out of a search of every type,
     /// and is the refusal where the request names it.
     async fn allow(
@@ -346,7 +348,10 @@ impl Resources {
             .authorize_cost(ctx, &n.entity, method, public, direct, false, 0)
             .await
         {
-            Ok(ctx) => Ok(Some(ctx)),
+            Ok(mut ctx) => {
+                ctx.extensions_mut().insert(Within(SEARCH));
+                Ok(Some(ctx))
+            }
             Err(e)
                 if !named
                     && matches!(
@@ -410,12 +415,20 @@ mod engine {
                 if !tenants.all && tenants.ids.is_empty() {
                     continue;
                 }
+                let readable = match self.readable(&read, k.name).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        l.failed(k.name, e)?;
+                        continue;
+                    }
+                };
+                if !readable.all && readable.ids.is_empty() {
+                    continue;
+                }
                 query.kinds.push(paydirt::search::Kind {
                     kind: k.name.kind.clone(),
                     tenants,
-                    // No relationship engine decides which rows of a type a
-                    // caller reads: its tenants do.
-                    readable: Set::every(),
+                    readable,
                     fields: k.fields.clone(),
                     keys: k.keys.clone(),
                 });
@@ -459,6 +472,26 @@ mod engine {
                 None => Set::every(),
                 Some(vs) => Set::only(vs.iter().filter_map(|v| paydirt::parse_id(v.as_str()?))),
             }))
+        }
+
+        /// The rows of `n` the relations let the caller of `read` read, as its
+        /// List would be narrowed: what their Lister answers, asked as the
+        /// search with the method read by as its operation; every row where no
+        /// Guard is installed or none decides it.
+        async fn readable(&self, read: &RequestContext, n: &Name) -> Result<Set, ConnectError> {
+            let Some(guard) = self.db.relations() else {
+                return Ok(Set::every());
+            };
+            let by = if n.list.is_empty() { &n.get } else { &n.list };
+            let frame = read.extensions().get::<paydirt_store::Frame>();
+            match guard
+                .readable(frame, SEARCH, by, &n.entity)
+                .await
+                .map_err(error)?
+            {
+                paydirt_store::relation::Readable::All => Ok(Set::every()),
+                paydirt_store::relation::Readable::Ids(ids) => Ok(Set::only(ids)),
+            }
         }
     }
 
@@ -504,6 +537,9 @@ mod engine {
                     continue;
                 };
                 if !paydirt::has_domain(&id, k.name.domain) {
+                    continue;
+                }
+                if !query.kinds.iter().any(|q| q.kind == kind && q.readable.has(&id)) {
                     continue;
                 }
                 let key = (kind, id);
@@ -628,6 +664,8 @@ mod engine {
     }
 }
 
+/// What a search's reads are asked of the relations as.
+const SEARCH: &str = "/payday.ResourceService/Search";
 const MAX_QUERY: usize = 256;
 const MAX_FOLDED_QUERY: usize = 1024;
 const DEFAULT_LIMIT: usize = 20;
