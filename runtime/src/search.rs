@@ -210,6 +210,9 @@ impl<'a> Transaction<'a> {
         let mut narrowed = match self.scope {
             Scope::Internal => false,
             Scope::Account { .. } => true,
+            // Nobody reads a type in no tenant whole, and refuses the rest
+            // below, as its List does.
+            Scope::Nobody => false,
             Scope::Tenant(_) => false,
             Scope::Granted { sets, .. } => sets.is_some() && self.set_field(e).is_some(),
         };
@@ -225,6 +228,9 @@ impl<'a> Transaction<'a> {
             .policies
             .get(&e.name)
             .is_some_and(|p| p.entity.get("global").is_some());
+        if !global && matches!(self.scope, Scope::Nobody) {
+            return Err(Fault::unauthenticated(crate::NOBODY));
+        }
         let tenants = (!global)
             .then(|| self.scope.tenants())
             .flatten()

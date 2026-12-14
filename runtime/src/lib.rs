@@ -233,6 +233,9 @@ impl Fault {
 /// What a caller is told of a failure that is the server's: the cause is on
 /// its log.
 pub const FAILED: &str = "the server failed to answer this; it is on its log";
+/// What a caller with no credential is told of anything but a read of a type
+/// in no tenant: payday's words for a call with no frame.
+pub const NOBODY: &str = "who is asking?";
 /// What a caller is told when the store could not be reached.
 pub const UNREACHABLE: &str = "the server could not reach what it stores in; try again";
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -247,6 +250,12 @@ pub enum Scope {
         tenants: Vec<Vec<u8>>,
         sets: Option<Vec<Vec<u8>>>,
     },
+    /// A caller with no credential, served a public method ([Frame::nobody]):
+    /// in no tenant, so it reads the rows of a type in none and nothing
+    /// else, and writes nothing. A type behind the wall has no tenant to
+    /// narrow such a read by, and refuses it `unauthenticated`, as payday's
+    /// wall refuses a call with no frame.
+    Nobody,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Call {
@@ -664,6 +673,14 @@ impl Transaction<'_> {
             && !matches!(call.method.as_str(), "Get" | "List" | "$relation_names")
         {
             return Err(Fault::denied("account read scopes permit Get and List"));
+        }
+        if matches!(self.scope, Scope::Nobody)
+            && !matches!(
+                call.method.as_str(),
+                "Get" | "List" | "$resource_visible" | "$search_narrowing"
+            )
+        {
+            return Err(Fault::unauthenticated(NOBODY));
         }
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
