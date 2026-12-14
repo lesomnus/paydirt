@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
 /// The store's calls a Guard decides: payday's verbs, a Watch's start and
-/// poll, and of a row's past what has a verb to be asked as -- a read of its
-/// state as its Get, an event written of it as its Patch.
+/// poll, and a row's past, held to the row it is of -- a read of it as the
+/// row's Get, a write to it as the row's Patch.
 pub const DECIDED: &[&str] = &[
     "Get",
     "List",
@@ -43,7 +43,14 @@ pub const DECIDED: &[&str] = &[
     "$watch_start",
     "$watch_poll",
     "$state",
+    "$statements",
     "$event",
+    "$begin_event",
+    "$event_facts",
+    "$event_children",
+    "$correct_fact",
+    "$correct_event",
+    "$redact_reason",
 ];
 
 /// The store's calls that are sent as they are, each with why: none reads or
@@ -54,6 +61,10 @@ pub const UNDECIDED: &[(&str, &str)] = &[
     (
         "$relation_names",
         "the Guard's own reads of names, under the wall alone",
+    ),
+    (
+        "$past_subjects",
+        "the Guard's own reads of whose past a call touches, under the wall alone",
     ),
     (
         "$entitlement",
@@ -74,20 +85,10 @@ pub const UNDECIDED: &[(&str, &str)] = &[
 ];
 
 /// The store's calls the relations hold no decision of, refused
-/// ([super::UNHELD]) where a Guard decides their entity: the rest of a row's
-/// past, the resource stream's visibility of a row and search's narrowing.
-pub const UNHELD_CALLS: &[&str] = &[
-    "$begin_event",
-    "$event_facts",
-    "$event_children",
-    "$statements",
-    "$correct_fact",
-    "$correct_event",
-    "$redact_reason",
-    "$expire_past",
-    "$resource_visible",
-    "$search_narrowing",
-];
+/// ([super::UNHELD]) where a Guard decides their entity: the expiry of a
+/// tenant's past, which is the deployment's and no caller's, the resource
+/// stream's visibility of a row and search's narrowing.
+pub const UNHELD_CALLS: &[&str] = &["$expire_past", "$resource_visible", "$search_narrowing"];
 
 /// How the request side reaches the store within the call's transaction: a
 /// call sent as it is, answered as the store answers it.
@@ -321,6 +322,51 @@ impl Guard {
                 d.by = format!("/{}Service/Get", e.name);
                 d.own_ref(e, &mut call.request, "ref", Refusal::Deny, Write::default())
                     .await?;
+                After::Nothing
+            }
+            "$begin_event" | "$event_facts" => {
+                // An event begun of a row, and the facts an event says of
+                // one, held to a write of the row.
+                let subject = match call.method.as_str() {
+                    "$begin_event" => call.request["subject"].as_str(),
+                    _ => call.request["after"]["id"]
+                        .as_str()
+                        .or_else(|| call.request["before"]["id"].as_str()),
+                };
+                d.held(subject.and_then(decode).into_iter().collect(), true)
+                    .await?;
+                After::Nothing
+            }
+            "$event_children" => {
+                let subjects = call.request["children"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c["subject"].as_str().and_then(decode))
+                    .collect();
+                d.held(subjects, true).await?;
+                After::Nothing
+            }
+            "$statements" => {
+                // What was said of a row, held to a read of it; of an event,
+                // to a read of every row it said something of.
+                let subjects = match call.request["subject"].as_str() {
+                    Some(v) => decode(v).into_iter().collect(),
+                    None => d.past_subjects("events", &call.request["event"]).await?,
+                };
+                d.held(subjects, false).await?;
+                After::Nothing
+            }
+            "$correct_fact" | "$correct_event" | "$redact_reason" => {
+                // A change to what was said, held to a write of every row it
+                // was said of.
+                let (of, target) = match call.method.as_str() {
+                    "$correct_fact" => ("facts", &call.request["target"]),
+                    "$correct_event" => ("events", &call.request["target"]),
+                    _ => ("events", &call.request["ref"]["id"]),
+                };
+                let subjects = d.past_subjects(of, target).await?;
+                d.held(subjects, true).await?;
                 After::Nothing
             }
             "$event" => {
@@ -671,6 +717,56 @@ impl Deciding<'_> {
 
     /// What the wall answers of the name `r`, a reference to `entity` at `at`
     /// in the request, read once in the call.
+    /// The rows the past `of` (`events` or `facts`) the identifier `id`
+    /// names is of, as the wall lets the caller see that past.
+    async fn past_subjects(&mut self, of: &str, id: &Value) -> Result<Vec<Vec<u8>>> {
+        if id.as_str().is_none_or(str::is_empty) {
+            return Ok(Vec::new());
+        }
+        let answer = (self.send)(Call {
+            entity: self.entity.clone(),
+            method: "$past_subjects".into(),
+            request: json!({ of: [id] }),
+        })
+        .await?;
+        Ok(answer["subjects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().and_then(decode))
+            .collect())
+    }
+
+    /// `subjects`, keys of rows of any entity, held to: a read of each as its
+    /// entity's Get, a write as its Patch -- of an entity the Guard decides,
+    /// refused as those are. A key of no entity's is no row to hold.
+    async fn held(&mut self, subjects: Vec<Vec<u8>>, write: bool) -> Result<()> {
+        let mut of: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        for k in subjects {
+            let Some(entity) = self.g.0.names.entity_of(&k).map(str::to_owned) else {
+                continue;
+            };
+            if self.g.decides(&self.method, &entity) {
+                of.entry(entity)
+                    .or_default()
+                    .push(json!({ "id": encode(&k) }));
+            }
+        }
+        for (entity, mut refs) in of {
+            let e = self.model.entity(&entity).map_err(Fault::invalid)?;
+            let verb = if write { "Patch" } else { "Get" };
+            let by = std::mem::replace(&mut self.by, format!("/{entity}Service/{verb}"));
+            let w = Write {
+                action: write.then(Action::patch),
+                ..Default::default()
+            };
+            let held = self.own(e, &mut refs, "", Refusal::Deny, w).await;
+            self.by = by;
+            held?;
+        }
+        Ok(())
+    }
+
     async fn lookup(&mut self, entity: &str, r: &Value, at: &str) -> Result<Resolved> {
         let slot = (entity.to_owned(), r.to_string());
         if let Some(v) = self.names.get(&slot) {

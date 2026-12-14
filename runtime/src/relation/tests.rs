@@ -550,9 +550,9 @@ fn every_call_of_the_store_is_one_the_relations_say_what_they_do_with() {
 }
 
 /// A call the relations hold no decision of is refused, before anything is
-/// asked or sent, where the Guard decides its entity -- the rest of a row's
-/// past, the resource stream's visibility, search's narrowing, a method the
-/// store does not know -- and sent as it is where it does not. The calls sent
+/// asked or sent, where the Guard decides its entity -- a tenant's past
+/// expired, the resource stream's visibility, search's narrowing, a method
+/// the store does not know -- and sent as it is where it does not. The calls sent
 /// as they are always are.
 #[tokio::test]
 async fn a_call_the_relations_hold_no_decision_of_is_refused() {
@@ -580,7 +580,7 @@ async fn a_call_the_relations_hold_no_decision_of_is_refused() {
     };
     let fr = frame();
     for (family, methods) in [
-        ("a row's past", &UNHELD_CALLS[..8]),
+        ("a tenant's past expired", &["$expire_past"][..]),
         ("the resource stream", &["$resource_visible"][..]),
         ("search", &["$search_narrowing"][..]),
         ("a method nobody knows", &["$nobody"][..]),

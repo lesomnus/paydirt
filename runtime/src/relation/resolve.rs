@@ -33,4 +33,33 @@ impl Transaction<'_> {
         }
         Ok(json!({ "names": names }))
     }
+
+    /// `$past_subjects`: the rows the past of `req.events` and `req.facts`
+    /// is of, as the wall lets this caller read that past: each event's
+    /// subject and the subjects of its facts, and each fact's subject. An
+    /// event or a fact the caller cannot see adds none.
+    pub(crate) fn past_subjects(&mut self, req: &Value) -> Result<Value> {
+        let event = self.owned_entity("OWN_EVENT")?.clone();
+        let fact = self.owned_entity("OWN_FACT")?.clone();
+        let mut out = std::collections::BTreeSet::new();
+        let mut take = |row: &Value| {
+            if let Some(v) = row["subjectId"].as_str().filter(|v| !v.is_empty()) {
+                out.insert(v.to_owned());
+            }
+        };
+        for id in req["events"].as_array().into_iter().flatten() {
+            for row in self.matching(&event, &[("id", id)], false)? {
+                take(&row);
+            }
+            for row in self.matching(&fact, &[("event_id", id)], false)? {
+                take(&row);
+            }
+        }
+        for id in req["facts"].as_array().into_iter().flatten() {
+            for row in self.matching(&fact, &[("id", id)], false)? {
+                take(&row);
+            }
+        }
+        Ok(json!({ "subjects": out }))
+    }
 }
