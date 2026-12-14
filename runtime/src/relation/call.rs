@@ -63,6 +63,10 @@ pub const UNDECIDED: &[(&str, &str)] = &[
         "the Guard's own reads of names, under the wall alone",
     ),
     (
+        "$resource_visible",
+        "the wall's read of a resource stream's image; the relations are asked of it after, on the stream's own slots",
+    ),
+    (
         "$past_subjects",
         "the Guard's own reads of whose past a call touches, under the wall alone",
     ),
@@ -86,9 +90,9 @@ pub const UNDECIDED: &[(&str, &str)] = &[
 
 /// The store's calls the relations hold no decision of, refused
 /// ([super::UNHELD]) where a Guard decides their entity: the expiry of a
-/// tenant's past, which is the deployment's and no caller's, the resource
-/// stream's visibility of a row and search's narrowing.
-pub const UNHELD_CALLS: &[&str] = &["$expire_past", "$resource_visible", "$search_narrowing"];
+/// tenant's past, which is the deployment's and no caller's, and search's
+/// narrowing.
+pub const UNHELD_CALLS: &[&str] = &["$expire_past", "$search_narrowing"];
 
 /// How the request side reaches the store within the call's transaction: a
 /// call sent as it is, answered as the store answers it.
