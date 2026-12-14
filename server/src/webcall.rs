@@ -24,8 +24,57 @@
 //! a picture of a person is a `HolderService/Get` that asked for the picture.
 //! A route that named an RPC and did something else would make every rule
 //! about the RPC a rule about something it does not do. A route that has no
-//! RPC to name is a method of no declared service, which only a gate of its
-//! own asks about, as the file route's `Upload` and `Download` are.
+//! RPC to name is not sent through a door, which serves only the RPCs the
+//! router mounts: it is a method of no declared service, which only a gate
+//! of its own asks about, as the file route's `Upload` and `Download` are.
+//!
+//! # What the server holds a call to
+//!
+//! A door is made from the router and the serving configuration the server
+//! is ([Door::new]), and sends its calls through the service the server
+//! answers the calls with ([crate::connect_service]): what stands in front of
+//! the router there stands in front of it here.
+//!
+//! - The deadline (`deadline_ms`) holds the call as it holds every call. A
+//!   route's request carries no `connect-timeout-ms` of its own, so the call
+//!   runs under the server's.
+//! - The bound of a message (`max_message_bytes`) holds the request the route
+//!   sends, and the answer is read up to the same bound.
+//! - The edge answers a method the router does not mount `unimplemented`, as
+//!   it answers a call to one; a route cannot reach past the RPCs served.
+//!   What it reads of a JSON body is not reached, since the door sends
+//!   protobuf; its words for a body too long or one that is not the request
+//!   are the call's words here too. A gRPC call it lets through is not one a
+//!   door sends.
+//!
+//! What the listener does is done to the route's own request, before the
+//! route has it, and the call is that request's:
+//!
+//! - TLS, and a client certificate's verification, are the connection's.
+//! - The address of whoever sent it and a client certificate's digest are
+//!   the request's extensions, which the call is given.
+//! - The trace is of the route's request, with the call inside it.
+//! - On the web listener, the browser's cross-origin rules are answered on
+//!   the route's response as on a call's, and a preflight before the route
+//!   is reached.
+//! - Both listeners serve the same router and the same routes, so neither
+//!   serves an RPC the other does not, and a route on one reaches what a
+//!   call on it would.
+//!
+//! The headers a call is framed by are the door's and not the route's: the
+//! route's content type, encodings, protocol version and timeout are left
+//! behind, and the call is sent as Connect's protobuf.
+//!
+//! # Across sites
+//!
+//! The door writes a call's content type and protocol header itself. So what
+//! a browser will not send to another site on a Connect call -- a body of
+//! `application/proto`, a header of Connect's -- protects nothing on a route:
+//! a page of any site may make a browser send a `GET`, a form's `POST` or an
+//! `<img>` to it, with the browser's cookie. A route served as an RPC that
+//! changes something asks for what a page of another site cannot send: it is
+//! not a `GET`, and it takes nothing a form can post (a content type of its
+//! own, a header), or it makes a check of its own.
 //!
 //! What the chain answered besides the message -- a session cookie it clears,
 //! say -- is on [Called::said] and on a [Refused], for the route to write on
@@ -44,21 +93,21 @@ use axum::{
     http::{HeaderMap, HeaderValue, Request, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use connectrpc::{ConnectError, ConnectRpcService, Router};
+use connectrpc::{ConnectError, Router};
 use futures_util::FutureExt;
 use std::{future::Future, net::SocketAddr, sync::Arc};
 use tower::ServiceExt;
 
-/// The largest answer of a call a route reads: Connect's own default bound
-/// of a message, which the router itself holds a call to.
-const LIMIT: usize = 4 << 20;
+use crate::Serving;
 
 /// An app's chain, for its routes to be served through: its own Connect
-/// router, which the server serves the calls with. Made once, where the
-/// router is known; the routes share it.
+/// router, which the server serves the calls with, behind what the server
+/// puts in front of it. Made once, where the router is known; the routes
+/// share it.
 #[derive(Clone)]
 pub struct Door {
-    service: ConnectRpcService,
+    service: axum::Router,
+    limit: usize,
 }
 
 /// A call the chain admitted and the RPC answered.
@@ -82,14 +131,17 @@ pub struct Refused {
 }
 
 impl Door {
-    /// A door through `router`: the router the server serves the calls with
-    /// (`Host::bind_with_routes` takes the same `Arc`), so that one limiter,
-    /// one access record and one set of interceptors are what both are
-    /// served through.
-    pub fn new(router: Arc<Router>) -> Self {
-        Self {
-            service: ConnectRpcService::from_arc(router),
-        }
+    /// A door through `router` under `spec`: the router and the serving
+    /// configuration the server serves the calls with (`Host::bind_with_routes`
+    /// takes the same `Arc`), so that one limiter, one access record and one
+    /// set of interceptors are what both are served through, and a call a
+    /// route sends is held to the deadline and the bound of a message a call
+    /// is ([crate::connect_service]).
+    pub fn new(router: Arc<Router>, spec: &Serving) -> crate::Result<Self> {
+        Ok(Self {
+            service: crate::connect_service(router, spec)?,
+            limit: crate::message_bytes(spec),
+        })
     }
 
     /// Runs `message`, a request of the RPC `method` (`/app.HolderService/Get`)
@@ -122,7 +174,7 @@ impl Door {
             Err(e) => return Err(Refused::internal(&format!("{method}: {e}"))),
         };
         let (parts, body) = res.into_parts();
-        let body = match axum::body::to_bytes(Body::new(body), LIMIT).await {
+        let body = match axum::body::to_bytes(body, self.limit).await {
             Ok(b) => b,
             Err(e) => return Err(Refused::internal(&format!("{method}: {e}"))),
         };

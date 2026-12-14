@@ -40,7 +40,7 @@ MAIN_SWAPS = [
     // The app's own routes, which serve a request as a call of an RPC through
     // the same router the calls are served with (`paydirt_server::webcall`).
     let routes = std::sync::Arc::new(routes);
-    let door = paydirt_server::webcall::Door::new(routes.clone());
+    let door = paydirt_server::webcall::Door::new(routes.clone(), &config.serving).map_err(|e| e as Box<dyn Error>)?;
     let mut http = routes::http(&db, &door);
     // The files rows refer to, at `assets.path`, through the gate the calls go through.
     if let Some(files) = files {

@@ -1553,15 +1553,23 @@ mod portraits {
     /// The calls and the portrait route of a server on `db`, through one
     /// router.
     pub(super) struct Door {
-        pub(super) routes: Arc<connectrpc::Router>,
+        /// The calls, as the server answers them under the same serving.
+        pub(super) rpc: axum::Router,
+        pub(super) door: paydirt_server::webcall::Door,
         pub(super) http: axum::Router,
     }
 
     pub(super) fn door(db: Database) -> Door {
+        door_serving(db, paydirt_server::Serving::default)
+    }
+
+    /// The same, with the server serving as `serving` says.
+    pub(super) fn door_serving(db: Database, serving: impl Fn() -> paydirt_server::Serving) -> Door {
         let routes = Arc::new(fleet::serve(db.clone(), "portrait".into()).0);
-        let door = paydirt_server::webcall::Door::new(routes.clone());
+        let door = paydirt_server::webcall::Door::new(routes.clone(), &serving()).unwrap();
+        let rpc = paydirt_server::connect_service(routes, &serving()).unwrap();
         let http = fleet::portrait::routes(&db, &door);
-        Door { routes, http }
+        Door { rpc, door, http }
     }
 
     impl Door {
@@ -1591,9 +1599,26 @@ mod portraits {
             let body = json!({"ref":{"id":STANDARD.encode(holder)},"select":{"portrait":true}}).to_string();
             let mut r = r.body(Body::from(body)).unwrap();
             r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
-            let res = connectrpc::ConnectRpcService::from_arc(self.routes.clone()).oneshot(r).await.unwrap();
+            self.post(r).await
+        }
+
+        /// `method` over Connect's JSON with `body`, as a page calls it.
+        pub(super) async fn rpc(&self, method: &str, body: Value, headers: &[(&str, &str)]) -> (http::StatusCode, String) {
+            let mut r = http::Request::post(method)
+                .header("content-type", "application/json")
+                .header("connect-protocol-version", "1");
+            for (k, v) in headers {
+                r = r.header(*k, *v);
+            }
+            let mut r = r.body(Body::from(body.to_string())).unwrap();
+            r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+            self.post(r).await
+        }
+
+        async fn post(&self, r: http::Request<Body>) -> (http::StatusCode, String) {
+            let res = self.rpc.clone().oneshot(r).await.unwrap();
             let (parts, body) = res.into_parts();
-            let b = axum::body::to_bytes(Body::new(body), usize::MAX).await.unwrap();
+            let b = axum::body::to_bytes(body, usize::MAX).await.unwrap();
             (parts.status, String::from_utf8_lossy(&b).into_owned())
         }
     }
@@ -1846,4 +1871,48 @@ async fn a_panic_after_the_chain_is_answered_as_a_calls_is() {
     assert!(heard.contains("panic"), "{heard}");
     assert!(heard.contains(fleet::portrait::METHOD), "{heard}");
     assert!(heard.contains("a store that opens nothing"), "{heard}");
+}
+
+/// A route's call is held to the deadline the server holds a call to: a
+/// handler slower than it is answered DeadlineExceeded through the door as
+/// through the RPC, in the same words; one within it is answered.
+#[tokio::test]
+async fn a_routes_call_is_held_to_the_calls_deadline() {
+    use paydirt_server::axum::{http, response::IntoResponse};
+    const PAUSE: &str = "/app.RobotService/Pause";
+    let b = build();
+    let d = portraits::door_serving(b.database(None), || paydirt_server::Serving {
+        deadline_ms: Some(200),
+        ..Default::default()
+    });
+    let call = |ms: i32| {
+        let mut r = http::Request::get("/slow").header(MEMBER.0, MEMBER.1).body(()).unwrap();
+        r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+        let (parts, _) = r.into_parts();
+        let message = buffa::Message::encode_to_vec(&fleet::proto::app::StreamNumber {
+            value: ms,
+            ..Default::default()
+        });
+        let door = d.door.clone();
+        async move { door.call(&parts, PAUSE, message.into()).await }
+    };
+
+    let called = call(10).await.expect("a call within the deadline is answered");
+    let n = <fleet::proto::app::StreamNumber as buffa::Message>::decode_from_slice(&called.message).unwrap();
+    assert_eq!(n.value, 10);
+
+    let refused = call(1500).await.expect_err("a call past the deadline is not answered");
+    assert_eq!(refused.error.code, ErrorCode::DeadlineExceeded);
+    let res = refused.into_response();
+    let status = res.status();
+    let body = axum_body(res).await;
+    let (code, rpc) = d.rpc(PAUSE, json!({"value": 1500}), &[MEMBER]).await;
+    assert_eq!(code_of(&rpc), "deadline_exceeded", "{rpc}");
+    assert_eq!(status, code);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), serde_json::from_str::<Value>(&rpc).unwrap());
+}
+
+async fn axum_body(res: paydirt_server::axum::response::Response) -> String {
+    let b = paydirt_server::axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    String::from_utf8_lossy(&b).into_owned()
 }
