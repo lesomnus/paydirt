@@ -2427,6 +2427,8 @@ dependencies = [
 name = "paydirt-test"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "buffa-reflect",
  "bytes",
  "chrono",
  "connectrpc",

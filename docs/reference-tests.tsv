@@ -347,7 +347,7 @@ ref_test.go	86	TestTheKindIsCheckedOnEveryVerbThatTakesOne	verified	connect/sqli
 ref_test.go	112	TestTheKindReachesACommandTheAppWiredItself	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	134	TestUniqueKeysAndNestedReferencesTravelTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 rekor_test.go	29	TestTheHeadOfTheChainIsLoggedToRekor	verified	native/rekor-v1+v2	runtime/tests/rekor.rs#L62	-	
-relation_coverage_test.go	36	TestNoGeneratedPathGetsRoundTheRelations	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_coverage_test.go	36	TestNoGeneratedPathGetsRoundTheRelations	verified	connect/sqlite	tests/fleet/coverage.rs#L179	-	the walk is paydirt_test::covered; an Apply is walked with a document of one test, since an empty one is refused as invalid first, and a Watch's snapshot asks its key by the List, as a List bounded by keys does
 relation_coverage_test.go	99	TestEveryResourceKindIsAskedAbout	verified	connect/sqlite	tests/fleet/relation.rs#L4938	-	the stream sends what was written, so each entity it carries is written with a fixture of its own
 relation_names_test.go	29	TestEveryEntityIsTypedAsItsTable	verified	unit	runtime/tests/reference_cases/relation.rs#L43	-	
 relation_names_test.go	79	TestASubjectIsTypedByItsIdentifier	verified	unit	runtime/tests/reference_cases/relation.rs#L82	-	
