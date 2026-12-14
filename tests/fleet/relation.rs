@@ -19,8 +19,8 @@ use fleet::{
     services::{
         payday::ResourceServiceClient,
         app::{
-            CellServiceClient, HolderServiceClient, ReadingServiceClient, RobotServiceClient,
-            TenantServiceClient,
+            AccessServiceClient, AuditServiceClient, CellServiceClient, HolderServiceClient,
+            ReadingServiceClient, RobotServiceClient, TenantServiceClient,
         },
         shared::ThingServiceClient,
     },
@@ -29,7 +29,7 @@ use fleet::{
 use futures_util::future::BoxFuture;
 use paydirt_store::{
     Call, Frame, Packet, Scope, ScopeRule, Store,
-    relation::{Action, Checker, Failed, Guard, Lister, Listing, Options, Query, Readable, UNREAD},
+    relation::{Action, Checker, Failed, Guard, Item, Lister, Listing, Options, Query, Readable, REFUSED, UNREAD},
 };
 use paydirt_test::relation::Engine;
 use serde_json::{Value, json};
@@ -1839,10 +1839,14 @@ async fn a_reference_that_names_nothing_is_refused_as_with_no_guard() {
 /// A transaction of the member's, as an RPC of the app's begins one, and the
 /// context its calls are made in.
 async fn begun(db: &Database) -> (connectrpc::RequestContext, transport::Guard) {
+    begun_as(db, "member").await
+}
+/// [begun], as the principal of `token`.
+async fn begun_as(db: &Database, token: &str) -> (connectrpc::RequestContext, transport::Guard) {
     let mut headers = http::HeaderMap::new();
     headers.insert(
         "authorization",
-        http::HeaderValue::from_static("Bearer member"),
+        http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
     );
     let ctx = connectrpc::RequestContext::new(headers);
     let mut ctx = db
@@ -4541,4 +4545,436 @@ async fn sets_that_cannot_be_said_fail_the_call() {
     m.failing.store(2, Ordering::SeqCst);
     let v = ask!(c.robots, list, json!({}));
     assert_eq!((v.code(), v.message()), ("Internal", "sets returned an invalid identifier"));
+}
+
+/// The guide's engine: `(object, relation, subject)` tuples.
+#[derive(Default)]
+struct Tuples(Mutex<Vec<([u8; 16], &'static str, [u8; 16])>>);
+impl Tuples {
+    fn grant(&self, object: [u8; 16], relation: &'static str, subject: [u8; 16]) {
+        self.0.lock().unwrap().push((object, relation, subject));
+    }
+    fn check(&self, object: [u8; 16], relation: &str, subject: [u8; 16]) -> bool {
+        self.0.lock().unwrap().iter().any(|t| t.0 == object && t.1 == relation && t.2 == subject)
+    }
+}
+
+/// The guide's adapter: each item a call asks, put to the engine for every
+/// party of the call -- a read as `view`, a Patch or an Erase as `edit` and
+/// the parents a move puts the row under, an Add as its parents alone, since
+/// there is nothing yet to hold a tuple about it.
+struct Adapter(Arc<Tuples>);
+impl Adapter {
+    /// Which edge of a row is the parent it is put under, and the relation on
+    /// that parent that lets a subject put one there.
+    const PARENTS: [(&'static str, &'static str); 1] = [("cell", "add_robot")];
+
+    fn allows(&self, v: &Item, subject: [u8; 16]) -> bool {
+        match v.action.as_str() {
+            "read" => self.0.check(v.object, "view", subject),
+            "patch" | "erase" => self.0.check(v.object, "edit", subject) && self.under(v, subject, false),
+            "add" => self.under(v, subject, true),
+            // An action this adapter does not know: never yes.
+            _ => false,
+        }
+    }
+    fn under(&self, v: &Item, subject: [u8; 16], required: bool) -> bool {
+        let mut put = false;
+        for l in &v.edges {
+            let Some((_, rel)) = Self::PARENTS.iter().find(|(f, _)| *f == l.field) else {
+                continue;
+            };
+            if l.object == [0; 16] || l.object == paydirt_store::relation::none(l.object[9]) {
+                // Named by something nothing resolved, or by a name of no row
+                // the caller can see: not a parent it may put anything under.
+                return false;
+            }
+            if !self.0.check(l.object, rel, subject) {
+                return false;
+            }
+            put = true;
+        }
+        // A row added under no parent is a case this adapter decides: here,
+        // no. `cell` is optional, and falling through to yes would let
+        // anybody add one.
+        put || !required
+    }
+}
+impl Checker for Adapter {
+    fn check<'a>(&'a self, q: &'a Query) -> BoxFuture<'a, Result<Vec<bool>, Failed>> {
+        Box::pin(async move {
+            let mut parties = vec![q.frame.actor.clone()];
+            if q.frame.caller.is_some() && !q.frame.delegated {
+                parties.push(q.frame.caller.clone());
+            }
+            Ok(q.items
+                .iter()
+                .map(|v| {
+                    parties.iter().all(|p| match p.as_deref().and_then(|p| <[u8; 16]>::try_from(p).ok()) {
+                        // No row, so nothing the engine could hold a tuple about.
+                        None => false,
+                        Some(p) => self.allows(v, p),
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
+/// TestRelationshipsGuideAdapterDecidesWritesByTheirParents: the guide's
+/// adapter, installed as the app's Guard. A row the caller may view and not
+/// edit is PermissionDenied to a Patch, as a write; one it may not view is
+/// PermissionDenied to it as a read, whatever the engine says of edit; an
+/// Add is decided by the cell it is put in, and refused under none.
+#[tokio::test]
+async fn the_guides_adapter_decides_writes_by_their_parents() {
+    let b = build();
+    let (open, shut) = (b.cell("open"), b.cell("shut"));
+    let seen = b.robot_in("seen", Some(open));
+    let unseen = b.robot_in("unseen", Some(open));
+    let e = Arc::new(Tuples::default());
+    e.grant(seen, "view", b.holder);
+    e.grant(unseen, "edit", b.holder);
+    e.grant(open, "add_robot", b.holder);
+    let g = transport::relations(
+        Arc::new(Adapter(e.clone())),
+        Options {
+            entities: vec!["app.Robot".into()],
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let c = b.serve(Some(g));
+    let patch = |id: [u8; 16]| {
+        let c = &c;
+        async move { ask!(c.robots, patch, json!({"ref":key(id),"dateUpdatedForce":true,"keeper":"k"})) }
+    };
+    let add = |cell: Option<[u8; 16]>| {
+        let c = &c;
+        let mut req = json!({"tenant":key(b.tenant)});
+        if let Some(cell) = cell {
+            req["cell"] = key(cell);
+        }
+        async move { ask!(c.robots, add, req) }
+    };
+
+    let v = patch(seen).await;
+    assert_eq!((v.code(), v.message()), ("PermissionDenied", REFUSED));
+    let v = patch(unseen).await;
+    assert_eq!((v.code(), v.message()), ("PermissionDenied", UNREAD), "a write needs a read");
+    e.grant(seen, "edit", b.holder);
+    assert_eq!(patch(seen).await.code(), "Ok");
+
+    assert_eq!(add(Some(open)).await.code(), "Ok");
+    assert_eq!(add(Some(shut)).await.code(), "PermissionDenied");
+    assert_eq!(add(None).await.code(), "PermissionDenied", "an Add under no parent");
+}
+
+// What a Guard does not hide (payday#353): the records about a row it hides.
+// The trail and the access record are read by RPCs of their own --
+// `AuditService`, `AccessService` -- of entities no pattern selects, so a
+// caller of the tenant refused a robot still reads what was written to it;
+// the app's policy is what restricts them to a role. A row's past is read
+// through the app's own RPCs, and held to the row.
+
+/// The record reads, a pattern a service.
+const RECORD_READS: [&str; 2] = ["/app.AuditService/*", "/app.AccessService/*"];
+
+/// The tenant's holders `u` and `auditor` beside the member, a robot the
+/// member added and read, and the records of it.
+struct Records {
+    b: Built,
+    robot: [u8; 16],
+    u: [u8; 16],
+    auditor: [u8; 16],
+}
+impl Records {
+    fn new() -> Self {
+        let b = build();
+        let holder = |alias: &str| id_of(&b.under("app.Holder", "Add", json!({"tenant":key(b.tenant),"alias":alias}))["id"]);
+        let (u, auditor) = (holder("u"), holder("auditor"));
+        Self { robot: [0; 16], u, auditor, b }
+    }
+    fn principals(&self) -> Value {
+        let t = hex::encode(self.b.tenant);
+        json!({
+            "member":{"tenant":t,"actor":hex::encode(self.b.holder),"name":"@acme/member"},
+            "u":{"tenant":t,"actor":hex::encode(self.u),"name":"@acme/u","methods":["/app.RobotService/*","/app.AuditService/*","/app.AccessService/*"]},
+            "auditor":{"tenant":t,"actor":hex::encode(self.auditor),"name":"@acme/auditor"},
+        })
+    }
+    /// The app with its trail, and `guard` installed.
+    fn database(&self, guard: Option<Guard>) -> Database {
+        let store = fleet::resource::record(self.b.store()).unwrap();
+        let mut db = Database::from_store(store, &self.principals().to_string())
+            .unwrap()
+            .allow_general_writes(true);
+        if let Some(g) = guard {
+            db = db.with_relations(g);
+        }
+        db
+    }
+    /// The engine refusing the robot.
+    fn refusing(&self) -> Guard {
+        let d = Engine::new();
+        d.refuse(&[self.robot]);
+        guard(&d, Options { entities: vec!["app.Robot".into()], ..Default::default() })
+    }
+}
+/// The clients of `db` as `token`.
+fn as_principal(db: Database, token: &str) -> (RobotServiceClient<Transport>, AuditServiceClient<Transport>, AccessServiceClient<Transport>) {
+    let (transport, config) = paydirt_test::client(router(db, "relation".into()));
+    let config: ClientConfig = config.with_default_header(
+        "authorization",
+        http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+    );
+    (
+        RobotServiceClient::new(transport.clone(), config.clone()),
+        AuditServiceClient::new(transport.clone(), config.clone()),
+        AccessServiceClient::new(transport, config),
+    )
+}
+/// What `token` reads of the robot's records: its trail, and the access
+/// record's reads of a Robot, as actor and result.
+async fn records_of(db: &Database, token: &str, robot: [u8; 16]) -> Result<(Vec<Value>, Vec<(Value, String)>), (String, String)> {
+    // The access record is written after each call answers: settled once a
+    // flush finds nothing more to write.
+    let (_, audits, accesses) = as_principal(db.clone(), token);
+    let failed = |a: &Answer| (a.code().to_owned(), a.message().to_owned());
+    let mut access = Answer::Ok(Value::Null);
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        db.flush_access().await.unwrap();
+        let next = ask!(accesses, list, json!({}));
+        if next.code() != "Ok" {
+            return Err(failed(&next));
+        }
+        if next == access {
+            break;
+        }
+        access = next;
+    }
+    let trail = ask!(audits, list, json!({}));
+    if trail.code() != "Ok" {
+        return Err(failed(&trail));
+    }
+    let id = json!(STANDARD.encode(robot));
+    let items = |a: &Answer| a.value()["items"].as_array().cloned().unwrap_or_default();
+    let trail: Vec<Value> = items(&trail).into_iter().filter(|l| l["objectId"] == id).collect();
+    let access: Vec<Value> = items(&access).into_iter().filter(|l| l["action"] == GET).collect();
+    // And a Get of each row the Lists answered.
+    for l in &trail {
+        let v = ask!(audits, get, json!({"ref":{"id":l["id"]}}));
+        if v.code() != "Ok" {
+            return Err(failed(&v));
+        }
+        assert_eq!(v.value(), l);
+    }
+    for l in &access {
+        let v = ask!(accesses, get, json!({"ref":{"id":l["id"]}}));
+        if v.code() != "Ok" {
+            return Err(failed(&v));
+        }
+    }
+    let access = access
+        .iter()
+        .map(|l| (l["actorId"].clone(), l["result"].as_str().unwrap_or_default().to_owned()))
+        .collect();
+    Ok((trail, access))
+}
+
+/// TestARefusedRobotsRecordsAreNotHiddenByTheRelations: a holder of the
+/// tenant with no role, whom the Guard refuses the robot, reads through the
+/// record RPCs what was written to it -- what the trail kept of the write,
+/// and who read it -- exactly as with no Guard. The wall still applies to
+/// each of them; the relations do not.
+#[tokio::test]
+async fn a_refused_robots_records_are_not_hidden_by_the_relations() {
+    let mut r = Records::new();
+    let plain = r.database(None);
+    let (robots, ..) = as_principal(plain.clone(), "member");
+    let v = ask!(robots, add, json!({"tenant":key(r.b.tenant),"alias":"arm-01","keeper":"k"}));
+    r.robot = id_of(&v.value()["id"]);
+    assert_eq!(ask!(robots, get, json!({"ref":key(r.robot)})).code(), "Ok");
+    let before = records_of(&plain, "u", r.robot).await.expect("with no Guard and no policy, a holder of the tenant reads the records");
+
+    let db = r.database(Some(r.refusing()));
+    let (robots, ..) = as_principal(db.clone(), "u");
+    unread(&ask!(robots, get, json!({"ref":key(r.robot)})));
+    let got = records_of(&db, "u", r.robot).await.expect("the record RPCs are not the relations' to refuse");
+    assert_eq!(got.0, before.0, "the trail, as with no Guard");
+
+    // What the trail holds of the robot: its Add, by whom, and the row as
+    // the write left it.
+    assert_eq!(got.0.len(), 1);
+    let add = &got.0[0];
+    assert_eq!(add["action"], "/app.RobotService/Add");
+    assert_eq!(add["actorId"], json!(STANDARD.encode(r.b.holder)), "and who wrote it");
+
+    // The access record: who read the robot and how it ended, the refused
+    // read just made among them.
+    for want in [(json!(STANDARD.encode(r.b.holder)), "ok"), (json!(STANDARD.encode(r.u)), "permission_denied")] {
+        assert!(got.1.iter().any(|(a, res)| *a == want.0 && res == want.1), "{want:?} not in {:?}", got.1);
+    }
+}
+
+/// TestTheRecordReadsAreAnAuditorsRole: the same app with the record RPCs
+/// restricted to a role by its policy. A holder without the role is refused
+/// each of them PermissionDenied before anything is read; one bound to it
+/// reads the robot's records though the relations refuse it the robot, since
+/// the trail is an auditor's; and the robot is still the relations' to
+/// refuse, to both.
+#[tokio::test]
+async fn the_record_reads_are_an_auditors_role() {
+    let mut r = Records::new();
+    let plain = r.database(None);
+    let (robots, ..) = as_principal(plain.clone(), "member");
+    let v = ask!(robots, add, json!({"tenant":key(r.b.tenant),"alias":"arm-01","keeper":"k"}));
+    r.robot = id_of(&v.value()["id"]);
+    assert_eq!(ask!(robots, get, json!({"ref":key(r.robot)})).code(), "Ok");
+    plain.flush_access().await.unwrap();
+
+    // Every holder may call the app's services but the record reads, which
+    // are the auditor's.
+    let rules: paydirt::rbac::Rules = serde_json::from_value(json!({
+        "roles":{
+            "@acme/member":{"methods":["/app.RobotService/*","/app.CellService/*","/app.HolderService/*","/app.TenantService/*"]},
+            "@acme/auditor":{"methods":RECORD_READS},
+        },
+        "bindings":[
+            {"role":"@acme/member","holder":"@acme/member"},
+            {"role":"@acme/member","holder":"@acme/u"},
+            {"role":"@acme/member","holder":"@acme/auditor"},
+            {"role":"@acme/auditor","holder":"@acme/auditor"},
+        ],
+    }))
+    .unwrap();
+    let policy = paydirt::rbac::Policy::new(paydirt::rbac::Snapshot::new(rules).unwrap());
+    let db = r.database(Some(r.refusing())).with_policy(policy);
+
+    let got = records_of(&db, "auditor", r.robot).await.expect("the auditor reads the records");
+    assert_eq!(got.0.len(), 1, "{got:?}");
+    assert!(!got.1.is_empty());
+
+    // Each record read, by a holder without the role, refused before
+    // anything is read.
+    let (robots, audits, accesses) = as_principal(db.clone(), "u");
+    let line = got.0[0]["id"].clone();
+    db.flush_access().await.unwrap();
+    let access = {
+        let (.., accesses) = as_principal(db.clone(), "auditor");
+        ask!(accesses, list, json!({})).value()["items"][0]["id"].clone()
+    };
+    for v in [
+        ask!(audits, list, json!({})),
+        ask!(audits, get, json!({"ref":{"id":line}})),
+        ask!(accesses, list, json!({})),
+        ask!(accesses, get, json!({"ref":{"id":access}})),
+    ] {
+        assert_eq!((v.code(), v.message()), ("PermissionDenied", "method outside holder roles"), "{v:?}");
+    }
+    // And the rest of the app is as it was: the robot is the relations'
+    // refusal, not the policy's.
+    unread(&ask!(robots, get, json!({"ref":key(r.robot)})));
+    let (robots, ..) = as_principal(db.clone(), "auditor");
+    unread(&ask!(robots, get, json!({"ref":key(r.robot)})));
+}
+
+/// An RPC of the app's own that answers a robot's history to whoever may read
+/// the robot: the Get is the relations' question, and a refusal ends the call
+/// before the past is read.
+async fn robot_history(db: &Database, ctx: &connectrpc::RequestContext, robot: [u8; 16]) -> Answer {
+    let got = within(db, ctx, "app.Robot", "Get", json!({"ref":key(robot)})).await;
+    if got.code() != "Ok" {
+        return got;
+    }
+    within(db, ctx, "app.Robot", "$statements", json!({"subject":got.value()["id"]})).await
+}
+
+/// TestAHistoryIsAnsweredToWhoeverMayReadItsSubject: the handler above,
+/// called for a holder the engine lets read the robot and for one it
+/// refuses. The first is answered the robot's history; the second the
+/// relations' refusal, and nothing of the past was read for it. The same
+/// handler without the Get is held to the robot's Get too.
+#[tokio::test]
+async fn a_history_is_answered_to_whoever_may_read_its_subject() {
+    let mut r = Records::new();
+    let (from, to) = (r.b.cell("from"), r.b.cell("to"));
+    r.robot = r.b.robot_in("arm-01", Some(from));
+    let (robots, ..) = as_principal(r.database(None), "member");
+    let a = ask!(robots, r#move, json!({"ref":key(r.robot),"to":key(to)}));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+
+    let (u, robot) = (r.u, r.robot);
+    let d = Engine::new();
+    d.refuse_with(move |q, v| q.frame.actor.as_deref() == Some(&u[..]) && v.object == robot);
+    let db = r.database(Some(guard(&d, Options { entities: vec!["app.Robot".into()], ..Default::default() })));
+    let read_past = |ps: Vec<Packet>| calls_of(&ps).iter().any(|(m, _)| m == "$statements");
+
+    let (ctx, tx) = begun_as(&db, "member").await;
+    r.b.packets();
+    let lines = robot_history(&db, &ctx, r.robot).await;
+    assert!(read_past(r.b.packets()));
+    assert!(!lines.value().as_array().unwrap().is_empty(), "the event of its move, and its facts");
+    drop(tx.finish(false).await);
+
+    let (ctx, tx) = begun_as(&db, "u").await;
+    r.b.packets();
+    unread(&robot_history(&db, &ctx, r.robot).await);
+    assert!(!read_past(r.b.packets()), "the past was read for a caller refused the robot");
+    unread(&within(&db, &ctx, "app.Robot", "$statements", json!({"subject":STANDARD.encode(r.robot)})).await);
+    drop(tx.finish(false).await);
+}
+
+/// TestEveryResourceKindIsAskedAbout: the resource stream reads through no
+/// Get, so a walk of the RPCs cannot reach what it sends. Here, for every
+/// entity the stream carries (`resources.json`) that the relations decide, a
+/// row of it is written and its image handed to a subscriber: through an
+/// engine that allows everything it is sent, and was asked about by its own
+/// key as a read; through one that refuses everything it is not sent, and was
+/// asked. Nobody lists what is carried: an entity the stream gains with no
+/// fixture here fails until it has one.
+#[tokio::test]
+async fn every_resource_kind_is_asked_about() {
+    let carried: Value = serde_json::from_str(include_str!("../resources.json")).unwrap();
+    let names = paydirt_store::relation::Names::from_storage(MODEL, POLICIES).unwrap();
+    let b = build();
+    let every = || Options { entities: vec!["*.*".into()], ..Default::default() };
+    let mut shown = 0;
+    for entity in carried["entities"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()) {
+        if !guard(&Engine::new(), every()).decides(RESOURCE_WATCH, entity) {
+            continue;
+        }
+        for refusing in [false, true] {
+            let d = Engine::new();
+            if refusing {
+                d.refuse_all();
+            }
+            let s = streams(&b, Some(guard(&d, every())));
+            let mut w = subscribe(&s, "").await;
+            let alias = format!("kind-{}", hex::encode(&unique()[10..]));
+            let tenant = key(b.tenant);
+            let added = match entity {
+                "app.Robot" => ask!(s.writer.robots, add, json!({"tenant":tenant,"alias":alias})),
+                "app.Cell" => ask!(s.writer.cells, add, json!({"tenant":tenant,"alias":alias})),
+                "shared.Thing" => ask!(s.writer.things, add, json!({"alias":alias})),
+                other => panic!("{other} is carried by the stream and has no fixture here: add one"),
+            };
+            assert_eq!(added.code(), "Ok", "{entity}: {added:?}");
+            let id = id_of(&added.value()["id"]);
+            if refusing {
+                silent(&mut w).await;
+            } else {
+                let v = sent(&mut w, Duration::from_secs(5)).await.expect("no event was sent").expect("the watch ended");
+                assert_eq!(v["value"]["@type"].as_str().and_then(|t| t.rsplit('/').next()), Some(entity), "{v}");
+                shown += 1;
+            }
+            let asked: Vec<_> = d.take().into_iter().flat_map(|q| q.items).filter(|v| v.entity == entity).collect();
+            assert_eq!(asked.len(), 1, "{entity}: the image was not asked about once: {asked:?}");
+            assert!(asked[0].action.is_read());
+            assert_eq!(asked[0].object, id, "{entity}: an image is asked about by its own key");
+            assert_eq!(Some(asked[0].kind.as_str()), names.kind(entity));
+        }
+    }
+    assert_ne!(shown, 0, "no image was sent, so this proved nothing");
 }

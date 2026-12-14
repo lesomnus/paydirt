@@ -19,7 +19,12 @@ tower = {version="0.5",features=["util"]}
 http = "1"
 http-body-util = "0.1"
 bytes = "1"
+# The walk of an app's RPCs (`covered`): its descriptors, and its calls in
+# Connect's JSON.
+buffa-reflect = {version="0.9.2", default-features=false}
+serde_json = "1"
+base64 = "0.22"
+tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
-serde_json = "1"
