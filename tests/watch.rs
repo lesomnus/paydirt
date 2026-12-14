@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use paydirt::watch::{BACKLOG, Broker, Change, Event, Interest, Memory};
+use paydirt::watch::{BACKLOG, BEHIND, Broker, Change, Event, Interest, Memory};
 use std::time::Duration;
 fn event(service: &str, key: &str) -> Event {
     let m = format!("/{service}/Patch");
@@ -43,7 +43,8 @@ async fn memory_drops_slow_subscribers_only() {
     let b = Memory::default();
     replicas(&b, &b).await;
     // payday's watch.Backlog: a subscriber that has read nothing keeps BACKLOG
-    // events and its stream; one more and it is cut off, told to reconnect.
+    // events and its stream; one more and it is cut off, told in payday's
+    // words (`watch.ErrBehind`) to ask again.
     let mut kept = b.subscribe(Interest::default()).await.unwrap();
     let mut slow = b.subscribe(Interest::default()).await.unwrap();
     let mut fast = b.subscribe(Interest::default()).await.unwrap();
@@ -64,7 +65,7 @@ async fn memory_drops_slow_subscribers_only() {
         assert!(slow.next().await.unwrap().is_ok());
     }
     let cut = slow.next().await.unwrap().unwrap_err();
-    assert!(cut.contains("reconnect"), "{cut}");
+    assert_eq!(cut, BEHIND);
     assert!(slow.next().await.is_none());
     // The others go on.
     b.publish(event.clone()).await.unwrap();
@@ -92,6 +93,28 @@ async fn pg_uses_independent_connections() {
             .unwrap(),
         big
     );
+    // A subscriber that read nothing while more than BACKLOG notifications
+    // came is cut off for falling behind, in payday's words, and not as a
+    // connection that was lost.
+    let mut slow = reader.subscribe(Interest::default()).await.unwrap();
+    let small = event("app.RobotService", &uuid::Uuid::now_v7().to_string());
+    for _ in 0..BACKLOG + 8 {
+        writer.publish(small.clone()).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut kept = 0;
+    let cut = loop {
+        match tokio::time::timeout(Duration::from_secs(5), slow.next())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Ok(_) => kept += 1,
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(cut, BEHIND);
+    assert!(kept <= BACKLOG, "{kept}");
 }
 #[cfg(feature = "watch-nats")]
 #[tokio::test]

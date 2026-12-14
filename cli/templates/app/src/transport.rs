@@ -198,7 +198,13 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
 }
 
 /// What a stream is told of a broker that failed: its words are the log's.
+/// A stream the broker cut off for falling behind is told so, as payday's
+/// `watch.ErrBehind`: ResourceExhausted, and to ask again.
 fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
+    let e = e.into();
+    if e == paydirt::watch::BEHIND {
+        return ConnectError::resource_exhausted(e);
+    }
     let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
     error(Fault::internal(e).within(&method))
 }
@@ -466,7 +472,7 @@ impl Database {
         stream: &mut Subscription,
         reconcile_topics: bool,
     ) -> Result<(), ConnectError> {
-        loop {
+        let first = loop {
             let read = stream.next().fuse();
             futures_util::pin_mut!(read);
             #[cfg(not(target_arch = "wasm32"))]
@@ -477,15 +483,24 @@ impl Database {
                 let tick = futures_timer::Delay::new(std::time::Duration::from_millis(if reconcile_topics {1_000} else {100})).fuse();
                 futures_util::pin_mut!(tick);
                 futures_util::select_biased! {
-                    event=read=>return event.ok_or_else(||ConnectError::unavailable("watch ended"))?.map(|_|()).map_err(|e|broken(ctx,e)),
+                    event=read=>break event,
                     _=tick=>{self.check_credential(ctx).await?; if reconcile_topics { return Ok(()); }},
                 }
             } else {
-                return read
-                    .await
-                    .ok_or_else(|| ConnectError::unavailable("watch ended"))?
-                    .map(|_| ())
-                    .map_err(|e| broken(ctx, e));
+                break read.await;
+            }
+        };
+        // And whatever else is already queued, as payday's `watch.Next`: the
+        // caller reads every row once for all of them, so a stream that fell
+        // behind gets cheaper rather than further behind.
+        let mut event = first;
+        loop {
+            event
+                .ok_or_else(|| ConnectError::unavailable("watch ended"))?
+                .map_err(|e| broken(ctx, e))?;
+            match stream.next().now_or_never() {
+                Some(next) => event = next,
+                None => return Ok(()),
             }
         }
     }
@@ -1062,20 +1077,35 @@ impl Database {
     ) -> connectrpc::ServiceResult<connectrpc::ServiceStream<O>> {
         let request = serde_json::to_value(request)
             .map_err(|_| ConnectError::invalid_argument("invalid watch request"))?;
-        let keys = request["filters"]
+        let key_of = |id: &serde_json::Value| {
+            use base64::Engine;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(id.as_str()?)
+                .ok()?;
+            paydirt::format_id(&raw)
+        };
+        let named = request["filters"]
             .as_array()
-            .and_then(|fs| {
-                fs.iter()
-                    .map(|f| {
-                        use base64::Engine;
-                        let raw = base64::engine::general_purpose::STANDARD
-                            .decode(f["ref"]["id"].as_str()?)
-                            .ok()?;
-                        paydirt::format_id(&raw)
-                    })
+            .and_then(|fs| fs.iter().map(|f| key_of(&f["ref"]["id"])).collect::<Option<Vec<_>>>());
+        // The rows a watch is about are resolved before it subscribes, as
+        // payday's `watch<Entity>Keys`: a filter naming a row by its slug
+        // watches that row's key, not every change of the service.
+        let (keys, watching) = match named {
+            Some(keys) => (keys, None),
+            None => {
+                let mut ask = request.clone();
+                ask["skipSnapshot"] = serde_json::Value::Bool(true);
+                let ids = self.read(&ctx, entity, "$watch_start", &ask).await?["ids"].take();
+                let keys = ids
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(key_of)
                     .collect::<Option<Vec<_>>>()
-            })
-            .unwrap_or_default();
+                    .ok_or_else(|| ConnectError::internal("invalid watch keys"))?;
+                (keys, Some(ids))
+            }
+        };
         let mut changes = self
             .subscribe(
                 &ctx,
@@ -1095,7 +1125,7 @@ impl Database {
                 for item in page["items"].as_array().into_iter().flatten(){seen.insert(item["id"].as_str().unwrap().to_owned());}
                 yield serde_json::from_value(page.clone()).map_err(|_|ConnectError::internal("invalid watch snapshot"))?;
             }
-            let mut poll=serde_json::json!({"ids":start["ids"],"revision":start["revision"]});
+            let mut poll=serde_json::json!({"ids":watching.unwrap_or_else(||start["ids"].clone()),"revision":start["revision"]});
             loop {
                 db.next_change(&ctx,&mut changes,false).await?;
                 let batch=db.read(&ctx,entity,"$watch_poll",&poll).await?;

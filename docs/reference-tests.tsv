@@ -568,11 +568,11 @@ stamp_test.go	82	TestTheWallReadsTheStamp	verified	connect/sqlite+postgres	web/g
 stamp_test.go	127	TestAReadingWithNoRobotIsRefused	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L26	-	
 stamp_test.go	144	TestPathsThatMustAgree	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L22	-	
 stamped_layer_test.go	54	TestAppLayerFillsStampedAddFieldsBehindTheGate	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1980	-	
-statusless_test.go	125	TestAPlainErrorIsInternalAndOnTheLog	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
-statusless_test.go	145	TestAStatusPassesAsItIs	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
-statusless_test.go	157	TestAContextsOwnErrorIsItsCode	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	DeadlineExceeded by the call timeout; a Canceled answer reaches no caller (it has left), so the case holds that nothing is said at ERROR
-statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	contract part: a caller who leaves mid-call leaves nothing at ERROR; SQLite interrupt wording and the Go call-log line are Go details
-statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect/sqlite	tests/fleet/failures.rs#L34	-	
+statusless_test.go	125	TestAPlainErrorIsInternalAndOnTheLog	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	
+statusless_test.go	145	TestAStatusPassesAsItIs	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	
+statusless_test.go	157	TestAContextsOwnErrorIsItsCode	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	DeadlineExceeded by the call timeout; a Canceled answer reaches no caller (it has left), so the case holds that nothing is said at ERROR
+statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	contract part: a caller who leaves mid-call leaves nothing at ERROR; SQLite interrupt wording and the Go call-log line are Go details
+statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	
 statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	verified	store/postgres	runtime/tests/reference_cases/failures.rs#L142	-	a lost connection (backend ended) stands for a refused one; the next call opens the store again
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
