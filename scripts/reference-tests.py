@@ -19,7 +19,7 @@ ENVIRONMENTS = {
     "native/opensearch", "connect/sqlite", "connect/sqlite+postgres", "connect/sqlite+opensearch",
     "connect/postgres-notify", "connect/postgres+nats",
     "connect/tls-sqlite", "connect/cookies-sqlite", "connect/grant-source",
-    "connect/sqlite+postgres;drpc/opfs",
+    "connect/sqlite+postgres;drpc/opfs", "connect/sqlite+spicedb",
 }
 
 

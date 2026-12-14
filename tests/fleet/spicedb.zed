@@ -1,0 +1,83 @@
+definition holder {
+	relation tenant: tenant
+
+	permission read = tenant->read
+	permission patch = tenant->admin
+	permission erase = tenant->admin
+}
+
+definition tenant {
+	relation member: holder
+	relation admin: holder
+
+	permission read = member + admin
+	permission patch = admin
+	permission erase = admin
+	permission add_cell = admin
+	permission add_robot = admin
+	permission add_holder = admin
+}
+
+definition cell {
+	relation tenant: tenant
+	relation operator: holder
+	relation viewer: holder
+
+	permission read = viewer + operator + tenant->admin
+	permission patch = operator + tenant->admin
+	permission erase = tenant->admin
+	permission add_robot = operator + tenant->admin
+}
+
+definition robot {
+	relation tenant: tenant
+	relation cell: cell
+	relation owner: holder
+
+	permission read = owner + cell->read
+	permission patch = owner + cell->patch
+	permission erase = owner + cell->erase
+	permission clear_cell = cell->operator + tenant->admin
+	permission add_reading = patch
+	permission add_pairing = patch
+}
+
+definition reading {
+	relation robot: robot
+
+	permission read = robot->read
+	permission patch = robot->patch
+	permission erase = robot->erase
+}
+
+definition pairing {
+	relation lead: robot
+
+	permission read = lead->read
+	permission patch = lead->patch
+	permission erase = lead->patch
+}
+
+definition thing {
+	relation keeper: holder
+
+	permission read = keeper
+	permission patch = keeper
+	permission erase = keeper
+}
+
+definition invitation {
+	relation keeper: holder
+
+	permission read = keeper
+	permission patch = keeper
+	permission erase = keeper
+}
+
+definition setting {
+	relation keeper: holder
+
+	permission read = keeper
+	permission patch = keeper
+	permission erase = keeper
+}

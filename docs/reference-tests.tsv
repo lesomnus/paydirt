@@ -546,21 +546,21 @@ slow_test.go	29	TestTheSlowLogNamesTheCallThatWasSlow	verified	connect/sqlite	we
 slow_test.go	68	TestASlowLogSaysNothingAboutACallThatWasNot	verified	connect/sqlite	web/generated-slow.mjs#L54	-	
 slow_test.go	91	TestASlowLogChangesNothingAboutTheAnswer	verified	connect/sqlite	web/generated-slow.mjs#L44	-	
 slow_test.go	119	TestTheServedStackHasTheInterceptorInIt	verified	connect/sqlite	web/generated-slow.mjs#L50	-	
-spicedb_schema_test.go	111	TestSpiceDBSchemaIsInTheAppsNames	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+spicedb_schema_test.go	111	TestSpiceDBSchemaIsInTheAppsNames	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1236	-	held to this app's schema, tests/fleet/spicedb.zed
 spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	not-applicable			-	pins two of payday's own files to each other: its test app's schema holds every line of the adapter's
-spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	434	TestSpiceDBInheritsThroughParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	640	TestSpiceDBDecidesTakingARobotOutOfItsCellByTheRobot	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	708	TestSpiceDBSeesARevocationOnTheNextRequest	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	768	TestSpiceDBComesAfterTheWall	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	806	TestSpiceDBDownClosesOnlyWhatItDecides	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	879	TestSpiceDBAsksBothPartiesOfARepresentedCall	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	924	TestSpiceDBUnderAPrefixAndAType	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	972	TestSpiceDBRefusesToStartOnANameItCannotTake	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_test.go	1012	TestSpiceDBWatchSendsOnlyWhatTheCallerMayRead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_walk_test.go	33	TestSpiceDBRefusesEveryGeneratedPath	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L582	-	
+spicedb_test.go	434	TestSpiceDBInheritsThroughParents	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L619	-	this app's Reading stands for payday's Joint
+spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L657	-	
+spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	tracked			133	
+spicedb_test.go	640	TestSpiceDBDecidesTakingARobotOutOfItsCellByTheRobot	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L788	-	
+spicedb_test.go	708	TestSpiceDBSeesARevocationOnTheNextRequest	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L851	-	
+spicedb_test.go	768	TestSpiceDBComesAfterTheWall	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L909	-	
+spicedb_test.go	806	TestSpiceDBDownClosesOnlyWhatItDecides	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L955	-	gone away is the adapter's client turned, under the running app, to an address nothing answers on
+spicedb_test.go	879	TestSpiceDBAsksBothPartiesOfARepresentedCall	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L999	-	made over the connection: the device's credential names the person by a presence, delegated or not
+spicedb_test.go	924	TestSpiceDBUnderAPrefixAndAType	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1027	-	this app's Reading stands for payday's Joint
+spicedb_test.go	972	TestSpiceDBRefusesToStartOnANameItCannotTake	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1081	-	this app's Reading stands for payday's Joint, and shared.Thing for its Fleet
+spicedb_test.go	1012	TestSpiceDBWatchSendsOnlyWhatTheCallerMayRead	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1115	-	
+spicedb_walk_test.go	33	TestSpiceDBRefusesEveryGeneratedPath	verified	connect/sqlite+spicedb	tests/fleet/coverage.rs#L204	-	
 stale_test.go	23	TestAPatchWhoseVersionMovedIsRefused	verified	store/sqlite+postgres	runtime/tests/entity.rs#L109	-	
 stamp_test.go	23	TestAStampIsWrittenByTheServer	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 stamp_test.go	53	TestAStampIsNotTheCallersToWrite	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L27	-	

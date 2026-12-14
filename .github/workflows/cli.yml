@@ -41,6 +41,8 @@ jobs:
           echo "$RUNNER_TEMP/paydirt-tools" >> "$GITHUB_PATH"
       - run: cargo build --locked -p paydirt-cli
       - run: target/debug/paydirt gen --check
+      - name: Check the SpiceDB adapter's client is what its protos make
+        run: scripts/gen-spicedb.sh --check
       - run: scripts/upstream.sh && python3 scripts/test-payday-contracts.py
         env:
           DATABASE_URL: postgres://postgres:paydirt@127.0.0.1:5432/paydirt
@@ -87,6 +89,14 @@ jobs:
         run: cargo test --locked -p paydirt --features assets-s3 --test asset_s3
         env:
           PAYDIRT_TEST_S3_REQUIRE: "1"
+      # The SpiceDB the relation cases run on: `spicedb serve-testing`, a release
+      # binary pinned by version and SHA-256 and checked on every use.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/spicedb/spicedb_1.57.1_linux_amd64.tar.gz
+          key: spicedb-1.57.1-2dcce08149b43244
+      - name: Start SpiceDB
+        run: scripts/spicedb.sh start "$RUNNER_TEMP/spicedb" | tee -a "$GITHUB_ENV"
       - name: Build the pinned Go reference server
         working-directory: upstream-go
         run: go build -o "$RUNNER_TEMP/payday-reference" ./internal/apptest/testsrv

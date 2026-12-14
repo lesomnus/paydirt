@@ -1,0 +1,21 @@
+# scripts/gen-spicedb.sh: the SpiceDB adapter's client, from the subset of
+# authzed/api v1 beside this file.
+version: v2
+plugins:
+  - local: protoc-gen-buffa
+    strategy: all
+    out: messages
+    # With JSON, as an app's own messages are: connectrpc built for the app's
+    # JSON codec asks it of every message it routes.
+    opt: [json=true]
+  - local: protoc-gen-buffa-packaging
+    out: messages
+    strategy: all
+  - local: protoc-gen-connect-rust
+    strategy: all
+    out: services
+    opt: [buffa_module=crate::relation::spicedb::proto]
+  - local: protoc-gen-buffa-packaging
+    out: services
+    strategy: all
+    opt: [filter=services]
