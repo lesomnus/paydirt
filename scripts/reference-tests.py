@@ -5,6 +5,7 @@ import csv
 import json
 import re
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -42,6 +43,10 @@ def inventory(checkout):
 def check_run(path, names):
     outcomes = {}
     success = False
+    # What each test printed, and what the package printed outside any test
+    # (a build error, a panic, a timeout), to name what failed in the log.
+    printed = {}
+    failed = []
     with path.open() as stream:
         for line in stream:
             event = json.loads(line)
@@ -49,6 +54,10 @@ def check_run(path, names):
                 continue
             result = event.get("Action")
             name = event.get("Test")
+            if result == "output":
+                printed.setdefault(name, []).append(event.get("Output", ""))
+            if name and result == "fail":
+                failed.append(name)
             if not name and result in ("pass", "fail"):
                 success = result == "pass"
             if name and "/" not in name and result in ("pass", "fail", "skip"):
@@ -59,7 +68,21 @@ def check_run(path, names):
         missing = sorted(set(names) - outcomes.keys())
         extra = sorted(outcomes.keys() - names)
         incomplete = {k: v for k, v in outcomes.items() if v != "pass"}
+        report(failed, printed, missing)
         raise ValueError(f"incomplete reference run, missing={missing} extra={extra} outcomes={incomplete}")
+
+
+def report(failed, printed, missing):
+    """Prints, to stderr, each failed test with what it printed; and what the
+    package printed outside its tests when a test failed by ending the run
+    (a panic or a timeout) or none ran at all."""
+    for name in failed:
+        print(f"--- FAIL: {name}", file=sys.stderr)
+        sys.stderr.writelines(printed.get(name, []))
+    if missing or not failed:
+        print("--- package output", file=sys.stderr)
+        sys.stderr.writelines(printed.get(None, []))
+    sys.stderr.flush()
 
 
 STATUSES = ("verified", "tracked", "deferred", "not-applicable")
