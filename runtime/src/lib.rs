@@ -653,7 +653,13 @@ pub struct Transaction<'a> {
     /// A refusal met in a call that ends the request's transaction all the
     /// same: an admission policy's, which payday's guard on a transaction a
     /// server joined keeps refused whatever joins it after
-    /// (`TestAdmissionOuterRequestAndJoinedRefusal`).
+    /// (`TestAdmissionOuterRequestAndJoinedRefusal`). Only a transaction
+    /// that carries the admission rules can meet one: a session's call
+    /// ([Store::handle]) and a transaction of its own ([Store::call]). Every
+    /// second `Transaction` built over the same driver -- the Memberships
+    /// reader and the commit's in `session.rs`, `trail.rs`, `notify.rs`,
+    /// `entitle.rs` -- carries `admission: None`, so none has an `ends` to
+    /// hand on.
     ends: Option<Fault>,
     /// Why this transaction's writes are made: on every line of the trail it writes.
     reason: Option<String>,
