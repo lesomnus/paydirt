@@ -295,8 +295,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let engine = paydirt::search::named_engine(&config.search.engine, config.search.options.clone()).await?;
     let search = engine.is_some();
     // The files rows refer to: a schema with one does not serve without a
-    // store to claim it in, which `assets.dir` names.
-    let assets = config.assets.store()?;
+    // store to claim it in, which `assets.dir` names, or the app's database
+    // with `assets.database: true` -- its tables made here, as the app's
+    // are as it opens the database, and connected to as the app's are.
+    let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
     __APP_CRATE__::storage::check_assets(assets.as_deref())?;
     let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?
@@ -470,8 +472,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // The message each RPC takes, which a body that is not one is told it is not.
     config.serving.inputs = rpc_inputs()?;
     let (routes, files) = serve(db.clone(), config.service_name.clone());
+    // The app's own routes, which serve a request as a call of an RPC through
+    // the same router the calls are served with (`paydirt_server::webcall`).
+    let routes = std::sync::Arc::new(routes);
+    let door = paydirt_server::webcall::Door::new(routes.clone(), &config.serving).map_err(|e| e as Box<dyn Error>)?;
+    let mut http = routes::http(&db, &door);
     // The files rows refer to, at `assets.path`, through the gate the calls go through.
-    let mut http = routes::http(&db);
     if let Some(files) = files {
         http = http.merge(__APP_CRATE__::storage::asset_routes(files));
     }

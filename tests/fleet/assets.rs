@@ -1534,3 +1534,501 @@ async fn the_client_is_refused_by_code() {
         vec!["manual.name"]
     );
 }
+
+/// payday's `portrait_test.go`: a route of the app's own served through the
+/// chain (`paydirt_server::webcall`), `GET /holders/{id}/portrait`, a
+/// holder's picture as an image, served as `HolderService/Get`
+/// (`fleet::portrait`). What is shown is that it is the same door the RPC is
+/// -- the credential, the policy, the bucket, the access record and the frame
+/// it makes -- and that what panics after the chain is answered as a call's
+/// panic is.
+mod portraits {
+    use super::*;
+    use paydirt_server::axum::{self, body::Body};
+    use tower::ServiceExt;
+
+    /// The bytes of a picture: enough of a PNG to be called one.
+    pub(super) const A_FACE: &[u8] = b"\x89PNG\r\n\x1a\na face";
+
+    /// The calls and the portrait route of a server on `db`, through one
+    /// router.
+    pub(super) struct Door {
+        /// The calls, as the server answers them under the same serving.
+        pub(super) rpc: axum::Router,
+        pub(super) door: paydirt_server::webcall::Door,
+        pub(super) http: axum::Router,
+    }
+
+    pub(super) fn door(db: Database) -> Door {
+        door_serving(db, paydirt_server::Serving::default)
+    }
+
+    /// The same, with the server serving as `serving` says.
+    pub(super) fn door_serving(db: Database, serving: impl Fn() -> paydirt_server::Serving) -> Door {
+        let routes = Arc::new(fleet::serve(db.clone(), "portrait".into()).0);
+        let door = paydirt_server::webcall::Door::new(routes.clone(), &serving()).unwrap();
+        let rpc = paydirt_server::connect_service(routes, &serving()).unwrap();
+        let http = fleet::portrait::routes(&db, &door);
+        Door { rpc, door, http }
+    }
+
+    impl Door {
+        /// `GET path` as `token`, or as nobody, from 127.0.0.1.
+        pub(super) async fn get(&self, path: &str, headers: &[(&str, &str)]) -> (http::StatusCode, http::HeaderMap, Vec<u8>) {
+            let mut r = http::Request::get(path);
+            for (k, v) in headers {
+                r = r.header(*k, *v);
+            }
+            let mut r = r.body(Body::empty()).unwrap();
+            r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+            let res = self.http.clone().oneshot(r).await.unwrap();
+            let (parts, body) = res.into_parts();
+            let b = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            (parts.status, parts.headers, b.to_vec())
+        }
+
+        /// The RPC the route is served as, over Connect's JSON as a page
+        /// calls it: what the route's refusals are held to.
+        pub(super) async fn get_holder(&self, holder: [u8; 16], headers: &[(&str, &str)]) -> (http::StatusCode, String) {
+            let mut r = http::Request::post(fleet::portrait::METHOD)
+                .header("content-type", "application/json")
+                .header("connect-protocol-version", "1");
+            for (k, v) in headers {
+                r = r.header(*k, *v);
+            }
+            let body = json!({"ref":{"id":STANDARD.encode(holder)},"select":{"portrait":true}}).to_string();
+            let mut r = r.body(Body::from(body)).unwrap();
+            r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+            self.post(r).await
+        }
+
+        /// `method` over Connect's JSON with `body`, as a page calls it.
+        pub(super) async fn rpc(&self, method: &str, body: Value, headers: &[(&str, &str)]) -> (http::StatusCode, String) {
+            let mut r = http::Request::post(method)
+                .header("content-type", "application/json")
+                .header("connect-protocol-version", "1");
+            for (k, v) in headers {
+                r = r.header(*k, *v);
+            }
+            let mut r = r.body(Body::from(body.to_string())).unwrap();
+            r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+            self.post(r).await
+        }
+
+        async fn post(&self, r: http::Request<Body>) -> (http::StatusCode, String) {
+            let res = self.rpc.clone().oneshot(r).await.unwrap();
+            let (parts, body) = res.into_parts();
+            let b = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            (parts.status, String::from_utf8_lossy(&b).into_owned())
+        }
+    }
+
+    impl Built {
+        /// The portrait put on `holder` of `tenant`, as a write of theirs
+        /// would, and the route's path for it.
+        pub(super) async fn portrayed(&self, holder: [u8; 16], tenant: [u8; 16]) -> String {
+            let (a, _) = self
+                .assets
+                .upload(&tenant, &mut futures_util::io::Cursor::new(A_FACE.to_vec()))
+                .await
+                .unwrap();
+            let url = self.assets.url(&tenant, &a.reference().unwrap().digest);
+            self.store()
+                .call(
+                    &Scope::Internal,
+                    Call {
+                        entity: "app.Holder".into(),
+                        method: "Patch".into(),
+                        request: json!({"ref":{"id":STANDARD.encode(holder)},"portrait":{"ref":{"digest":a.reference().unwrap().digest,"url":url}},"dateUpdatedForce":true}),
+                    },
+                )
+                .unwrap();
+            format!("/holders/{}/portrait", id(holder))
+        }
+
+        /// A holder of `tenant`, `admin`.
+        pub(super) fn holder_of(&self, tenant: [u8; 16]) -> [u8; 16] {
+            let v = self
+                .store()
+                .call(
+                    &Scope::Internal,
+                    Call {
+                        entity: "app.Holder".into(),
+                        method: "Add".into(),
+                        request: json!({"tenant":{"id":STANDARD.encode(tenant)},"alias":"admin"}),
+                    },
+                )
+                .unwrap();
+            STANDARD.decode(v["id"].as_str().unwrap()).unwrap().try_into().unwrap()
+        }
+    }
+}
+
+/// TestAPortraitIsTheHoldersGet: the picture, as an image, to whoever the
+/// RPC shows the holder to; and to nobody else, in the RPC's words.
+#[tokio::test]
+async fn a_portrait_is_the_holders_get() {
+    let b = build();
+    let path = b.portrayed(b.holder, b.tenant).await;
+    let them = b.holder_of(b.other);
+    let theirs = b.portrayed(them, b.other).await;
+    let d = portraits::door(b.database(None));
+
+    let (status, h, body) = d.get(&path, &[MEMBER]).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(body, portraits::A_FACE);
+    assert_eq!(h["content-type"], "image/png");
+    assert_eq!(h["x-content-type-options"], "nosniff");
+
+    // Another tenant's holder is one the wall does not show, so there is no
+    // picture of them either -- in the words the RPC says it in.
+    let (status, _, body) = d.get(&theirs, &[MEMBER]).await;
+    let (code, rpc) = d.get_holder(them, &[MEMBER]).await;
+    assert_eq!(code, 404, "{rpc}");
+    assert_eq!(status, code);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::from_str::<Value>(&rpc).unwrap());
+
+    // And to them, theirs.
+    let (status, _, body) = d.get(&theirs, &[("authorization", "Bearer outsider")]).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    // A holder named another way is not one.
+    let (status, _, _) = d.get(&path.to_uppercase().replace("/HOLDERS/", "/holders/").replace("/PORTRAIT", "/portrait"), &[MEMBER]).await;
+    assert_eq!(status, 400);
+}
+
+/// TestAPortraitWithNoCredentialIsRefusedAsTheCallIs: the authentication is
+/// the chain's, so the refusal is the call's, to the byte.
+#[tokio::test]
+async fn a_portrait_with_no_credential_is_refused_as_the_call_is() {
+    let b = build();
+    let path = b.portrayed(b.holder, b.tenant).await;
+    let d = portraits::door(b.database(None));
+    for headers in [&[][..], &[("authorization", "Bearer not a name")][..]] {
+        let (status, h, body) = d.get(&path, headers).await;
+        let (code, rpc) = d.get_holder(b.holder, headers).await;
+        assert_eq!(code, 401, "{rpc}");
+        assert_eq!(status, code);
+        assert_eq!(h["content-type"], "application/json");
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::from_str::<Value>(&rpc).unwrap());
+    }
+}
+
+/// TestAPolicyThatRefusesTheGetRefusesThePortrait: the route is asked of the
+/// policy by the RPC's name, so a rule about the RPC is a rule about it.
+#[tokio::test]
+async fn a_policy_that_refuses_the_get_refuses_the_portrait() {
+    let b = build();
+    let path = b.portrayed(b.holder, b.tenant).await;
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let db = b.database(None).with_tenant_policy(move |_, method| {
+        seen.lock().unwrap().push(method.to_owned());
+        if method == fleet::portrait::METHOD {
+            return Err(ConnectError::permission_denied(format!("{method}: not here")));
+        }
+        Ok(None)
+    });
+    let d = portraits::door(db);
+    let (status, _, body) = d.get(&path, &[MEMBER]).await;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(code_of(&body), "permission_denied");
+    assert_eq!(*asked.lock().unwrap(), [fleet::portrait::METHOD]);
+}
+
+/// TestAPortraitDrawsOnTheCallersBucket: one limiter, the server's.
+#[tokio::test]
+async fn a_portrait_draws_on_the_callers_bucket() {
+    let b = build();
+    let path = b.portrayed(b.holder, b.tenant).await;
+    let limiter = paydirt_server::Limiter::new(paydirt_server::Rate {
+        per_second: 0.001,
+        burst: 2,
+    })
+    .unwrap();
+    let d = portraits::door(b.database(None).with_rate(limiter));
+    let (code, body) = d.get_holder(b.holder, &[MEMBER]).await;
+    assert_eq!(code, 200, "{body}");
+    let (status, _, _) = d.get(&path, &[MEMBER]).await;
+    assert_eq!(status, 200);
+
+    // Two of two: the portrait took the second, so neither has another.
+    let (code, body) = d.get_holder(b.holder, &[MEMBER]).await;
+    assert_eq!(code, 429, "{body}");
+    let (status, _, body) = d.get(&path, &[MEMBER]).await;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(code_of(&body), "resource_exhausted");
+}
+
+/// TestAPortraitIsOnTheAccessRecord: a picture of somebody is their data, and
+/// the record has the request under the RPC it was served as, of whom, and
+/// from where.
+#[tokio::test]
+async fn a_portrait_is_on_the_access_record() {
+    let b = build();
+    let path = b.portrayed(b.holder, b.tenant).await;
+    // The trail, which keeps the access record.
+    let store = b
+        .fixture
+        .store(MODEL, POLICIES)
+        .unwrap()
+        .with_trail(
+            serde_json::from_value(json!({"default":"value","access":true})).unwrap(),
+            DESCRIPTORS,
+            ADMISSION_SCHEMA,
+        )
+        .unwrap();
+    let db = Database::from_store(store, &json!({"member":hex::encode(b.tenant)}).to_string())
+        .unwrap()
+        .with_assets(Some(b.assets.clone()));
+    let d = portraits::door(db.clone());
+    let records = |db: &Database| {
+        let _ = db;
+        b.store()
+            .call(
+                &Scope::Internal,
+                Call {
+                    entity: "app.Access".into(),
+                    method: "List".into(),
+                    request: json!({"size": 1000}),
+                },
+            )
+            .unwrap()["items"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    db.flush_access().await.unwrap();
+    let before = records(&db).len();
+    let (status, _, _) = d.get(&path, &[MEMBER]).await;
+    assert_eq!(status, 200);
+    db.flush_access().await.unwrap();
+    let rs = records(&db);
+    let rs = &rs[before..];
+    assert_eq!(rs.len(), 1, "{rs:?}");
+    let r = &rs[0];
+    assert_eq!(r["kind"], "read", "{r}");
+    assert_eq!(r["action"], fleet::portrait::METHOD);
+    assert_eq!(r["result"], "ok");
+    assert_eq!(r["subjects"], json!([STANDARD.encode(b.holder)]));
+    let detail = <fleet::proto::payday::AccessDetail as buffa::Message>::decode_from_slice(
+        &STANDARD.decode(r["value"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(!detail.address.is_empty(), "where the request came from");
+}
+
+/// TestAPanicAfterTheChainIsAnsweredAsACallsIs: the file is opened once the
+/// chain has answered, outside it, and what panics there is said on the log
+/// under the method and answered Internal, as a call's panic is -- not a
+/// connection dropped with nothing said.
+#[tokio::test]
+async fn a_panic_after_the_chain_is_answered_as_a_calls_is() {
+    use std::sync::atomic::AtomicBool;
+    static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    /// Stores whose files panic as they are opened, once told to.
+    struct Opening(flob::MemStores, Arc<AtomicBool>);
+    impl flob::Stores for Opening {
+        fn store(&self, id: &str) -> Arc<dyn flob::Store> {
+            Arc::new(OpeningStore(self.0.store(id), self.1.clone()))
+        }
+    }
+    struct OpeningStore(Arc<dyn flob::Store>, Arc<AtomicBool>);
+    impl flob::Store for OpeningStore {
+        fn add<'a>(&'a self, meta: flob::AddMeta, reader: &'a mut dyn flob::Source) -> flob::BoxFuture<'a, flob::Result<flob::Meta>> {
+            self.0.add(meta, reader)
+        }
+        fn stat<'a>(&'a self, d: &'a flob::Digest) -> flob::BoxFuture<'a, flob::Result<flob::Info>> {
+            self.0.stat(d)
+        }
+        fn open<'a>(&'a self, d: &'a flob::Digest) -> flob::BoxFuture<'a, flob::Result<(Box<dyn flob::BlobReader>, flob::Info)>> {
+            if self.1.load(Ordering::SeqCst) {
+                panic!("a store that opens nothing");
+            }
+            self.0.open(d)
+        }
+        fn label<'a>(&'a self, d: &'a flob::Digest, l: flob::Labels) -> flob::BoxFuture<'a, flob::Result<()>> {
+            self.0.label(d, l)
+        }
+        fn erase<'a>(&'a self, d: &'a flob::Digest) -> flob::BoxFuture<'a, flob::Result<()>> {
+            self.0.erase(d)
+        }
+    }
+    paydirt::log::hear(|line| HEARD.lock().unwrap().push(line.to_owned()));
+    let panics = Arc::new(AtomicBool::new(false));
+    let b = build_on(Arc::new(Opening(flob::MemStores::new(), panics.clone())));
+    let path = b.portrayed(b.holder, b.tenant).await;
+    let d = portraits::door(b.database(None));
+
+    panics.store(true, Ordering::SeqCst);
+    let (status, _, body) = d.get(&path, &[MEMBER]).await;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(code_of(&body), "internal");
+    assert!(body.contains("\"internal error\""), "the words a call's panic is answered with: {body}");
+    let heard = HEARD.lock().unwrap().join("\n");
+    assert!(heard.contains("panic"), "{heard}");
+    assert!(heard.contains(fleet::portrait::METHOD), "{heard}");
+    assert!(heard.contains("a store that opens nothing"), "{heard}");
+}
+
+/// A route's call is held to the deadline the server holds a call to: a
+/// handler slower than it is answered DeadlineExceeded through the door as
+/// through the RPC, in the same words; one within it is answered.
+#[tokio::test]
+async fn a_routes_call_is_held_to_the_calls_deadline() {
+    use paydirt_server::axum::{http, response::IntoResponse};
+    const PAUSE: &str = "/app.RobotService/Pause";
+    let b = build();
+    let d = portraits::door_serving(b.database(None), || paydirt_server::Serving {
+        deadline_ms: Some(200),
+        ..Default::default()
+    });
+    let call = |ms: i32| {
+        let mut r = http::Request::get("/slow").header(MEMBER.0, MEMBER.1).body(()).unwrap();
+        r.extensions_mut().insert("127.0.0.1:4242".parse::<std::net::SocketAddr>().unwrap());
+        let (parts, _) = r.into_parts();
+        let message = buffa::Message::encode_to_vec(&fleet::proto::app::StreamNumber {
+            value: ms,
+            ..Default::default()
+        });
+        let door = d.door.clone();
+        async move { door.call(&parts, PAUSE, message.into()).await }
+    };
+
+    let called = call(10).await.expect("a call within the deadline is answered");
+    let n = <fleet::proto::app::StreamNumber as buffa::Message>::decode_from_slice(&called.message).unwrap();
+    assert_eq!(n.value, 10);
+
+    let refused = call(1500).await.expect_err("a call past the deadline is not answered");
+    assert_eq!(refused.error.code, ErrorCode::DeadlineExceeded);
+    let res = refused.into_response();
+    let status = res.status();
+    let body = axum_body(res).await;
+    let (code, rpc) = d.rpc(PAUSE, json!({"value": 1500}), &[MEMBER]).await;
+    assert_eq!(code_of(&rpc), "deadline_exceeded", "{rpc}");
+    assert_eq!(status, code);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), serde_json::from_str::<Value>(&rpc).unwrap());
+}
+
+async fn axum_body(res: paydirt_server::axum::response::Response) -> String {
+    let b = paydirt_server::axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+/// The files of `asset_config` as `serve` opens them, on the fixture's
+/// database: connected to as the app's own database is.
+async fn files_in(fixture: &paydirt_test::Fixture, config: &asset::Config) -> Result<Option<Arc<Store>>, String> {
+    config.store_in(Some(paydirt_store::files_connector(&fixture.url()))).await
+}
+
+fn in_database() -> asset::Config {
+    asset::Config {
+        database: true,
+        ..Default::default()
+    }
+}
+
+/// TestAServerWhoseFilesHaveNoTablesDoesNotStart: under `assets.database`
+/// the files' tables are made as the server opens the database, as the app's
+/// own are, after the app's: a database with the app's tables and none of
+/// the files' gets them as it starts. Tables of a layout this build does not
+/// know are refused as it starts, naming them, and the server does not
+/// start; the same database with them made serves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_whose_files_tables_are_not_its_own_does_not_start() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    fixture.store(MODEL, POLICIES).unwrap();
+    assert_eq!(fixture.count("flob_meta"), None, "no table of the files'");
+
+    fixture.execute("CREATE TABLE flob_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO flob_meta (k, v) VALUES ('schema', '0');");
+    let err = files_in(&fixture, &in_database()).await.err().expect("tables of another layout");
+    assert!(err.contains("assets.database"), "{err}");
+    assert!(err.contains("not this build's"), "{err}");
+    assert!(err.contains("flob_"), "{err}");
+
+    fixture.execute("DROP TABLE flob_meta;");
+    let assets = files_in(&fixture, &in_database()).await.unwrap().expect("a store");
+    check_assets(Some(&assets)).unwrap();
+    for table in ["flob_blob", "flob_chunk", "flob_ref", "flob_meta"] {
+        assert!(fixture.count(table).is_some(), "{table} was not made");
+    }
+}
+
+/// TestFilesElsewhereAreAskedNothing: a directory has nothing to make in the
+/// database, which is not connected to; and memory is handed in, with no
+/// database to ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_elsewhere_are_asked_nothing() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    fixture.store(MODEL, POLICIES).unwrap();
+    let dir = std::env::temp_dir().join(format!("files-{}", uuid::Uuid::now_v7()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let url = fixture.url();
+    let connect: flob::SqlConnector = Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        paydirt_store::files_connector(&url)()
+    });
+    let config = asset::Config {
+        dir: Some(dir.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let assets = config.store_in(Some(connect)).await.unwrap().expect("the directory's");
+    check_assets(Some(&assets)).unwrap();
+    let memory = asset::Config::default().on(Arc::new(flob::MemStores::new())).unwrap();
+    check_assets(Some(&memory)).unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "the database was asked");
+    assert_eq!(fixture.count("flob_meta"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// TestTheFilesAreKeptInOnePlace: a directory and the database both is
+/// refused as the server starts, naming both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_files_are_kept_in_one_place() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    let config = asset::Config {
+        dir: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        database: true,
+        ..Default::default()
+    };
+    let err = files_in(&fixture, &config).await.err().expect("both");
+    assert!(err.contains("assets.dir and assets.database"), "{err}");
+    let err = in_database().store().err().expect("no database to keep them in");
+    assert!(err.contains("assets.database"), "{err}");
+}
+
+/// TestAFileInTheDatabaseIsInItsTablesForTheNextProcess: under
+/// `database: true` an upload and the row's claim are rows beside the app's,
+/// and a second process on the same database -- the next start, or another
+/// replica -- serves the file the first was sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_in_the_database_is_in_its_tables_for_the_next_process() {
+    use asset::client::Upload;
+    let mut b = build();
+    assert_eq!(b.fixture.count("flob_meta"), None, "no table before the server opens the database");
+    b.assets = files_in(&b.fixture, &in_database()).await.unwrap().unwrap();
+
+    let content = b"a file kept beside the rows";
+    let c = files_of(&b.listening(None).await, Some("member"));
+    let up = c.upload_bytes(content, Upload::default().name("manual.txt")).await.unwrap();
+    let v = row(b
+        .served()
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-01","manual":up.to_json()})))
+        .await
+        .unwrap()
+        .into_owned());
+    assert_eq!(b.fixture.count("flob_ref"), Some(1), "the upload's, which the claim found where it was");
+    assert_eq!(b.fixture.count("flob_blob"), Some(1), "one copy of the bytes");
+
+    let again = Built {
+        assets: files_in(&b.fixture, &in_database()).await.unwrap().unwrap(),
+        ..b
+    };
+    let c = files_of(&again.listening(None).await, Some("member"));
+    let down = c.download(&Asset::from_json(&v["manual"]).unwrap()).await.unwrap();
+    assert_eq!(down, content);
+}

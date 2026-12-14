@@ -1,8 +1,9 @@
 use paydirt_server::axum::{Router, http::StatusCode, routing::get};
-pub fn http(_: &fleet::transport::Database) -> Router {
+pub fn http(db: &fleet::transport::Database, door: &paydirt_server::webcall::Door) -> Router {
     Router::new()
         .route("/login", get(|| async { "token" }))
         .route("/teapot", get(|| async { StatusCode::IM_A_TEAPOT }))
+        .merge(fleet::portrait::routes(db, door))
 }
 
 pub fn policy(

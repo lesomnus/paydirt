@@ -16,6 +16,9 @@ relations = ["dep:tokio"]
 # authzed/api v1, generated with buffa and connectrpc as the app's own code is.
 relations-spicedb = ["relations", "dep:buffa", "dep:connectrpc", "dep:http"]
 sqlite = ["diesel/sqlite"]
+# The files kept in the app's database connect as the app does
+# (`files_connector`). Native only.
+assets-sql = ["paydirt/assets-sql"]
 
 [dependencies]
 buffa-reflect={version="0.9.2",default-features=false,features=["serde"]}
