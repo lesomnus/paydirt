@@ -28,7 +28,7 @@ use fleet::{
 };
 use futures_util::future::BoxFuture;
 use paydirt_store::{
-    Call, Packet, Scope, ScopeRule, Store,
+    Call, Frame, Packet, Scope, ScopeRule, Store,
     relation::{Action, Checker, Failed, Guard, Lister, Listing, Options, Query, Readable, UNREAD},
 };
 use paydirt_test::relation::Engine;
@@ -3815,6 +3815,15 @@ fn streams(b: &Built, guard: Option<Guard>) -> Streams {
 }
 /// [streams], and a writer of the tenant `other` when one is given.
 fn streams_beside(b: &Built, guard: Option<Guard>, other: Option<[u8; 16]>) -> (Streams, Option<Client>) {
+    streams_of(b, guard, other, None)
+}
+/// [streams_beside], the subscriber's reads narrowed by `sets` when given.
+fn streams_of(
+    b: &Built,
+    guard: Option<Guard>,
+    other: Option<[u8; 16]>,
+    sets: Option<&Arc<Memberships>>,
+) -> (Streams, Option<Client>) {
     let store = fleet::resource::record(b.store()).unwrap();
     let mut principals =
         json!({"member":{"tenant":hex::encode(b.tenant),"actor":hex::encode(b.holder)}});
@@ -3838,10 +3847,13 @@ fn streams_beside(b: &Built, guard: Option<Guard>, other: Option<[u8; 16]>) -> (
             things: ThingServiceClient::new(transport, config),
         }
     });
-    let guarded = match guard {
+    let mut guarded = match guard {
         Some(g) => base.clone().with_relations(g),
         None => base.clone(),
     };
+    if let Some(m) = sets {
+        guarded = m.install(guarded);
+    }
     let (transport, config) = paydirt_test::client(router(guarded.clone(), "relation".into()));
     let config: ClientConfig =
         config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member"));
@@ -4271,4 +4283,262 @@ async fn an_image_with_no_identifier_is_not_sent() {
     let asked = d.take();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].items[0].object, shown);
+}
+
+// payday's `pd.Grouped(of)` (`frame.Sets`): a schema with a set at field 3 --
+// here the Robot's Cell -- has every read narrowed to the sets the app's
+// provider says the caller may see, beside the wall rather than instead of
+// it. The provider is the guide's engine: the Cells it lists the actor may
+// view.
+
+/// An engine's `view` tuples of Cells, and how often it was asked.
+#[derive(Default)]
+struct Memberships {
+    views: Mutex<Vec<([u8; 16], [u8; 16])>>,
+    asked: Mutex<Vec<Vec<u8>>>,
+    failing: AtomicU8,
+}
+impl Memberships {
+    fn grant(&self, cell: [u8; 16], subject: [u8; 16]) {
+        self.views.lock().unwrap().push((cell, subject));
+    }
+    fn revoke(&self, cell: [u8; 16]) {
+        self.views.lock().unwrap().retain(|(c, _)| *c != cell);
+    }
+    /// The actors it was asked about since this was last asked.
+    fn take(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+    /// `db` narrowed by what this lists: Unavailable while failing is 1, and
+    /// an identifier of no row while it is 2.
+    fn install(self: &Arc<Self>, db: Database) -> Database {
+        let m = self.clone();
+        db.with_sets(move |f: &Frame| {
+            let actor = f.actor.clone().unwrap_or_default();
+            m.asked.lock().unwrap().push(actor.clone());
+            let answer = match m.failing.load(Ordering::SeqCst) {
+                1 => Err(ConnectError::unavailable("relationships are unavailable")),
+                2 => Ok(Some(vec![[0; 16]])),
+                _ => Ok(Some(
+                    m.views
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(_, s)| s[..] == actor[..])
+                        .map(|(c, _)| *c)
+                        .collect(),
+                )),
+            };
+            Box::pin(async move { answer })
+        })
+    }
+}
+
+impl Built {
+    /// The app as `token`, its reads narrowed by `m`; `principals` beside
+    /// the member.
+    fn served_sets(&self, m: &Arc<Memberships>, principals: Value, token: &'static str) -> Client {
+        self.served_sets_beside(m, principals, token).0
+    }
+    /// [Built::served_sets], and the member on the same server with no sets.
+    fn served_sets_beside(&self, m: &Arc<Memberships>, principals: Value, token: &'static str) -> (Client, Client) {
+        let mut all =
+            json!({"member":{"tenant":hex::encode(self.tenant),"actor":hex::encode(self.holder)}});
+        for (k, v) in principals.as_object().unwrap() {
+            all[k] = v.clone();
+        }
+        let db = Database::from_store(self.store(), &all.to_string())
+            .unwrap()
+            .allow_general_writes(true);
+        let writer = self.serve_db(db.clone());
+        let (transport, config) = paydirt_test::client(router(m.install(db), "relation".into()));
+        let config: ClientConfig = config.with_default_header(
+            "authorization",
+            http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        (
+            Client {
+                robots: RobotServiceClient::new(transport.clone(), config.clone()),
+                cells: CellServiceClient::new(transport.clone(), config.clone()),
+                holders: HolderServiceClient::new(transport.clone(), config.clone()),
+                readings: ReadingServiceClient::new(transport.clone(), config.clone()),
+                tenants: TenantServiceClient::new(transport.clone(), config.clone()),
+                things: ThingServiceClient::new(transport, config),
+            },
+            writer,
+        )
+    }
+    /// A robot of `tenant` aliased `alias`, in `cell`.
+    fn robot_of_cell(&self, tenant: [u8; 16], cell: [u8; 16], alias: &str) -> [u8; 16] {
+        id_of(
+            &self.under_in(
+                tenant,
+                "app.Robot",
+                "Add",
+                json!({"tenant":key(tenant),"cell":key(cell),"alias":alias}),
+            )["id"],
+        )
+    }
+}
+
+/// TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells: a Robot is read
+/// only in a Cell the engine says the caller may view, by Get and by List
+/// alike, and a tuple naming a Cell in another tenant opens nothing: the set
+/// goes beside the wall, and both are asked. One call is asked about once,
+/// whatever it reads: a Get selecting the Robot's Cell asks once.
+#[tokio::test]
+async fn sets_hide_a_row_outside_the_engines_cells() {
+    let b = build();
+    let other = b.other();
+    let (north, south, far) = (b.cell("north"), b.cell("south"), b.cell_in(other, "far", None));
+    let in_north = b.robot_of_cell(b.tenant, north, "in-north");
+    let in_south = b.robot_of_cell(b.tenant, south, "in-south");
+    let in_far = b.robot_of_cell(other, far, "in-far");
+
+    let m = Arc::new(Memberships::default());
+    m.grant(north, b.holder);
+    m.grant(far, b.holder);
+    let c = b.served_sets(&m, json!({}), "member");
+
+    let get = |id: [u8; 16]| {
+        let c = &c;
+        async move { ask!(c.robots, get, json!({"ref":key(id)})) }
+    };
+    assert_eq!(get(in_north).await.code(), "Ok");
+    assert_eq!(get(in_south).await.code(), "NotFound", "a cell the engine did not list");
+    assert_eq!(get(in_far).await.code(), "NotFound", "a cell the engine listed, in a tenant the wall keeps out");
+
+    let listed = ask!(c.robots, list, json!({}));
+    assert_eq!(aliases(listed.value()), ["in-north"]);
+    m.take();
+
+    let v = ask!(c.robots, get, json!({"ref":key(in_north),"select":{"cell":{"alias":true}}}));
+    assert_eq!(v.value()["cell"]["alias"], "north", "{v:?}");
+    assert_eq!(m.take(), [b.holder.to_vec()], "asked once, of the actor");
+}
+
+/// TestTheSinksScopeIsWhatTheStreamIsNarrowedBy: a resource stream reads with
+/// the sets as every read does: a Robot in a Cell the sets leave out is not
+/// sent, one in a Cell they list is, and the engine allows both. The image
+/// the sets hid is not asked about.
+#[tokio::test]
+async fn the_resource_stream_is_narrowed_by_the_sets() {
+    let b = build();
+    let (north, south) = (b.cell("north"), b.cell("south"));
+    let m = Arc::new(Memberships::default());
+    m.grant(north, b.holder);
+    let d = Engine::new();
+    let (s, _) = streams_of(&b, Some(guard(&d, Options::default())), None, Some(&m));
+    let mut w = subscribe(&s, "").await;
+    for (alias, cell) in [("in-south", south), ("in-north", north)] {
+        let v = ask!(s.writer.robots, add, json!({"tenant":key(b.tenant),"cell":key(cell),"alias":alias}));
+        assert_eq!(v.code(), "Ok", "{v:?}");
+    }
+    let (_, alias, _) = next_image(&mut w).await;
+    assert_eq!(alias, "in-north");
+    silent(&mut w).await;
+    assert_eq!(d.take().len(), 1, "the image the sets hid is not asked about");
+}
+
+/// A stream reads over its whole life, and its sets are asked each time it
+/// reads: a Cell taken from the caller after a Watch opened takes its Robot
+/// with it -- said as gone when it is next written -- and one given back
+/// gives it back.
+#[tokio::test]
+async fn a_stream_asks_its_sets_each_time_it_reads() {
+    let b = build();
+    let north = b.cell("north");
+    let one = b.robot_of_cell(b.tenant, north, "one");
+    let m = Arc::new(Memberships::default());
+    m.grant(north, b.holder);
+    let (c, writer) = b.served_sets_beside(&m, json!({}), "member");
+    let mut s = c
+        .robots
+        .watch(serde_json::from_value(json!({"filters":[{"ref":key(one)}]})).unwrap())
+        .await
+        .unwrap();
+    macro_rules! next {
+        ($s:expr) => {{
+            let v = tokio::time::timeout(Duration::from_secs(10), $s.message())
+                .await
+                .expect("the watch said nothing")
+                .unwrap()
+                .unwrap();
+            serde_json::to_value(v.to_owned_message()).unwrap()
+        }};
+    }
+    let res = next!(s);
+    assert_eq!(res["items"][0]["value"]["alias"], "one");
+
+    m.revoke(north);
+    let v = b.robot(one);
+    let v = ask!(writer.robots, patch, json!({"ref":key(one),"dateUpdated":v["dateUpdated"],"alias":"renamed"}));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+    let res = next!(s);
+    assert_eq!(ids(&res), [one]);
+    assert_eq!(res["items"][0].get("value"), None, "a row the sets leave out is said as one gone");
+
+    m.grant(north, b.holder);
+    let v = b.robot(one);
+    let v = ask!(writer.robots, patch, json!({"ref":key(one),"dateUpdated":v["dateUpdated"],"alias":"back"}));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+    let res = next!(s);
+    assert_eq!(res["items"][0]["value"]["alias"], "back");
+}
+
+/// payday's `frame.NarrowSet`: a represented call that is not delegated sees
+/// the sets both of its parties may, each asked; a credential's own sets
+/// narrow what the provider said, and cannot widen it.
+#[tokio::test]
+async fn sets_are_what_every_party_and_the_credential_allow() {
+    let b = build();
+    let (north, south, east) = (b.cell("north"), b.cell("south"), b.cell("east"));
+    for (cell, alias) in [(north, "in-north"), (south, "in-south"), (east, "in-east")] {
+        b.robot_of_cell(b.tenant, cell, alias);
+    }
+    let caller = id_of(&b.under("app.Holder", "Add", json!({"tenant":key(b.tenant),"alias":"device"}))["id"]);
+    let m = Arc::new(Memberships::default());
+    m.grant(north, b.holder);
+    m.grant(south, b.holder);
+    m.grant(north, caller);
+    m.grant(east, caller);
+    let (t, h) = (hex::encode(b.tenant), hex::encode(b.holder));
+    let principals = json!({
+        "represented":{"tenant":t,"actor":h,"caller":hex::encode(caller),"caller_tenant":t},
+        "narrowed":{"tenant":t,"actor":h,"sets":[hex::encode(south),hex::encode(east)]},
+    });
+    let listed = |token| {
+        let c = b.served_sets(&m, principals.clone(), token);
+        async move { aliases(ask!(c.robots, list, json!({})).value()) }
+    };
+
+    assert_eq!(listed("represented").await, ["in-north"]);
+    let mut asked = m.take();
+    asked.sort();
+    let mut both = vec![b.holder.to_vec(), caller.to_vec()];
+    both.sort();
+    assert_eq!(asked, both, "each party asked once");
+
+    assert_eq!(listed("narrowed").await, ["in-south"], "the credential narrows, and does not widen");
+    assert_eq!(m.take(), [b.holder.to_vec()]);
+}
+
+/// Sets that cannot be said fail the call, never read as no sets: the
+/// provider's error is the call's, and an identifier of no row Internal.
+#[tokio::test]
+async fn sets_that_cannot_be_said_fail_the_call() {
+    let b = build();
+    let north = b.cell("north");
+    let one = b.robot_of_cell(b.tenant, north, "one");
+    let m = Arc::new(Memberships::default());
+    m.grant(north, b.holder);
+    let c = b.served_sets(&m, json!({}), "member");
+    assert_eq!(ask!(c.robots, get, json!({"ref":key(one)})).code(), "Ok");
+    m.failing.store(1, Ordering::SeqCst);
+    for v in [ask!(c.robots, get, json!({"ref":key(one)})), ask!(c.robots, list, json!({}))] {
+        assert_eq!((v.code(), v.message()), ("Unavailable", "relationships are unavailable"));
+    }
+    m.failing.store(2, Ordering::SeqCst);
+    let v = ask!(c.robots, list, json!({}));
+    assert_eq!((v.code(), v.message()), ("Internal", "sets returned an invalid identifier"));
 }

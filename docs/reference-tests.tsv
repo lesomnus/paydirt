@@ -391,18 +391,18 @@ relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified
 relation_records_test.go	290	TestARefusedRobotsRecordsAreNotHiddenByTheRelations	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	392	TestTheRecordReadsAreAnAuditorsRole	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	456	TestAHistoryIsAnsweredToWhoeverMayReadItsSubject	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	verified	connect/sqlite	tests/fleet/relation.rs#L3940	-	the app's stream records an update's previous image, so the allowed Robot's update is two Checks
-relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	verified	connect/sqlite	tests/fleet/relation.rs#L3979	-	
-relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	verified	connect/sqlite	tests/fleet/relation.rs#L4010	-	
-relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	verified	connect/sqlite	tests/fleet/relation.rs#L4047	-	
-relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	deferred			133	a set provider that answers field 3's sets from the engine is #133's next part
-relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	verified	connect/sqlite	tests/fleet/relation.rs#L4087	-	Paydirt's resource filter has no expression that fails on an image; the refused image is one the filter matches, and is not sent
-relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L4138	-	
-relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4190	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
-relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4215	-	
-relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3940	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
+relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	verified	connect/sqlite	tests/fleet/relation.rs#L3952	-	the app's stream records an update's previous image, so the allowed Robot's update is two Checks
+relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	verified	connect/sqlite	tests/fleet/relation.rs#L3991	-	
+relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	verified	connect/sqlite	tests/fleet/relation.rs#L4022	-	
+relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	verified	connect/sqlite	tests/fleet/relation.rs#L4059	-	
+relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	verified	connect/sqlite	tests/fleet/relation.rs#L4425	-	
+relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	verified	connect/sqlite	tests/fleet/relation.rs#L4099	-	Paydirt's resource filter has no expression that fails on an image; the refused image is one the filter matches, and is not sent
+relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L4150	-	
+relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4202	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
+relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4227	-	
+relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3952	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
 relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	a stream to a caller with no credential needs a public read of a decided entity, which no fleet app serves yet
-relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4258	-	
+relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4270	-	
 relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3077	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
 relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3196	-	nothing recorded is held as no write reaching the store
 relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3274	-	
@@ -417,7 +417,7 @@ relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	not-a
 relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3748	-	
 relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
 relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	not-applicable			-	pins the Go generator: a request field and a name-table edge agree by name; Paydirt reads both from one model
-relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	verified	connect/sqlite	tests/fleet/relation.rs#L4390	-	the provider is asked once a call, payday's remembered shape: a call's queries do not ask it again
 relationships_guide_test.go	322	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRemainNull	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	52	TestDirectMethodRefusesRepresentationAtTransportAndInsideTheProcess	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
