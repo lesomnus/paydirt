@@ -45,8 +45,8 @@ asset_test.go	397	TestAnAddManyRefusalSaysWhichItemAndWhichField	verified	connec
 asset_test.go	429	TestAFileIsTheTenantsOfItsRowHoweverFarAway	verified	connect/sqlite	tests/fleet/assets.rs#L656	-	
 asset_test.go	519	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests/fleet/assets.rs#L753	-	
 asset_test.go	546	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
-assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	tracked			135	
-assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	tracked			135	
+assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L1558	-	this server makes the files' tables as it opens the database, as it makes its own (no `db.migrate`): a database with the app's tables gets them, and tables of a layout it does not know stop it
+assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	verified	connect/sqlite	tests/fleet/assets.rs#L1581	-	
 assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	89	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	144	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
@@ -120,8 +120,8 @@ files_test.go	339	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/
 files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L78	-	
 files_test.go	394	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-	
 files_test.go	426	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-	
-files_test.go	448	TestTheFilesAreKeptInOnePlace	tracked			135	
-files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135	
+files_test.go	448	TestTheFilesAreKeptInOnePlace	verified	connect/sqlite	tests/fleet/assets.rs#L1608	-	
+files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	verified	connect/sqlite	tests/fleet/assets.rs#L1626	-	
 files_test.go	503	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	

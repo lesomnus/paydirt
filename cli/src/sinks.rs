@@ -654,7 +654,7 @@ pub fn generate(work: &Path) -> Result<()> {
         format!(
             "if store.is_some() {{ return Ok(()) }} Err({:?}.into())",
             format!(
-                "gate: {} {what} the gate claims as a write sets it, and it was given no store to claim in: name a directory in `assets.dir`, or hand the store in with `Database::with_assets`",
+                "gate: {} {what} the gate claims as a write sets it, and it was given no store to claim in: name a directory in `assets.dir`, keep them in the app's database with `assets.database: true`, or hand the store in with `Database::with_assets`",
                 claims.join(", ")
             )
         )
