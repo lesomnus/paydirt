@@ -1418,3 +1418,119 @@ async fn a_represented_call_claims_where_both_parties_see() {
     let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
     assert_eq!(status, 200, "{body}");
 }
+
+impl Built {
+    /// A server of the app on a port of its own, its calls and its files at
+    /// one address, as `serve` runs it; the address.
+    async fn listening(&self, tenants: Option<Vec<[u8; 16]>>) -> String {
+        let (routes, files) = fleet::serve(self.database(tenants), "assets".into());
+        let files = fleet::storage::asset_routes(files.expect("a deployment with a store serves its files"));
+        let host = paydirt_server::Host::bind_with_routes(
+            "127.0.0.1:0".parse().unwrap(),
+            Default::default(),
+            "assets",
+            routes,
+            files,
+        )
+        .await
+        .unwrap();
+        let addr = host.local_addr().unwrap();
+        tokio::spawn(paydirt::spin::Workers::default().run(
+            paydirt::spin::Lease::Local,
+            std::future::pending(),
+            move |stop| async move { host.serve(stop).await.map_err(|e| e.to_string()) },
+        ));
+        format!("http://{addr}")
+    }
+}
+
+/// The file client of the server at `base`, as `token`, or as nobody.
+fn files_of(base: &str, token: Option<&str>) -> asset::client::Client {
+    let c = asset::client::Client::new(base).unwrap();
+    match token {
+        Some(t) => c.with_header("authorization", &format!("Bearer {t}")).unwrap(),
+        None => c,
+    }
+}
+
+/// TestTheGoClientGoesUpAndComesDown, of the Rust client: uploaded by the
+/// client, written on a row by a call, read back, and downloaded by the
+/// client the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_client_goes_up_and_comes_down() {
+    use asset::client::Upload;
+    let b = build();
+    let base = b.listening(None).await;
+    let c = files_of(&base, Some("member"));
+    let content = b"how to keep a robot, from Rust";
+
+    let up = c
+        .upload_bytes(content, Upload::default().name("manual.txt").media_type("text/plain"))
+        .await
+        .unwrap();
+    let s = b.served();
+    let v = row(s
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-01","manual":up.to_json()})))
+        .await
+        .unwrap()
+        .into_owned());
+    let got = row(s
+        .robots
+        .get(request(json!({"ref":{"id":v["id"]}})))
+        .await
+        .unwrap()
+        .into_owned());
+    assert_eq!(got["manual"]["name"], "manual.txt");
+    assert_eq!(got["manual"]["mediaType"], "text/plain");
+    let digest = up.reference().unwrap().digest.clone();
+    assert_eq!(got["manual"]["ref"]["url"], b.assets.url(&b.tenant, &digest));
+
+    let down = c.download(&Asset::from_json(&got["manual"]).unwrap()).await.unwrap();
+    assert_eq!(down, content);
+}
+
+/// TestTheGoClientIsRefusedByCode, of the Rust client: each refusal is an
+/// error of the code the server refused with -- no credential, too large, a
+/// file not there -- and the write the upload was for is refused at its
+/// field.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_client_is_refused_by_code() {
+    use asset::client::Upload;
+    let b = build_with(
+        Arc::new(flob::MemStores::new()),
+        asset::Config {
+            max_upload_size: 8,
+            ..Default::default()
+        },
+    );
+    let base = b.listening(None).await;
+    let c = files_of(&base, Some("member"));
+
+    // no credential
+    let err = files_of(&base, None).upload_bytes(b"x", Upload::default()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated, "{err}");
+    // too large
+    let err = c.upload_bytes(b"nine byte", Upload::default()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::ResourceExhausted, "{err}");
+    // a file not there
+    let never = flob::Digest::from_bytes(b"never").into_string();
+    let a = Asset::from_json(&json!({"ref":{"url":b.assets.url(&b.tenant, &never)}})).unwrap();
+    let err = c.download(&a).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err}");
+    // a name that is not one, at the write
+    let up = c.upload_bytes(b"x", Upload::default().name("a/b")).await.unwrap();
+    let err = b
+        .served()
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-01","manual":up.to_json()})))
+        .await
+        .err()
+        .expect("a name that is not one");
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
+    assert_eq!(violated(&err), vec!["manual.name"]);
+    assert_eq!(
+        asset::client::violations(&err).into_iter().map(|(f, _)| f).collect::<Vec<_>>(),
+        vec!["manual.name"]
+    );
+}

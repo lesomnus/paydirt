@@ -47,13 +47,13 @@ asset_test.go	519	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests
 asset_test.go	546	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
 assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	tracked			135	
 assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	tracked			135	
-assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	tracked			135	
-assetclient_test.go	89	TestTheGoClientIsRefusedByCode	tracked			135	
-assetclient_test.go	144	TestACommandUploadsAFileItNames	tracked			135	
-assetclient_test.go	192	TestACommandWithNoClientSendsTheFileInTheCall	tracked			135	
-assetclient_test.go	229	TestACommandRefusesAFileItCannotReadBeforeAnyCall	tracked			135	
-assetclient_test.go	267	TestAStrictRequestNamesNoFile	tracked			135	
-assetclient_test.go	298	TestACommandUploadsForTheTenantItIsTold	tracked			135	
+assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
+assetclient_test.go	89	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
+assetclient_test.go	144	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
+assetclient_test.go	192	TestACommandWithNoClientSendsTheFileInTheCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L319	-	
+assetclient_test.go	229	TestACommandRefusesAFileItCannotReadBeforeAnyCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L356	-	a command takes one request document; the second of two files is the second item of an AddMany
+assetclient_test.go	267	TestAStrictRequestNamesNoFile	verified	connect/sqlite	tests/fleet/operator-types.rs#L386	-	
+assetclient_test.go	298	TestACommandUploadsForTheTenantItIsTold	verified	connect/sqlite	tests/fleet/operator-types.rs#L404	-	
 assetkeep_test.go	85	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
 assetkeep_test.go	104	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
 assetkeep_test.go	124	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	

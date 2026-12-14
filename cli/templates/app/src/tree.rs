@@ -311,7 +311,7 @@ impl Tree {
                 Command::Rpc { rpc, .. } => match rpc.as_str() {
                     "List" => flags.extend(["--next", "--order", "--reverse", "--size"]),
                     "Watch" => flags.push("--retry"),
-                    _ => {}
+                    _ => flags.push("--files-for"),
                 },
                 Command::Search => flags.extend([
                     "--field", "--label-key", "--limit", "--match", "--type", "-f", "-n", "-t",

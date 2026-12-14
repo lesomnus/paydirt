@@ -116,19 +116,324 @@ mod operator_tree_tests {
             &policies,
             &tree,
             connect,
+            || Ok(None),
         )
         .await
         .unwrap();
         assert_eq!(opened.get(), 0);
-        run_tree(&["local".into()], &policies, &tree, connect)
+        run_tree(&["local".into()], &policies, &tree, connect, || Ok(None))
             .await
             .unwrap();
         assert_eq!((opened.get(), closed.get()), (1, 1));
         let e = run_tree::<()>(&["local".into()], &policies, &tree, || {
             Err("server.addr names nothing".into())
-        })
+        }, || Ok(None))
         .await
         .unwrap_err();
         assert_eq!(e.to_string(), "server.addr names nothing");
+    }
+}
+
+/// payday's `assetclient_test.go`, of the command line: `"@path"` where a
+/// `payday.Asset` is expected is that file, against the app as it is served
+/// -- its calls and its files at one address, through the app's chain.
+#[cfg(test)]
+mod operator_file_tests {
+    use super::*;
+    use crate::tree::Tree;
+    use fleet::transport::{Database, MODEL};
+    use paydirt::asset::{self, client::Client};
+    use paydirt_store::{Call, Scope};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Served {
+        fixture: paydirt_test::Fixture,
+        tenant: [u8; 16],
+        other: [u8; 16],
+        holder: [u8; 16],
+        assets: Arc<asset::Store>,
+        base: String,
+        /// The requests the file route was sent.
+        uploads: Arc<AtomicUsize>,
+    }
+
+    /// The app served with `tenants` as what every caller sees (none: the
+    /// caller's own), its files in memory; `acme` with a holder, and `other`.
+    async fn served(tenants: bool) -> Served {
+        let fixture = paydirt_test::Fixture::new().unwrap();
+        let (tenant, other) = (paydirt_test::id(1, 400), paydirt_test::id(1, 401));
+        let holder = paydirt_test::id(2, 402);
+        let assets = asset::Config::default()
+            .on(Arc::new(asset::flob::MemStores::new()))
+            .unwrap();
+        fixture
+            .store(MODEL, POLICIES)
+            .unwrap()
+            .seed(vec![
+                ("app.Tenant".into(), json!({"id":STANDARD.encode(tenant),"alias":"acme"})),
+                ("app.Tenant".into(), json!({"id":STANDARD.encode(other),"alias":"other"})),
+                ("app.Holder".into(), json!({"id":STANDARD.encode(holder),"tenant":{"id":STANDARD.encode(tenant)},"alias":"admin"})),
+            ])
+            .unwrap();
+        let mut db = Database::from_store(
+            fixture.store(MODEL, POLICIES).unwrap(),
+            &json!({"member":hex::encode(tenant)}).to_string(),
+        )
+        .unwrap()
+        .allow_general_writes(true)
+        .with_assets(Some(assets.clone()));
+        if tenants {
+            db = db.with_tenant_policy(move |_, _| Ok(Some(vec![tenant, other])));
+        }
+        let (routes, files) = fleet::serve(db, "files".into());
+        let uploads = Arc::new(AtomicUsize::new(0));
+        let counted = uploads.clone();
+        let files = fleet::storage::asset_routes(files.unwrap()).layer(
+            paydirt_server::axum::middleware::from_fn(move |r: paydirt_server::axum::extract::Request, next: paydirt_server::axum::middleware::Next| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                next.run(r)
+            }),
+        );
+        let host = paydirt_server::Host::bind_with_routes(
+            "127.0.0.1:0".parse().unwrap(),
+            Default::default(),
+            "files",
+            routes,
+            files,
+        )
+        .await
+        .unwrap();
+        let base = format!("http://{}", host.local_addr().unwrap());
+        tokio::spawn(paydirt::spin::Workers::default().run(
+            paydirt::spin::Lease::Local,
+            std::future::pending(),
+            move |stop| async move { host.serve(stop).await.map_err(|e| e.to_string()) },
+        ));
+        Served { fixture, tenant, other, holder, assets, base, uploads }
+    }
+
+    impl Served {
+        /// The command line `args` against the server as the member, its
+        /// files uploaded by a client of the server's address or, with
+        /// `client` false, sent inside the call; and how often it connected.
+        async fn run(&self, args: &[&str], client: bool) -> (Result<()>, usize) {
+            let policies: paydirt_store::Policies = serde_json::from_str(POLICIES).unwrap();
+            let tree = Tree::new(&policies).unwrap();
+            let args: Vec<String> = args.iter().map(|v| v.to_string()).collect();
+            let connected = std::cell::Cell::new(0);
+            let base = self.base.clone();
+            let r = run_tree(
+                &args,
+                &policies,
+                &tree,
+                || {
+                    connected.set(connected.get() + 1);
+                    let (c, v) = rpc_client(&base, Some("member"))?;
+                    Ok((c, v, ()))
+                },
+                || {
+                    Ok(client.then(|| {
+                        Client::new(&self.base)
+                            .unwrap()
+                            .with_header("authorization", "Bearer member")
+                            .unwrap()
+                    }))
+                },
+            )
+            .await;
+            (r, connected.get())
+        }
+
+        /// The robot `alias` of `tenant`, read below the wall, if there is one.
+        fn robot(&self, tenant: [u8; 16], alias: &str) -> Option<Value> {
+            self.fixture
+                .store(MODEL, POLICIES)
+                .unwrap()
+                .call(
+                    &Scope::Internal,
+                    Call {
+                        entity: "app.Robot".into(),
+                        method: "Get".into(),
+                        request: json!({"ref":{"slug":{"tenant":{"id":STANDARD.encode(tenant)},"alias":alias}}}),
+                    },
+                )
+                .ok()
+        }
+    }
+
+    /// A file of `content` named `name`, in a directory of the test's.
+    fn written(name: &str, content: &[u8]) -> String {
+        let dir = std::env::temp_dir().join(format!("files-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, content).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    fn digest(content: &[u8]) -> String {
+        asset::flob::Digest::from_bytes(content).into_string()
+    }
+
+    fn connect_error(e: &Box<dyn std::error::Error>) -> &connectrpc::ConnectError {
+        e.downcast_ref::<connectrpc::ConnectError>()
+            .unwrap_or_else(|| panic!("not a refusal of the server: {e}"))
+    }
+
+    /// TestACommandUploadsAFileItNames: `"@path"` is that file, asked about
+    /// and sent over HTTP before the call, and written as the `ref` the
+    /// upload answered, with the file's name and the type its extension says;
+    /// an extension nobody knows says no type at all.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_uploads_a_file_it_names() {
+        let s = served(false).await;
+        let content = b"%PDF-1.7 how to keep a robot";
+        let p = written("manual.pdf", content);
+        let (r, _) = s
+            .run(&["robot", "add", "-o", "json", "@acme/arm-01", &format!(r#"{{"manual": "@{p}"}}"#)], true)
+            .await;
+        r.unwrap();
+        assert_eq!(s.uploads.load(Ordering::SeqCst), 2, "the file was not asked about and sent over HTTP");
+        let v = s.robot(s.tenant, "arm-01").expect("the row");
+        assert_eq!(v["manual"]["ref"]["digest"], digest(content));
+        assert_eq!(v["manual"]["name"], "manual.pdf");
+        assert_eq!(v["manual"]["mediaType"], "application/pdf");
+        assert_eq!(v["manual"]["ref"]["url"], s.assets.url(&s.tenant, &digest(content)));
+
+        let other = b"revised";
+        let q = written("manual.rev7", other);
+        let (r, _) = s
+            .run(&["robot", "patch", "@acme/arm-01", &format!(r#"{{"manual": "@{q}", "date_updated_force": true}}"#)], true)
+            .await;
+        r.unwrap();
+        let v = s.robot(s.tenant, "arm-01").unwrap();
+        assert_eq!(v["manual"]["ref"]["digest"], digest(other));
+        assert_eq!(v["manual"]["name"], "manual.rev7");
+        assert!(v["manual"].get("mediaType").is_none_or(|t| t == ""), "{v}");
+    }
+
+    /// TestACommandWithNoClientSendsTheFileInTheCall: with no client the
+    /// file's bytes are written inside the call and kept as an upload is; one
+    /// larger than the server takes there is refused by the server, saying
+    /// what the command was missing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_with_no_client_sends_the_file_in_the_call() {
+        use futures_util::io::AsyncReadExt;
+        let s = served(false).await;
+        let content = b"small enough for the call";
+        let p = written("note.txt", content);
+        let (r, _) = s.run(&["robot", "add", "@acme/arm-01", &format!(r#"{{"manual": "@{p}"}}"#)], false).await;
+        r.unwrap();
+        assert_eq!(s.uploads.load(Ordering::SeqCst), 0);
+        let v = s.robot(s.tenant, "arm-01").unwrap();
+        assert_eq!(v["manual"]["name"], "note.txt");
+        assert_eq!(v["manual"]["mediaType"], "text/plain");
+        let (mut f, _, _) = s
+            .assets
+            .open(&s.tenant, v["manual"]["ref"]["digest"].as_str().unwrap())
+            .await
+            .unwrap();
+        let mut kept = Vec::new();
+        f.read_to_end(&mut kept).await.unwrap();
+        assert_eq!(kept, content);
+
+        let large = written("large.bin", &vec![7; 70 << 10]);
+        let (r, _) = s.run(&["robot", "add", "@acme/arm-02", &format!(r#"{{"manual": "@{large}"}}"#)], false).await;
+        let e = r.unwrap_err();
+        let c = connect_error(&e);
+        assert_eq!(c.code, connectrpc::ErrorCode::InvalidArgument, "{e}");
+        let fields: Vec<String> = asset::client::violations(c).into_iter().map(|(f, _)| f).collect();
+        assert_eq!(fields, vec!["manual.embedded"]);
+        assert!(e.to_string().contains(&large), "{e}");
+        assert!(e.to_string().contains("server's HTTP address"), "{e}");
+    }
+
+    /// TestACommandRefusesAFileItCannotReadBeforeAnyCall: a file not there,
+    /// or a directory, is the command line's mistake, said before anything is
+    /// uploaded or connected -- even with another file before it that could
+    /// be sent (here two items of one AddMany: a command takes one request
+    /// document, where payday's takes several).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_refuses_a_file_it_cannot_read_before_any_call() {
+        let s = served(false).await;
+        let there = written("there.txt", b"there");
+        let missing = std::env::temp_dir().join(format!("missing-{}.pdf", uuid::Uuid::now_v7()));
+        let missing = missing.to_string_lossy().into_owned();
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let tenant = STANDARD.encode(s.tenant);
+        for (what, args, at) in [
+            ("missing", vec!["robot".to_owned(), "add".into(), "@acme/arm-01".into(), format!(r#"{{"manual": "@{missing}"}}"#)], "REQ: manual:"),
+            ("directory", vec!["robot".into(), "add".into(), "@acme/arm-01".into(), format!(r#"{{"manual": "@{dir}"}}"#)], "REQ: manual:"),
+            (
+                "the second of two",
+                vec!["robot".into(), "addmany".into(), format!(
+                    r#"{{"items":[{{"tenant":{{"id":"{tenant}"}},"alias":"arm-01","manual":"@{there}"}},{{"tenant":{{"id":"{tenant}"}},"alias":"arm-02","manual":"@{missing}"}}]}}"#
+                )],
+                "REQ: items.1.manual:",
+            ),
+        ] {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let (r, connected) = s.run(&args, true).await;
+            let e = r.expect_err(what);
+            assert!(e.to_string().contains(at), "{what}: {e}");
+            assert_eq!(connected, 0, "{what}: connected");
+            assert_eq!(s.uploads.load(Ordering::SeqCst), 0, "{what}: a file was uploaded");
+        }
+    }
+
+    /// TestAStrictRequestNamesNoFile: `--in protojson` reads no `"@path"`,
+    /// as it reads no reference: a string is not a `payday.Asset` there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_request_names_no_file() {
+        let s = served(false).await;
+        let p = written("note.txt", b"x");
+        let (r, _) = s
+            .run(&["robot", "add", "--in", "protojson", "@acme/arm-01", &format!(r#"{{"manual": "@{p}"}}"#)], true)
+            .await;
+        let e = r.unwrap_err();
+        assert!(e.to_string().contains("REQ:"), "{e}");
+        assert!(s.robot(s.tenant, "arm-01").is_none());
+        assert_eq!(s.uploads.load(Ordering::SeqCst), 0);
+    }
+
+    /// TestACommandUploadsForTheTenantItIsTold: a caller who sees two tenants
+    /// attaches a file to a row of the one that is not their own. Without
+    /// --files-for the file goes to their own tenant's namespace, and the row
+    /// takes it from there; with it, to the row's. An identifier of something
+    /// else is the command line's mistake.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_uploads_for_the_tenant_it_is_told() {
+        let s = served(true).await;
+        let content = b"a manual for the other tenant's arm";
+        let p = written("manual.pdf", content);
+        let req = format!(r#"{{"manual": "@{p}"}}"#);
+        let other = paydirt::format_id(&s.other).unwrap();
+
+        let (r, _) = s.run(&["robot", "add", "@other/arm-01", &req], true).await;
+        r.unwrap();
+        let (r, _) = s.run(&["robot", "add", "--files-for", &other, "@other/arm-03", &req], true).await;
+        r.unwrap();
+        for alias in ["arm-01", "arm-03"] {
+            let v = s.robot(s.other, alias).expect(alias);
+            assert_eq!(v["manual"]["ref"]["digest"], digest(content));
+            assert_eq!(v["manual"]["ref"]["url"], s.assets.url(&s.other, &digest(content)));
+        }
+        // Where each went: without the flag to the caller's own tenant, with
+        // it to the row's alone (a file of its own, so that the first does
+        // not answer for it).
+        assert!(s.assets.open(&s.tenant, &digest(content)).await.is_ok());
+        let only = b"only the other tenant's";
+        let q = written("manual.pdf", only);
+        let (r, _) = s
+            .run(&["robot", "add", "--files-for", &other, "@other/arm-04", &format!(r#"{{"manual": "@{q}"}}"#)], true)
+            .await;
+        r.unwrap();
+        assert!(s.assets.open(&s.other, &digest(only)).await.is_ok());
+        assert!(s.assets.open(&s.tenant, &digest(only)).await.is_err(), "the file went to the caller's own tenant");
+
+        let holder = paydirt::format_id(&s.holder).unwrap();
+        let (r, connected) = s.run(&["robot", "add", "--files-for", &holder, "@other/arm-02", &req], true).await;
+        let e = r.unwrap_err();
+        assert!(e.to_string().contains("--files-for"), "{e}");
+        assert_eq!(connected, 0);
     }
 }

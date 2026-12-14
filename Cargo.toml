@@ -18,6 +18,9 @@ search-opensearch = ["dep:reqwest", "dep:tokio"]
 # flob's S3 store, which an app hands in (`Database::with_assets`). Its TLS is
 # rustls on ring, beside the server's aws-lc-rs: each names its provider.
 assets-s3 = ["flob/s3"]
+# The files of a server from Rust (`asset::client`, payday's `assetclient`):
+# what an operator's command line uploads a file it names with.
+asset-client = ["dep:reqwest", "reqwest/stream", "dep:tokio", "tokio/fs", "tokio/io-util"]
 
 [dependencies]
 futures-util = { version = "0.3", features = ["io"] }
