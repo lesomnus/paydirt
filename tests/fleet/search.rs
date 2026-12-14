@@ -2345,3 +2345,106 @@ async fn search_drops_a_candidate_the_relations_refuse_when_it_is_read() {
     let checked = rels.queries().iter().any(|q| q.items.iter().any(|v| v.object == refused));
     assert!(checked, "the refused row was never asked about; the test is not about that");
 }
+
+/// The identifier of each row a search answered, in its order.
+fn hit_ids(res: &SearchResponse) -> Vec<Vec<u8>> {
+    res.hits
+        .iter()
+        .map(|h| {
+            let any = h.value.as_option().unwrap();
+            let bytes = &any.value[..];
+            match any.type_url.rsplit('/').next().unwrap() {
+                "app.Robot" => Robot::decode_from_slice(bytes).unwrap().id,
+                "shared.Thing" => Thing::decode_from_slice(bytes).unwrap().id,
+                "app.Tenant" => Tenant::decode_from_slice(bytes).unwrap().id,
+                "app.Reading" => Reading::decode_from_slice(bytes).unwrap().id,
+                other => panic!("a hit of {other}"),
+            }
+        })
+        .collect()
+}
+
+/// A row of `entity`, of the fleet's own fixtures; none for a type it has no
+/// fixture of.
+fn row_of(k: &Kept, entity: &str) -> Option<[u8; 16]> {
+    Some(match entity {
+        "app.Robot" => k.robot("walked-robot", "Walker"),
+        "app.Tenant" => k.tenant,
+        "shared.Thing" => k.thing("walked-thing"),
+        "app.Reading" => {
+            let robot = k.robot("walked-reader", "");
+            k.add("app.Reading", json!({"robot":{"id":STANDARD.encode(robot)},"celsius":21.5}))
+        }
+        _ => return None,
+    })
+}
+
+/// payday's TestSearchAsksAboutEverySearchableType, the coverage walk's for
+/// Search: for every type that declares a search, a row of it -- from the
+/// fleet's own fixtures -- is found through a Guard that allows everything,
+/// and not through one that refuses everything, which is asked; on both
+/// paths. With no engine, a type with no List is said rather than read.
+#[tokio::test]
+async fn search_asks_about_every_searchable_type() {
+    let table = Names::parse(SEARCH_TABLE.expect("the fleet declares a search")).unwrap();
+    let types: Vec<_> = table.types().cloned().collect();
+    assert!(!types.is_empty());
+    for n in &types {
+        for engine in [false, true] {
+            let k = kept();
+            let rels = k.guarded();
+            let id = row_of(&k, &n.entity)
+                .unwrap_or_else(|| panic!("no fixture of {}: write one in row_of", n.entity));
+            let row = k
+                .store()
+                .call(
+                    &Scope::Internal,
+                    Call {
+                        entity: n.entity.clone(),
+                        method: "Get".into(),
+                        request: json!({"ref":{"id":STANDARD.encode(id)}}),
+                    },
+                )
+                .unwrap();
+            let lines = n.lines(&row).unwrap();
+            let line = lines.first().unwrap_or_else(|| panic!("{}: a row with no line", n.entity));
+            let field = n
+                .fields
+                .iter()
+                .find(|f| f.number == line.field)
+                .map(|f| f.name.clone())
+                .unwrap_or_default();
+            let mut q = json!({"query":line.text,"types":[n.entity],"fields":[field],"match":EXACT});
+            if !line.key.is_empty() {
+                q["labelKeys"] = json!([line.key]);
+            }
+            for refuse in [false, true] {
+                let what = format!("{} engine={engine} refuse={refuse}", n.entity);
+                rels.allow().reset();
+                if refuse {
+                    rels.refuse_all();
+                }
+                let s = if engine {
+                    k.drain().await;
+                    k.served(SearchLimits::default())
+                } else {
+                    k.serve(k.store(), None)
+                };
+                let res = search(&s, q.clone()).await.unwrap();
+                let found = hit_ids(&res).iter().any(|v| v[..] == id[..]);
+                if !engine && n.list.is_empty() {
+                    assert!(!found, "{what}");
+                    assert_eq!(reasons(&res), [(n.entity.clone(), "REASON_NO_LIST".to_owned())], "{what}");
+                } else if refuse {
+                    assert!(!found, "{what}: a row the relations refuse is found");
+                    assert!(
+                        !rels.queries().is_empty() || !rels.listings().is_empty(),
+                        "{what}: nothing was asked of the relations"
+                    );
+                } else {
+                    assert!(found, "{what}: a row the relations allow is not found: {:?}", names(&res));
+                }
+            }
+        }
+    }
+}

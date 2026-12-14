@@ -1843,6 +1843,14 @@ async fn begun(db: &Database) -> (connectrpc::RequestContext, transport::Guard) 
 }
 /// [begun], as the principal of `token`.
 async fn begun_as(db: &Database, token: &str) -> (connectrpc::RequestContext, transport::Guard) {
+    begun_for(db, token, "Move").await
+}
+/// [begun_as], the transaction of an RPC `method` of app.Robot's.
+async fn begun_for(
+    db: &Database,
+    token: &str,
+    method: &str,
+) -> (connectrpc::RequestContext, transport::Guard) {
     let mut headers = http::HeaderMap::new();
     headers.insert(
         "authorization",
@@ -1850,7 +1858,7 @@ async fn begun_as(db: &Database, token: &str) -> (connectrpc::RequestContext, tr
     );
     let ctx = connectrpc::RequestContext::new(headers);
     let mut ctx = db
-        .authorize(ctx, "app.Robot", "Move", false, true, false)
+        .authorize(ctx, "app.Robot", method, false, true, false)
         .await
         .unwrap();
     let tx = db
@@ -5415,4 +5423,152 @@ async fn a_carried_rows_question_holds_the_store_no_longer_than_the_guards_timeo
     assert!(started.elapsed() < bound * 4, "held {:?}", started.elapsed());
     let held = waiting.await.unwrap();
     assert_eq!(held.code(), "DeadlineExceeded", "{held:?}");
+}
+
+/// What the engine was asked, as the call that wrote asked it: each check's
+/// outer method, operation and items.
+fn checks_of(qs: &[Query]) -> Vec<String> {
+    qs.iter().map(|q| format!("{} {} {:?}", q.method, q.by, q.items)).collect()
+}
+
+/// TestTheGateAsksTheRelationsNothingAboutAStep: the gate reads a row a
+/// write's own name goes through with the caller's scope alone. With a Guard
+/// that decides the write's entity, the step's, both or neither, a Patch and
+/// an Apply by a name ask the engine what they ask with no gate in front --
+/// the same RPC made in a transaction of its own -- through the
+/// caller's tenant by key and by alias, through another tenant by key, with
+/// and without the name; and nothing is ever asked under the step's own Get.
+/// A tenant the caller cannot see, by its alias, is no tenant at all, and the
+/// engine is asked no more about it than with no gate in front.
+#[tokio::test]
+async fn the_gate_asks_the_relations_nothing_about_a_step() {
+    let b = build();
+    let other = b.other();
+    b.sow(other, 1, "x");
+    b.robot_in("arm", None);
+    let patch = |r: &Value| json!({"ref":r,"dateUpdatedForce":true});
+    let apply = |r: &Value| {
+        json!({"ref":r,"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"k"}}}]}}})
+    };
+    let alike = [
+        ("through the caller's tenant by key", slug(key(b.tenant), "arm")),
+        ("through the caller's tenant by alias", slug(acme(), "arm")),
+        ("a name nobody has in the caller's tenant", slug(key(b.tenant), "nobody")),
+        ("through another tenant that has it", slug(key(other), "xa")),
+        ("through another tenant without it", slug(key(other), "nobody")),
+    ];
+    let hidden = [
+        ("through another tenant by alias", slug(json!({"alias":"other"}), "xa")),
+        ("through a tenant alias nobody has", slug(json!({"alias":"nowhere"}), "xa")),
+        ("through a tenant there is none of", slug(key(paydirt::mint(1)), "xa")),
+    ];
+    let step = "/app.TenantService/Get";
+    for entities in [
+        vec!["app.Robot"],
+        vec!["app.Tenant"],
+        vec!["app.Robot", "app.Tenant"],
+        vec!["app.Cell"],
+        vec!["*.*"],
+    ] {
+        let d = Engine::new();
+        let o = || Options {
+            entities: entities.iter().map(|v| v.to_string()).collect(),
+            ..Default::default()
+        };
+        let sink = b.database(b.store(), Some(guard(&d, o())));
+        let gated = b.guarded(&d, o());
+        for verb in ["Patch", "Apply"] {
+            let request = |r: &Value| if verb == "Patch" { patch(r) } else { apply(r) };
+            for (what, r) in alike.iter().chain(&hidden) {
+                let name = format!("{entities:?} {verb} {what}");
+                d.take();
+                let (ctx, tx) = begun_for(&sink, "member", verb).await;
+                let want = within(&sink, &ctx, "app.Robot", verb, request(r)).await;
+                tx.finish(false).await.unwrap();
+                let alone = d.take();
+                let got = robots(&gated, verb, request(r)).await;
+                let qs = d.take();
+                assert!(
+                    qs.iter().all(|q| q.by != step),
+                    "{name}: the engine was asked about the step: {:?}",
+                    checks_of(&qs)
+                );
+                if hidden.iter().any(|(h, _)| h == what) {
+                    assert_eq!(got.code(), "NotFound", "{name}: {got:?}");
+                    assert!(
+                        qs.len() <= alone.len(),
+                        "{name}: asked {:?}, and with no gate in front {:?}",
+                        checks_of(&qs),
+                        checks_of(&alone)
+                    );
+                } else {
+                    assert_eq!(checks_of(&qs), checks_of(&alone), "{name}: what the engine was asked");
+                    assert_eq!(got.code(), want.code(), "{name}: {got:?} against {want:?}");
+                }
+            }
+        }
+    }
+
+    // A Guard of every entity: a write by a name through a tenant given by
+    // key -- the caller's or another's -- is one Check, about the robot, and
+    // none about a tenant.
+    let d = Engine::new();
+    let gated = b.guarded(
+        &d,
+        Options {
+            entities: vec!["*.*".into()],
+            ..Default::default()
+        },
+    );
+    for (what, r) in &alike {
+        if r["slug"]["tenant"].get("alias").is_some() {
+            continue;
+        }
+        d.take();
+        robots(&gated, "Patch", patch(r)).await;
+        let qs = d.take();
+        assert_eq!(qs.len(), 1, "{what}: {:?}", checks_of(&qs));
+        assert!(
+            qs[0].items.iter().all(|v| v.entity == "app.Robot"),
+            "{what}: {:?}",
+            checks_of(&qs)
+        );
+    }
+}
+
+/// TestACallerRefusedItsTenantsRowWritesItsRobotsByName: an engine may let a
+/// caller read and write its robots and not read its own tenant's row. The
+/// gate's read of the tenant a robot's slug goes through is the scope's, so a
+/// Get, a Patch and an Apply of the robot by its slug -- the tenant by key --
+/// are made, as they are with no gate in front; and the tenant itself is
+/// still refused.
+#[tokio::test]
+async fn a_caller_refused_its_tenants_row_writes_its_robots_by_name() {
+    let b = build();
+    b.robot_in("arm", None);
+    let d = Engine::new();
+    d.refuse(&[b.tenant]);
+    let s = b.guarded(
+        &d,
+        Options {
+            entities: vec!["*.*".into()],
+            ..Default::default()
+        },
+    );
+    let r = slug(key(b.tenant), "arm");
+    let got = robots(&s, "Get", json!({"ref":r})).await;
+    assert_eq!(got.code(), "Ok", "Get: {got:?}");
+    let got = robots(&s, "Patch", json!({"ref":r,"dateUpdatedForce":true,"keeper":"k"})).await;
+    assert_eq!(got.code(), "Ok", "Patch: {got:?}");
+    let got = robots(
+        &s,
+        "Apply",
+        json!({"ref":r,"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"k2"}}}]}}}),
+    )
+    .await;
+    assert_eq!(got.code(), "Ok", "Apply: {got:?}");
+    assert_eq!(got.value()["keeper"], "k2");
+
+    let got = ask!(s.tenants, get, json!({"ref":key(b.tenant)}));
+    assert_eq!(got.code(), "PermissionDenied", "the tenant itself: {got:?}");
 }
