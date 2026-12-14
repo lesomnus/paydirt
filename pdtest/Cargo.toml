@@ -12,3 +12,9 @@ tempfile = "3"
 diesel = { version = "=2.3.14", default-features = false, features = ["sqlite"] }
 chrono = "0.4"
 connectrpc = {version="=0.8.2",default-features=false,features=["json"]}
+# The relationship engine in memory (`relation`): its answers are futures.
+futures-util = "0.3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"

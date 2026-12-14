@@ -349,11 +349,11 @@ ref_test.go	134	TestUniqueKeysAndNestedReferencesTravelTheStack	verified	connect
 rekor_test.go	29	TestTheHeadOfTheChainIsLoggedToRekor	verified	native/rekor-v1+v2	runtime/tests/rekor.rs#L62	-	
 relation_coverage_test.go	36	TestNoGeneratedPathGetsRoundTheRelations	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_coverage_test.go	99	TestEveryResourceKindIsAskedAbout	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_names_test.go	29	TestEveryEntityIsTypedAsItsTable	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_names_test.go	79	TestASubjectIsTypedByItsIdentifier	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_names_test.go	96	TestARobotsEdgesAreItsFields	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_names_test.go	112	TestTheRelationNamesSayWhatHoldsARowAndWhoCalls	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_names_test.go	160	TestARenamedEntityKeepsItsEarlierType	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_names_test.go	29	TestEveryEntityIsTypedAsItsTable	verified	unit	runtime/tests/reference_cases/relation.rs#L43	-	
+relation_names_test.go	79	TestASubjectIsTypedByItsIdentifier	verified	unit	runtime/tests/reference_cases/relation.rs#L82	-	
+relation_names_test.go	96	TestARobotsEdgesAreItsFields	verified	unit	runtime/tests/reference_cases/relation.rs#L92	-	
+relation_names_test.go	112	TestTheRelationNamesSayWhatHoldsARowAndWhoCalls	verified	unit	runtime/tests/reference_cases/relation.rs#L109	-	
+relation_names_test.go	160	TestARenamedEntityKeepsItsEarlierType	verified	unit	runtime/tests/reference_cases/relation.rs#L131	-	
 relation_read_test.go	169	TestAGuardThatAllowsEverythingChangesNothing	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	304	TestARefusedGetIsPermissionDenied	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
@@ -372,7 +372,7 @@ relation_read_test.go	1045	TestACheckerThatCannotAnswerFailsTheRead	deferred			1
 relation_read_test.go	1080	TestARelationCostsWhatItSays	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	1171	TestASkipIsByTheOuterMethod	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	1209	TestRelationsAreAskedInsideATransaction	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1243	TestNoPatternSelectsARecordingEntity	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_read_test.go	1243	TestNoPatternSelectsARecordingEntity	verified	unit	runtime/tests/reference_cases/relation.rs#L144	-	
 relation_read_test.go	1277	TestANameCostsTheSameWhetherOrNotItNamesARow	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	1423	TestANameIsResolvedOnce	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_read_test.go	1450	TestAKeyThatIsNoIdentifierIsNotShown	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
@@ -416,7 +416,7 @@ relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	deferred
 relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	not-applicable			-	pins the Go generator: a request field and a name-table edge agree by name; Paydirt reads both from one model
 relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relationships_guide_test.go	322	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRemainNull	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
@@ -547,7 +547,7 @@ slow_test.go	68	TestASlowLogSaysNothingAboutACallThatWasNot	verified	connect/sql
 slow_test.go	91	TestASlowLogChangesNothingAboutTheAnswer	verified	connect/sqlite	web/generated-slow.mjs#L44	-	
 slow_test.go	119	TestTheServedStackHasTheInterceptorInIt	verified	connect/sqlite	web/generated-slow.mjs#L50	-	
 spicedb_schema_test.go	111	TestSpiceDBSchemaIsInTheAppsNames	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	not-applicable			-	pins two of payday's own files to each other: its test app's schema holds every line of the adapter's
 spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 spicedb_test.go	434	TestSpiceDBInheritsThroughParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
@@ -576,8 +576,8 @@ statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect
 statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	verified	store/postgres	runtime/tests/reference_cases/failures.rs#L142	-	a lost connection (backend ended) stands for a refused one; the next call opens the store again
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
-testing_guide_test.go	27	TestTheTestingGuidesEngine	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-testing_guide_test.go	83	TestTheTestingGuidesWalk	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+testing_guide_test.go	27	TestTheTestingGuidesEngine	not-applicable			-	pins pdtest.Engine's Go API as the testing guide shows it; what it asks and answers is read_test.go:304 and :449
+testing_guide_test.go	83	TestTheTestingGuidesWalk	not-applicable			-	pins pdtest.Covered's Go API as the testing guide shows it; the walk itself is relation_coverage_test.go:36
 time_zone_test.go	13	TestCommandsUseTheRequestedDisplayZoneBeforeCallingTheServer	verified	connect/sqlite+postgres	web/generated-operator.mjs#L69	-	
 time_zone_test.go	43	TestTheHelpOfTzNamesTheAppsOwnVariable	verified	connect/sqlite+postgres	web/generated-operator.mjs#L76	-	
 trail_test.go	45	TestTheTrailIsKeptPerKindOfThing	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1010	-	

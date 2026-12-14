@@ -28,6 +28,7 @@ pub mod meter;
 mod migrate;
 pub mod naming;
 pub mod notify;
+pub mod relation;
 pub mod outbox;
 mod past;
 pub mod past_expiry;

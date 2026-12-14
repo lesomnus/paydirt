@@ -1,0 +1,444 @@
+use super::*;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+
+const MODEL: &str = r#"{"version":1,"entities":[
+ {"name":"app.Tenant","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"}]},
+ {"name":"app.Holder","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"tenant","json":"tenant","number":2,"kind":"message","target":"app.Tenant"},{"name":"pin","json":"pin","number":4,"kind":"string"}]},
+ {"name":"app.Robot","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"tenant","json":"tenant","number":2,"kind":"message","target":"app.Tenant"},{"name":"cell","json":"cell","number":3,"kind":"message","target":"app.Cell"}]},
+ {"name":"app.Cell","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"tenant","json":"tenant","number":2,"kind":"message","target":"app.Tenant"}]},
+ {"name":"app.Audit","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"}]}
+]}"#;
+const POLICIES: &str = r#"{
+ "app.Tenant":{"entity":{"domain":1,"own":"OWN_TENANT","tenant":{}}},
+ "app.Holder":{"entity":{"domain":2,"own":"OWN_HOLDER"},"fields":{"pin":{"secret":true}}},
+ "app.Robot":{"entity":{"domain":7}},
+ "app.Cell":{"entity":{"domain":10}},
+ "app.Audit":{"entity":{"domain":3,"own":"OWN_AUDIT","tenanted":{"field":["tenant_id"]}}}
+}"#;
+
+fn names() -> Names {
+    Names::from_storage(MODEL, POLICIES).unwrap()
+}
+fn sleep() -> Sleep {
+    Arc::new(|d| Box::pin(tokio::time::sleep(d)))
+}
+fn id(domain: u8, n: u8) -> Id {
+    let mut v = paydirt::mint(domain);
+    v[15] = n;
+    v
+}
+fn frame() -> Frame {
+    serde_json::from_value(serde_json::json!({
+        "tenant": [1],
+        "actor": id(2, 1).to_vec(),
+        "row": {"entity":"app.Holder","value":{"id":"x","pin":"1234","name":"ann"}},
+        "action": "/app.RobotService/Get"
+    }))
+    .unwrap()
+}
+
+type Answer = Box<dyn Fn(&Query) -> std::result::Result<Vec<bool>, Failed> + Send + Sync>;
+struct Fake {
+    answer: Answer,
+    asked: Mutex<Vec<Query>>,
+    delay: Option<Duration>,
+    lists: Option<Readable>,
+}
+impl Fake {
+    fn new(
+        f: impl Fn(&Query) -> std::result::Result<Vec<bool>, Failed> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            answer: Box::new(f),
+            asked: Default::default(),
+            delay: None,
+            lists: None,
+        })
+    }
+}
+impl Checker for Fake {
+    fn check<'a>(&'a self, q: &'a Query) -> BoxFuture<'a, std::result::Result<Vec<bool>, Failed>> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push(q.clone());
+            if let Some(d) = self.delay {
+                tokio::time::sleep(d).await;
+            }
+            (self.answer)(q)
+        })
+    }
+    fn lister(&self) -> Option<&dyn Lister> {
+        self.lists.as_ref().map(|_| self as &dyn Lister)
+    }
+}
+impl Lister for Fake {
+    fn readable<'a>(
+        &'a self,
+        _: &'a Listing,
+    ) -> BoxFuture<'a, std::result::Result<Readable, Failed>> {
+        Box::pin(async move { Ok(self.lists.clone().unwrap()) })
+    }
+}
+
+fn guard(c: Arc<dyn Checker>, o: Options) -> Guard {
+    Guard::new(
+        c,
+        Options {
+            entities: if o.entities.is_empty() {
+                vec!["app.*".into()]
+            } else {
+                o.entities
+            },
+            sleep: Some(sleep()),
+            ..o
+        },
+        names(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_table_is_read_off_the_model() {
+    let n = names();
+    assert_eq!(n.kind("app.Robot"), Some("robot"));
+    assert_eq!(n.kind_of(&id(10, 1)), Some("cell"));
+    assert_eq!(n.parents("app.Robot"), ["cell", "tenant"]);
+    assert_eq!(n.parents("app.Cell"), ["tenant"]);
+    assert!(n.parents("app.Tenant").is_empty());
+    assert!(n.parents("app.Audit").is_empty());
+    assert_eq!(n.subjects(), ["app.Holder"]);
+    let e: Vec<_> = n
+        .edges("app.Robot")
+        .iter()
+        .map(|e| e.field.as_str())
+        .collect();
+    assert_eq!(e, ["tenant", "cell"]);
+    let all = n.select(&["*.*".into()]).unwrap();
+    assert!(all.contains("app.Holder") && all.contains("app.Tenant") && !all.contains("app.Audit"));
+    assert!(n.select(&["app.Audit".into()]).is_err());
+    assert!(n.select(&[]).is_err());
+    let p = n.principal(&frame());
+    assert_eq!(
+        p.row.unwrap().value,
+        serde_json::json!({"id":"x","name":"ann"})
+    );
+}
+
+#[tokio::test]
+async fn one_question_is_asked_once_and_an_unselected_one_not_at_all() {
+    let f = Fake::new(|q| Ok(q.items.iter().map(|v| v.object[15] != 2).collect()));
+    let g = guard(f.clone(), Options::default());
+    let (a, b) = (id(7, 1), id(7, 2));
+    let items = [
+        Item::read("app.Robot", a),
+        Item::read("app.Robot", b),
+        Item::read("app.Robot", a),
+        Item::read("app.Audit", id(3, 2)),
+    ];
+    let got = g
+        .check(Some(&frame()), "", "/app.RobotService/List", &items)
+        .await
+        .unwrap();
+    assert_eq!(got, [true, false, true, true]);
+    let asked = f.asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].items.len(), 2);
+    assert_eq!(asked[0].items[0].kind, "robot");
+    assert_eq!(asked[0].method, "/app.RobotService/List");
+    // The adapter gets the caller with its secrets removed.
+    assert!(
+        asked[0]
+            .frame
+            .row
+            .as_ref()
+            .unwrap()
+            .value
+            .get("pin")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn adds_under_two_parents_are_two_questions() {
+    let f = Fake::new(|q| Ok(vec![true; q.items.len()]));
+    let g = guard(f.clone(), Options::default());
+    let add = |cell: Id| Item {
+        action: Action::add(),
+        entity: "app.Robot".into(),
+        kind: String::new(),
+        object: none(7),
+        edges: vec![Link {
+            field: "cell".into(),
+            entity: "app.Cell".into(),
+            kind: String::new(),
+            object: cell,
+        }],
+        cleared: vec![],
+    };
+    let (c, d) = (id(10, 1), id(10, 2));
+    g.check(
+        Some(&frame()),
+        "",
+        "/app.RobotService/AddMany",
+        &[add(c), add(d), add(c)],
+    )
+    .await
+    .unwrap();
+    let asked = f.asked.lock().unwrap();
+    assert_eq!(asked[0].items.len(), 2);
+    assert_eq!(asked[0].items[0].edges[0].kind, "cell");
+}
+
+#[tokio::test]
+async fn a_skip_is_by_the_outer_method() {
+    let f = Fake::new(|q| Ok(vec![false; q.items.len()]));
+    let g = guard(
+        f.clone(),
+        Options {
+            skip: Some(Arc::new(|m| m == "/app.RobotService/List")),
+            ..Default::default()
+        },
+    );
+    let items = [Item::read("app.Robot", id(7, 1))];
+    let by = "/app.RobotService/List";
+    assert_eq!(
+        g.check(Some(&frame()), "", by, &items).await.unwrap(),
+        [true]
+    );
+    assert_eq!(
+        g.check(Some(&frame()), "/app.RobotService/Watch", by, &items)
+            .await
+            .unwrap(),
+        [false]
+    );
+    assert_eq!(
+        g.readable(Some(&frame()), "", by, "app.Robot")
+            .await
+            .unwrap(),
+        Readable::All
+    );
+}
+
+#[tokio::test]
+async fn nothing_to_ask_needs_no_frame_and_something_does() {
+    let f = Fake::new(|q| Ok(vec![true; q.items.len()]));
+    let g = guard(f, Options::default());
+    let by = "/app.AuditService/Get";
+    assert!(
+        g.check(None, "", by, &[Item::read("app.Audit", id(3, 1))])
+            .await
+            .is_ok()
+    );
+    let e = g
+        .check(None, "", by, &[Item::read("app.Robot", id(7, 1))])
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "unauthenticated");
+}
+
+#[tokio::test]
+async fn an_engine_that_cannot_answer_fails_the_call() {
+    let items = [Item::read("app.Robot", id(7, 1))];
+    let by = "/app.RobotService/Get";
+    for (f, code) in [
+        (
+            Fake::new(|_| Err(Failed("not found".into()))),
+            "unavailable",
+        ),
+        (Fake::new(|_| panic!("engine")), "unavailable"),
+        (Fake::new(|_| Ok(vec![])), "unavailable"),
+    ] {
+        let g = guard(f, Options::default());
+        assert_eq!(
+            g.check(Some(&frame()), "", by, &items)
+                .await
+                .unwrap_err()
+                .code,
+            code
+        );
+    }
+    let slow = Arc::new(Fake {
+        delay: Some(Duration::from_secs(5)),
+        ..Arc::into_inner(Fake::new(|q| Ok(vec![true; q.items.len()]))).unwrap()
+    });
+    let g = guard(
+        slow,
+        Options {
+            timeout: Duration::from_millis(30),
+            ..Default::default()
+        },
+    );
+    let e = g.check(Some(&frame()), "", by, &items).await.unwrap_err();
+    assert_eq!(e.code, "deadline_exceeded");
+}
+
+#[tokio::test]
+async fn a_full_guard_refuses_a_check_and_a_stream_waits_for_a_slot() {
+    let slow = Arc::new(Fake {
+        delay: Some(Duration::from_millis(150)),
+        ..Arc::into_inner(Fake::new(|q| Ok(vec![true; q.items.len()]))).unwrap()
+    });
+    let g = guard(
+        slow,
+        Options {
+            limit: 1,
+            timeout: Duration::from_millis(400),
+            ..Default::default()
+        },
+    );
+    let items = [Item::read("app.Robot", id(7, 1))];
+    let f = frame();
+    let by = "/app.RobotService/Get";
+    let held = g.check(Some(&f), "", by, &items);
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        g.check(Some(&f), "", by, &items).await
+    };
+    let (a, b) = tokio::join!(held, other);
+    assert!(a.is_ok());
+    let b = b.unwrap_err();
+    assert_eq!(
+        (b.code.as_str(), b.message.as_str()),
+        ("resource_exhausted", "relation checker is busy")
+    );
+
+    // The stream's slots are its own: two at once on one slot both answer,
+    // the second once the first gave its slot back.
+    let done = AtomicUsize::new(0);
+    let stream = async {
+        g.streamed(Some(&f), "/payday.ResourceService/Watch", by, &items)
+            .await
+            .unwrap();
+        done.fetch_add(1, Ordering::SeqCst);
+    };
+    tokio::join!(stream, async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // A check is not refused while the stream holds its slot.
+        g.check(Some(&f), "", by, &items).await.unwrap();
+        g.streamed(Some(&f), "/payday.ResourceService/Watch", by, &items)
+            .await
+            .unwrap();
+        done.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(done.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_stream_that_gets_no_slot_in_time_is_busy() {
+    // A check past its timeout is dropped, which frees its slot at once: a
+    // slot is held past a waiter's timeout only by the checks queued ahead of
+    // it. One slot, an engine that never answers, three streams: the first
+    // times out, the second gets its slot and times out after it, and the
+    // third, still waiting when its own timeout passes, is refused.
+    let slow = Arc::new(Fake {
+        delay: Some(Duration::from_secs(5)),
+        ..Arc::into_inner(Fake::new(|q| Ok(vec![true; q.items.len()]))).unwrap()
+    });
+    let g = guard(
+        slow,
+        Options {
+            limit: 1,
+            timeout: Duration::from_millis(100),
+            ..Default::default()
+        },
+    );
+    let items = [Item::read("app.Robot", id(7, 1))];
+    let f = frame();
+    let m = "/payday.ResourceService/Watch";
+    let by = "/app.RobotService/Get";
+    let after = |ms| {
+        let (g, f, items) = (&g, &f, &items);
+        async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            let at = tokio::time::Instant::now();
+            let e = g.streamed(Some(f), m, by, items).await.unwrap_err();
+            (at.elapsed(), e)
+        }
+    };
+    let (a, b, c) = tokio::join!(after(0), after(5), after(10));
+    assert_eq!(a.1.code, "deadline_exceeded");
+    assert_eq!(b.1.code, "deadline_exceeded");
+    assert!(b.0 >= Duration::from_millis(150), "{:?}", b.0);
+    assert!(c.0 >= Duration::from_millis(90), "{:?}", c.0);
+    assert_eq!(
+        (c.1.code.as_str(), c.1.message.as_str()),
+        ("resource_exhausted", "relation checker is busy")
+    );
+}
+
+#[tokio::test]
+async fn a_list_is_narrowed_only_by_a_lister_and_only_so_far() {
+    let by = "/app.RobotService/List";
+    let g = guard(
+        Fake::new(|q| Ok(vec![true; q.items.len()])),
+        Options::default(),
+    );
+    let e = g
+        .readable(Some(&frame()), "", by, "app.Robot")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "unimplemented");
+    // An entity not asked about is every row, Lister or not.
+    assert_eq!(
+        g.readable(Some(&frame()), "", by, "app.Audit")
+            .await
+            .unwrap(),
+        Readable::All
+    );
+
+    let (a, b) = (id(7, 1), id(7, 2));
+    let lists = |r: Readable, most| {
+        let f = Arc::new(Fake {
+            lists: Some(r),
+            ..Arc::into_inner(Fake::new(|q| Ok(vec![true; q.items.len()]))).unwrap()
+        });
+        guard(
+            f,
+            Options {
+                most,
+                ..Default::default()
+            },
+        )
+    };
+    // What cannot be named to the engine is left out; counted first.
+    let g = lists(Readable::Ids(vec![a, id(10, 1), b]), 3);
+    assert_eq!(
+        g.readable(Some(&frame()), "", by, "app.Robot")
+            .await
+            .unwrap(),
+        Readable::Ids(vec![a, b])
+    );
+    let g = lists(Readable::Ids(vec![a, id(10, 1), b]), 2);
+    assert_eq!(
+        g.readable(Some(&frame()), "", by, "app.Robot")
+            .await
+            .unwrap_err()
+            .code,
+        "resource_exhausted"
+    );
+    let g = lists(Readable::All, 2);
+    assert_eq!(
+        g.readable(Some(&frame()), "", by, "app.Robot")
+            .await
+            .unwrap(),
+        Readable::All
+    );
+}
+
+#[test]
+fn an_identifier_is_of_its_entity() {
+    let g = guard(
+        Fake::new(|q| Ok(vec![true; q.items.len()])),
+        Options::default(),
+    );
+    assert!(g.identifies("app.Robot", &id(7, 1)).is_some());
+    assert!(g.identifies("app.Robot", &id(10, 1)).is_none());
+    assert!(g.identifies("app.Robot", &[7; 16]).is_none());
+    assert!(g.identifies("app.Robot", &id(7, 1)[..15]).is_none());
+    assert!(Guard::is_unread(&Guard::unread()));
+    let mut f = Guard::unread();
+    f.message = format!("items[1]: {}", f.message);
+    assert!(!Guard::is_unread(&f));
+}

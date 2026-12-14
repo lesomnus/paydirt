@@ -2259,3 +2259,6 @@ mod times;
 
 #[path = "reference_cases/failures.rs"]
 mod failures;
+
+#[path = "reference_cases/relation.rs"]
+mod relation;
