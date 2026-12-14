@@ -1,4 +1,5 @@
 //! Reusable fixtures for testing an application's normal RPC router in-process.
+pub mod relation;
 use connectrpc::{
     ConnectError, ConnectRpcService, ErrorCode, Router,
     client::{ClientConfig, ServiceTransport},

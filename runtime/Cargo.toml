@@ -9,6 +9,9 @@ resource-cel=["dep:cel"]
 
 workers = ["dep:tokio","dep:tempfile","paydirt/watch-postgres"]
 postgres = ["diesel/postgres"]
+# The relation Guard's timer on a native build: tokio's. A browser build hands
+# its own (`relation::Options::sleep`).
+relations = ["dep:tokio"]
 sqlite = ["diesel/sqlite"]
 
 [dependencies]
@@ -27,6 +30,9 @@ heck = "0.5"
 chrono = { version = "0.4", features = ["wasmbind","serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = {version="1",features=["raw_value"]}
+# The relation Guard: an adapter's answer is a future, raced against a timer.
+futures-util = "0.3"
+futures-channel = "0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ring="0.17"
