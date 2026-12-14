@@ -257,6 +257,15 @@ pub enum Scope {
     /// else, and writes nothing. A type behind the wall has no tenant to
     /// narrow such a read by, and refuses it `unauthenticated`, as payday's
     /// wall refuses a call with no frame.
+    ///
+    /// Which methods are public is the transport's to know, not the store's:
+    /// the app's `authorize` makes this scope only for a method its public
+    /// set names, and refuses the rest before the store is reached. What the
+    /// store holds nobody to is the least scope there is -- a read of a type
+    /// in no tenant -- whatever method opened it, so a public RPC of the
+    /// app's own that reads another type inside its call reads it as nobody,
+    /// as payday's generated layers serve a frameless in-process read of a
+    /// type in no tenant.
     Nobody,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

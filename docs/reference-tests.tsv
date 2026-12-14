@@ -425,8 +425,8 @@ representation_test.go	69	TestDelegatedWriteRecordsTheCallerAsAnAskedOneDoes	ver
 representation_test.go	90	TestDirectMethodRefusesADelegatedCall	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every represented call, delegated or not, is refused a direct method
 representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	verified	connect/sqlite	tests/fleet/search.rs#L1796	-	the Search half; Watch and the dispatched methods are held to what the delegation covers in tests/fleet/delegation.rs
 resource_callers_test.go	152	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
-resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/nobody.rs#L100	-	
-resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	verified	connect/sqlite	tests/fleet/nobody.rs#L135	-	
+resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/nobody.rs#L151	-	
+resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	verified	connect/sqlite	tests/fleet/nobody.rs#L186	-	
 resource_test.go	38	TestResourceWatchImages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-resource.js#L41	-	
 resource_test.go	106	TestResourceWatchPreviousOptIn	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 resource_test.go	174	TestResourceCELAndTenantScope	verified	connect/sqlite+postgres	web/generated-resource.js#L48	-	

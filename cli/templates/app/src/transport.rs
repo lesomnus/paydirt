@@ -162,6 +162,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                     frame: Frame {
                         address: None,
                         delegated: false,
+                        nobody: false,
                         row: None,
                         caller_row: None,
                         counterpart: None,
@@ -463,6 +464,13 @@ impl Database {
         }
         Ok(meet(given, asked.grant.clone()))
     }
+    /// Who is calling, by the frame `authorize` made: none for a call with
+    /// no credential, which a method the deployment made public is served
+    /// to as nobody ([Frame::nobody]). Ask this where "signed in" is meant:
+    /// `ctx.extensions().get::<Frame>()` is `Some` on such a call too.
+    pub fn caller(ctx: &RequestContext) -> Option<&Frame> {
+        ctx.extensions().get::<Frame>().filter(|f| !f.is_nobody())
+    }
     /// The Guard installed, if any.
     pub fn relations(&self) -> Option<&paydirt_store::relation::Guard> {
         self.relations.as_ref()
@@ -571,10 +579,7 @@ impl Database {
         entity: &str,
         row: paydirt::asset::gate::Row,
     ) -> Result<[u8; 16], ConnectError> {
-        let frame = ctx
-            .extensions()
-            .get::<Frame>()
-            .filter(|f| !f.is_nobody())
+        let frame = Database::caller(ctx)
             .cloned()
             .ok_or_else(|| ConnectError::unauthenticated("recognized credential required"))?;
         let (add, index, request) = match row {
@@ -623,10 +628,7 @@ impl Database {
             .await
             .map_err(|e| broken(ctx, e))?;
         // A membership change can invalidate the frame even when the selected rows do not change.
-        if ctx
-            .extensions()
-            .get::<Frame>()
-            .is_some_and(|f| f.account.is_some() && !f.tenant.is_empty())
+        if Database::caller(ctx).is_some_and(|f| f.account.is_some() && !f.tenant.is_empty())
         {
             let package = entity.rsplit_once('.').map(|(p, _)| p).unwrap_or("");
             for name in ["Tenant", "Holder"] {
@@ -1003,6 +1005,8 @@ impl Database {
         origin: Option<Call>,
     ) -> Result<Option<Guard>, ConnectError> {
         if ctx.extensions().get::<Session>().is_some(){return Ok(None);}
+        // Nobody's frame too: nobody's call is served by the store, in
+        // nobody's scope.
         let Some(frame) = ctx.extensions().get::<Frame>().cloned() else {
             return Ok(None);
         };
@@ -1089,9 +1093,7 @@ impl Database {
                 "method is not declared account-only",
             ));
         }
-        let frame = ctx
-            .extensions()
-            .get::<Frame>()
+        let frame = Database::caller(&ctx)
             .ok_or_else(|| ConnectError::unauthenticated("no caller frame"))?;
         if frame.tenant.is_empty() {
             if frame.account.is_none() || frame.action != method {
@@ -1151,7 +1153,7 @@ impl Database {
         call: Call,
     ) -> Result<Value, ConnectError> {
         let within = ctx.extensions().get::<Within>().and_then(|w| {
-            let mut f = ctx.extensions().get::<Frame>()?.clone();
+            let mut f = Database::caller(ctx)?.clone();
             f.action = w.0.into();
             Some(f)
         });
@@ -1159,8 +1161,7 @@ impl Database {
         // with no frame to ask about.
         let frame = within
             .as_ref()
-            .or(ctx.extensions().get::<Frame>())
-            .filter(|f| !f.is_nobody());
+            .or(Database::caller(ctx));
         let reads = ctx.extensions().get::<paydirt_store::AccountReads>().cloned();
         let packet = |call: Call| match &reads {
             Some(reads) => Packet::AccountCall {
@@ -1279,7 +1280,7 @@ impl Database {
         request: &Value,
     ) -> Result<Value, ConnectError> {
         self.check_credential(ctx).await?;
-        if let Some(frame) = ctx.extensions().get::<Frame>()
+        if let Some(frame) = Database::caller(ctx)
             && let Some(account) = &frame.account
             && !frame.tenant.is_empty()
         {
@@ -1299,7 +1300,7 @@ impl Database {
         // A stream reads over its whole life, and the sets it was opened with
         // are a membership nobody could take away: asked again each read.
         if let Some(asked) = ctx.extensions().get::<SetsAsked>().cloned()
-            && let Some(mut frame) = ctx.extensions().get::<Frame>().cloned()
+            && let Some(mut frame) = Database::caller(&ctx).cloned()
         {
             frame.sets = self.sets_of(&frame, &asked).await?;
             ctx.extensions_mut().insert(frame);

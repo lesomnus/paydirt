@@ -70,7 +70,10 @@ async fn related(
     if !g.decides(WATCH, ty) {
         return Ok(true);
     }
-    let frame = ctx.extensions().get::<paydirt_store::Frame>();
+    // Nobody's stream is sent no image of an entity the relations decide,
+    // and the engine is not asked: they are of somebody (payday's
+    // relationships guide, on the stream).
+    let frame = Database::caller(ctx);
     if frame.is_none_or(|f| f.actor.is_none() && f.caller.is_none()) {
         return Ok(false);
     }
@@ -514,10 +517,7 @@ mod engine {
             };
             let by = if n.list.is_empty() { &n.get } else { &n.list };
             // Nobody is asked of no relation, as on a call.
-            let frame = read
-                .extensions()
-                .get::<paydirt_store::Frame>()
-                .filter(|f| !f.is_nobody());
+            let frame = Database::caller(read);
             match guard
                 .readable(frame, SEARCH, by, &n.entity)
                 .await

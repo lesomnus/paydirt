@@ -46,6 +46,12 @@ pub struct Frame {
     /// not delegated is asked as both parties, `caller` beside `actor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delegated: bool,
+    /// A caller with no credential, served a method the deployment made
+    /// public ([Frame::nobody]). Said, not read off the frame's shape: a frame
+    /// that names no tenant, account, actor or caller by mistake is refused
+    /// as before, and is not taken for nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nobody: bool,
 }
 
 impl Frame {
@@ -67,16 +73,26 @@ impl Frame {
             trace: Vec::new(),
             address,
             counterpart: None,
-            delegated: Default::default(),
+            delegated: false,
+            nobody: true,
             action,
         }
     }
-    /// Whether this is [Frame::nobody]'s: in no tenant, and nobody's.
+    /// Whether this is [Frame::nobody]'s. The store serves it only in its
+    /// shape -- in no tenant, naming no account, actor or caller.
     pub fn is_nobody(&self) -> bool {
-        self.tenant.is_empty()
+        self.nobody
+    }
+    /// Whether this is nobody's frame and in nobody's shape: what the store
+    /// opens a transaction of nobody's for.
+    pub(crate) fn nobody_shaped(&self) -> bool {
+        self.nobody
+            && self.tenant.is_empty()
             && self.account.is_none()
             && self.actor.is_none()
             && self.caller.is_none()
+            && self.tenants.is_none()
+            && self.sets.is_none()
     }
 }
 
@@ -357,13 +373,16 @@ impl Store {
                 if self.session.is_some() {
                     return Err(Fault::aborted("another request owns this connection"));
                 }
+                if frame.nobody && !frame.nobody_shaped() {
+                    return Err(Fault::unauthenticated("invalid request frame"));
+                }
                 let as_account = frame.tenant.is_empty()
                     && frame.account.as_ref().is_some_and(|a| {
                         a.len() == 16
                             && a.iter().any(|&b| b != 0)
                             && frame.actor.as_ref() == Some(a)
                     });
-                if (!paydirt::has_domain(&frame.tenant, 1) && !as_account && !frame.is_nobody())
+                if (!paydirt::has_domain(&frame.tenant, 1) && !as_account && !frame.nobody_shaped())
                     || id.is_empty()
                 {
                     return Err(Fault::unauthenticated("invalid request frame"));
