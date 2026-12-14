@@ -55,7 +55,7 @@ with (app / "Cargo.toml").open("a") as manifest:
 lib = app / "src/lib.rs"
 source = lib.read_text()
 copyfile(repo / "tests/fleet/interceptors.rs", app / "src/interceptors.rs")
-source = "mod interceptors;\npub mod portrait;\nmod readings;\nmod robot;\n" + source.replace("struct App(String);", "struct App(String, storage::Next);")
+source = "mod interceptors;\n#[cfg(not(target_arch = \"wasm32\"))]\npub mod portrait;\nmod readings;\nmod robot;\n" + source.replace("struct App(String);", "struct App(String, storage::Next);")
 source = source.replace("impl storage::Layers for App {", """impl storage::Layers for App {
         fn interceptors(&self) -> storage::intercept::Layer {
             interceptors::layers()
