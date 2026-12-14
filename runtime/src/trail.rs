@@ -40,7 +40,7 @@ impl Transaction<'_> {
             .or(before)
             .ok_or_else(|| Fault::internal("missing changed row"))?;
         if let Some(rules) = self.admission {
-            rules.check(
+            let admitted = rules.check(
                 self.policies,
                 &e.name,
                 method,
@@ -49,7 +49,11 @@ impl Transaction<'_> {
                 self.origin.as_ref(),
                 before,
                 after.filter(|_| method != "Erase"),
-            )?;
+            );
+            if let Err(err) = admitted {
+                self.ends = Some(err.clone());
+                return Err(err);
+            }
         }
         self.changed(e, row, method)?;
         self.search_written(e, row)?;
@@ -214,6 +218,7 @@ impl Transaction<'_> {
             scope: &Scope::Internal,
             frame: None,
             failed: None,
+            ends: None,
             reason: None,
             decided: None,
         };

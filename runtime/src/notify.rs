@@ -248,6 +248,7 @@ impl Transaction<'_> {
             scope: &scope,
             frame: frame.or(host_frame.as_ref()),
             failed: None,
+            ends: None,
             reason: None,
             decided: None,
         };
@@ -482,6 +483,7 @@ impl Transaction<'_> {
                 scope: &Scope::Internal,
                 frame: None,
                 failed: None,
+                ends: None,
                 reason: None,
                 decided: None,
             };
@@ -785,7 +787,7 @@ impl crate::Store {
                 let tenant=value::bytes(&row["tenantId"])?;
                 let ref_id=json!({"id":row["id"]});
                 let frame=crate::entitle::deployment(tenant,"payday.notify.expire");
-                let mut writer=Transaction{scope_rules:tx.scope_rules,pending_access:None,inputs:tx.inputs,trail:tx.trail,resources:tx.resources,topic_policy:None,admission:None,origin:None,seen:None,changes:tx.changes,outbox:tx.outbox,searched:tx.searched.as_deref_mut(),namer:tx.namer,db:tx.db,model:tx.model,policies:tx.policies,scope:&Scope::Internal,frame:Some(&frame),failed:None,reason:None,decided:None};
+                let mut writer=Transaction{scope_rules:tx.scope_rules,pending_access:None,inputs:tx.inputs,trail:tx.trail,resources:tx.resources,topic_policy:None,admission:None,origin:None,seen:None,changes:tx.changes,outbox:tx.outbox,searched:tx.searched.as_deref_mut(),namer:tx.namer,db:tx.db,model:tx.model,policies:tx.policies,scope:&Scope::Internal,frame:Some(&frame),failed:None,ends:None,reason:None,decided:None};
                 let mut del=Query::new("");
                 let k=del.param(Bind::Bytes(value::bytes(&row["id"])?),d);
                 del.sql=format!("DELETE FROM {} WHERE {}={k}",quote(&r.table()),quote(&r.field("notification_id").map_err(Fault::internal)?.column()));

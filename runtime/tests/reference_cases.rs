@@ -2263,3 +2263,6 @@ mod failures;
 
 #[path = "reference_cases/relation.rs"]
 mod relation;
+
+#[path = "reference_cases/refused.rs"]
+mod refused;

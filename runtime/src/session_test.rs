@@ -78,6 +78,21 @@ fn exercise(url: &str) {
         q.sql = format!("SELECT f10 AS value FROM \"pd_app__{table}\" WHERE f11={param}");
         driver.rows(q).unwrap()
     }
+    let decided = |call, invalid| Packet::Decided {
+        id: "owner".into(),
+        call,
+        reads: None,
+        verdict: crate::relation::Verdict {
+            invalid,
+            ..Default::default()
+        },
+    };
+    let alias = |db: &mut Store| db.call(&Scope::Internal, get()).map(|v| v["alias"].clone());
+
+    // A call the store refuses is undone alone, and the request's
+    // transaction goes on: the same Add again is AlreadyExists, a reference
+    // that names nothing refused by validation is InvalidArgument, and the
+    // transaction still reads, writes and commits what came before them.
     db.handle(begin()).unwrap();
     db.handle(run(add())).unwrap();
     assert_eq!(
@@ -90,27 +105,58 @@ fn exercise(url: &str) {
         "permission_denied"
     );
     assert_eq!(db.handle(run(add())).unwrap_err().code, "already_exists");
-    assert_eq!(db.handle(finish(true)).unwrap_err().code, "already_exists");
+    let nothing = call(
+        "Cell",
+        "Get",
+        json!({"ref":{"slug":{"tenant":{},"alias":"shared"}}}),
+    );
     assert_eq!(
-        db.call(&Scope::Internal, get()).unwrap_err().code,
+        db.handle(decided(nothing, true)).unwrap_err().code,
+        "invalid_argument"
+    );
+    assert_eq!(db.handle(run(get())).unwrap()["alias"], "shared");
+    db.handle(finish(true)).unwrap();
+    assert_eq!(alias(&mut db).unwrap(), "shared");
+    assert_eq!(trail(&mut db, "Audit", &cell), [frame.action.clone()]);
+    assert_eq!(trail(&mut db, "Outbox", &cell), ["/app.CellService/Add"]);
+
+    // A failure ends it: a call the relations sent to be refused by
+    // validation that reached a row fails, every call after it is answered
+    // that failure, and nothing of the transaction is kept.
+    let other = paydirt::mint(10);
+    let second = json!({"id":encoded(&other)});
+    let add_second = || {
+        call(
+            "Cell",
+            "Add",
+            json!({"tenant":{"id":t},"id":second["id"],"alias":"second"}),
+        )
+    };
+    db.handle(begin()).unwrap();
+    db.handle(run(add_second())).unwrap();
+    let ended = db.handle(decided(get(), true)).unwrap_err();
+    assert_eq!(ended.code, "internal");
+    assert_eq!(db.handle(run(get())).unwrap_err().code, "internal");
+    assert_eq!(db.handle(finish(true)).unwrap_err().code, "internal");
+    let read_second = call("Cell", "Get", json!({"ref":second}));
+    assert_eq!(
+        db.call(&Scope::Internal, read_second.clone())
+            .unwrap_err()
+            .code,
         "not_found"
     );
     for table in ["Audit", "Outbox"] {
-        assert!(trail(&mut db, table, &cell).is_empty());
+        assert!(trail(&mut db, table, &other).is_empty());
     }
+
+    // Rolled back, nothing of it is kept either.
     db.handle(begin()).unwrap();
-    db.handle(run(add())).unwrap();
+    db.handle(run(add_second())).unwrap();
     db.handle(finish(false)).unwrap();
     assert_eq!(
-        db.call(&Scope::Internal, get()).unwrap_err().code,
+        db.call(&Scope::Internal, read_second).unwrap_err().code,
         "not_found"
     );
-    db.handle(begin()).unwrap();
-    db.handle(run(add())).unwrap();
-    db.handle(finish(true)).unwrap();
-    assert_eq!(db.call(&Scope::Internal, get()).unwrap()["alias"], "shared");
-    assert_eq!(trail(&mut db, "Audit", &cell), [frame.action]);
-    assert_eq!(trail(&mut db, "Outbox", &cell), ["/app.CellService/Add"]);
 }
 
 #[cfg(feature = "sqlite")]
