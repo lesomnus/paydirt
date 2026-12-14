@@ -317,6 +317,12 @@ struct SetsAsked {
     grant: Option<Vec<Vec<u8>>>,
     caller: Option<Frame>,
 }
+/// The RPC a read is made inside, where it is not the read's own method: what
+/// the relations are asked about it as (payday's `grpc.Method`), the read's
+/// own method their operation -- `/payday.ResourceService/Search` for the
+/// Lists and Gets a search reads its rows by.
+#[derive(Clone, Copy)]
+pub(crate) struct Within(pub &'static str);
 type Resolver = dyn Fn(&RequestContext) -> Result<Option<String>, ConnectError> + Send + Sync;
 type Reply = Pin<Box<dyn Future<Output = Result<Value, ConnectError>> + Send>>;
 type Pending = futures_util::future::BoxFuture<'static, Result<Value, Fault>>;
@@ -1133,7 +1139,12 @@ impl Database {
         id: &str,
         call: Call,
     ) -> Result<Value, ConnectError> {
-        let frame = ctx.extensions().get::<Frame>();
+        let within = ctx.extensions().get::<Within>().and_then(|w| {
+            let mut f = ctx.extensions().get::<Frame>()?.clone();
+            f.action = w.0.into();
+            Some(f)
+        });
+        let frame = within.as_ref().or(ctx.extensions().get::<Frame>());
         let reads = ctx.extensions().get::<paydirt_store::AccountReads>().cloned();
         let packet = |call: Call| match &reads {
             Some(reads) => Packet::AccountCall {
