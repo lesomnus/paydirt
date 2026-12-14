@@ -359,7 +359,7 @@ relation_read_test.go	304	TestARefusedGetIsPermissionDenied	verified	connect/sql
 relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	verified	connect/sqlite	tests/fleet/relation.rs#L377	-	
 relation_read_test.go	408	TestARefusedChildOfAListEdgeIsLeftOut	verified	unit	runtime/src/relation/tests.rs#L451	-	
 relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	verified	connect/sqlite	tests/fleet/relation.rs#L435	-	nothing read is held as no call of the store; the Go scope's read count is not ported
-relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	tracked			133	the name is resolved in the call's transaction; resolving it before the engine is asked, outside, is #133's last part
+relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	verified	connect/sqlite	tests/fleet/relation.rs#L5033	-	
 relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	verified	connect/sqlite	tests/fleet/relation.rs#L527	-	
 relation_read_test.go	653	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L612	-	
 relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2152	-	
@@ -551,7 +551,7 @@ spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	not-applicable			
 spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L582	-	
 spicedb_test.go	434	TestSpiceDBInheritsThroughParents	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L619	-	this app's Reading stands for payday's Joint
 spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L657	-	
-spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	tracked			133	
+spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L717	-	
 spicedb_test.go	640	TestSpiceDBDecidesTakingARobotOutOfItsCellByTheRobot	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L788	-	
 spicedb_test.go	708	TestSpiceDBSeesARevocationOnTheNextRequest	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L851	-	
 spicedb_test.go	768	TestSpiceDBComesAfterTheWall	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L909	-	

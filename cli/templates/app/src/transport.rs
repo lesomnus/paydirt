@@ -323,6 +323,20 @@ struct SetsAsked {
 /// Lists and Gets a search reads its rows by.
 #[derive(Clone, Copy)]
 pub(crate) struct Within(pub &'static str);
+/// The call a request was decided as before its transaction began, until the
+/// call is made.
+#[derive(Clone)]
+struct Predecided(Arc<std::sync::Mutex<Option<(Call, paydirt_store::relation::Decided)>>>);
+/// The frame the relations are asked about for a call made in `ctx`, before
+/// its transaction or in it: the caller's, as the search it is made for when
+/// it is one ([Within]).
+fn asked(ctx: &RequestContext) -> Option<Frame> {
+    let mut f = ctx.extensions().get::<Frame>()?.clone();
+    if let Some(w) = ctx.extensions().get::<Within>() {
+        f.action = w.0.into();
+    }
+    Some(f)
+}
 type Resolver = dyn Fn(&RequestContext) -> Result<Option<String>, ConnectError> + Send + Sync;
 type Reply = Pin<Box<dyn Future<Output = Result<Value, ConnectError>> + Send>>;
 type Pending = futures_util::future::BoxFuture<'static, Result<Value, Fault>>;
@@ -974,7 +988,13 @@ impl Database {
         method: &str,
         request: impl FnOnce() -> I,
     ) -> Result<Option<Guard>, ConnectError> {
-        let origin = if self.capture_origin || matches!(method,"Add"|"AddMany") {
+        let decides = self.relations.is_some()
+            && matches!(method, "Get" | "List" | "Add" | "AddMany" | "Patch" | "Apply" | "Erase")
+            && ctx.extensions().get::<Session>().is_none()
+            && ctx.extensions().get::<Within>().is_none()
+            && ctx.extensions().get::<paydirt_store::AccountReads>().is_none()
+            && ctx.extensions().get::<Frame>().is_some();
+        let origin = if self.capture_origin || matches!(method,"Add"|"AddMany") || decides {
             Some(Call {
                 entity: entity.to_owned(),
                 method: method.to_owned(),
@@ -984,7 +1004,53 @@ impl Database {
         } else {
             None
         };
+        if decides && let Some(call) = &origin {
+            self.decide_first(ctx, call.clone()).await?;
+        }
+        let origin = origin.filter(|_| self.capture_origin || matches!(method, "Add" | "AddMany"));
         self.begin_operation(ctx, origin).await
+    }
+    /// The call a request makes of the store, decided before its transaction
+    /// begins: its names read in short reads of their own, and the engine
+    /// asked with no transaction open and nothing else waiting on it. The
+    /// call is then made by the keys it was decided as, and a refusal ends
+    /// the request before anything is begun.
+    async fn decide_first(&self, ctx: &mut RequestContext, call: Call) -> Result<(), ConnectError> {
+        let (Some(guard), Some(reader)) = (&self.relations, ctx.extensions().get::<Frame>().cloned()) else {
+            return Ok(());
+        };
+        let db = self.clone();
+        let peek = move |call: Call| -> futures_util::future::BoxFuture<'static, Result<Value, Fault>> {
+            let (db, frame) = (db.clone(), reader.clone());
+            Box::pin(async move { db.peek(frame, call).await })
+        };
+        let frame = asked(ctx);
+        let decided = guard.decide(model(), frame.as_ref(), call.clone(), &peek).await.map_err(error)?;
+        ctx.extensions_mut().insert(Predecided(Arc::new(std::sync::Mutex::new(Some((call, decided))))));
+        Ok(())
+    }
+    /// `call` answered in a transaction of its own as `frame` sees the store,
+    /// and rolled back: a read of what a call names, made before the call's
+    /// transaction is begun.
+    async fn peek(&self, frame: Frame, call: Call) -> Result<Value, Fault> {
+        let permit = self.lock.lock_arc().await;
+        let id = hex::encode(paydirt::mint(0));
+        // Dropped while it is open, as a request is when its caller goes
+        // away, it queues its rollback before the lock passes on.
+        let mut open = Guard {
+            access: None,
+            db: self.clone(),
+            id: Some(id.clone()),
+            permit: Some(permit),
+        };
+        self.send_fault(Packet::Begin { id: id.clone(), frame }).await?;
+        let answer = self.send_fault(Packet::Call { id: id.clone(), call }).await;
+        open.id = None;
+        let finished = self.send_fault(Packet::Finish { id, commit: false }).await;
+        drop(open);
+        let answer = answer?;
+        finished?;
+        Ok(answer)
     }
     async fn begin_operation(
         &self,
@@ -1139,12 +1205,8 @@ impl Database {
         id: &str,
         call: Call,
     ) -> Result<Value, ConnectError> {
-        let within = ctx.extensions().get::<Within>().and_then(|w| {
-            let mut f = ctx.extensions().get::<Frame>()?.clone();
-            f.action = w.0.into();
-            Some(f)
-        });
-        let frame = within.as_ref().or(ctx.extensions().get::<Frame>());
+        let frame = asked(ctx);
+        let frame = frame.as_ref();
         let reads = ctx.extensions().get::<paydirt_store::AccountReads>().cloned();
         let packet = |call: Call| match &reads {
             Some(reads) => Packet::AccountCall {
@@ -1158,7 +1220,20 @@ impl Database {
             },
         };
         let send = |call: Call| self.send_fault(packet(call));
-        let decided = guard.decide(model(), frame, call, &send).await.map_err(error)?;
+        // Decided before the transaction began, when it is the call that was.
+        let first = ctx.extensions().get::<Predecided>().and_then(|p| {
+            let mut p = p.0.lock().unwrap();
+            match p.as_ref() {
+                Some((c, _)) if c.entity == call.entity && c.method == call.method && c.request == call.request => {
+                    p.take().map(|(_, d)| d)
+                }
+                _ => None,
+            }
+        });
+        let decided = match first {
+            Some(d) => d,
+            None => guard.decide(model(), frame, call, &send).await.map_err(error)?,
+        };
         let mut out = self
             .send(Packet::Decided {
                 id: id.to_owned(),
