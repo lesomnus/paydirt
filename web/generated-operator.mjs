@@ -71,6 +71,8 @@ export async function operatorScenario(app,workspace,env,primary){
   assert(seoul.startsWith(local) && seoul.endsWith("+09:00"));
   assert.equal(Date.parse(JSON.parse(run(["robot","get",zoneRow.id,"--tz","UTC"],{FLEET_TZ:"Asia/Seoul"})).dateCreated),Date.parse(zoneRow.dateCreated));
   assert(JSON.parse(run(["robot","get",zoneRow.id],{APP_TZ:"Asia/Seoul"})).dateCreated.endsWith("Z"),"another app's variable is not this one's");
+  // payday's zone_test.go:21: a template is a serialization, as json is, and the display zone leaves it as it was.
+  assert.equal(run(["robot","get",zoneRow.id,"-o","template={{.dateCreated}}"],{FLEET_TZ:"Asia/Seoul"}),zoneRow.dateCreated);
   assert.throws(()=>run(["robot","get",zoneRow.id],{FLEET_TZ:"Nowhere/At_All"}),e=>e.stderr.includes("FLEET_TZ=Nowhere/At_All"));
   assert.throws(()=>run(["robot","add","--tz","Missing/Zone","{}"]),e=>/--tz/.test(e.stderr));
   // payday's time_zone_test.go:43: the help of --tz names this app's own variable, not a placeholder.
@@ -85,6 +87,11 @@ export async function operatorScenario(app,workspace,env,primary){
     assert.equal(typeof stamped,"string",stamped);
     const at=Date.parse(stamped);
     assert(at>=before && at<=after,stamped);
+    // zone_test.go:67: a bare Timestamp a person reads is in the display zone; a template of it is not.
+    const shown=JSON.parse(run(["robot","stamp"],{FLEET_TZ:"Asia/Seoul"}));
+    assert(shown.endsWith("+09:00"),shown);
+    const templated=run(["robot","stamp","-o","template={{.}}"],{FLEET_TZ:"Asia/Seoul"});
+    assert(templated.endsWith("Z"),templated);
   }
   assert.equal(run(["cell","get",add.id,"-o","template={{.id}} {{.alias}}"]),add.id+" cli");
   assert.match(run(["cell","get",add.id,"-o","prototext"]),/alias:\s*"cli"/);

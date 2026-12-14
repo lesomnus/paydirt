@@ -278,12 +278,16 @@ fn print(
         listed(&mut v, output_ty, schema);
     }
     if format != "protojson" {
+        // payday's PrintOptions: a display zone is for the human formats; a
+        // serialization -- json, name, a template, which payday executes over
+        // the message's JSON -- keeps a Timestamp as its wire says it.
+        let serialized = matches!(format, "json" | "name") || format.starts_with("template=");
         translate(
             &mut v,
             output_ty,
             schema,
             false,
-            (!matches!(format, "json" | "name")).then_some(zone),
+            (!serialized).then_some(zone),
         )?;
     }
     if let Some(render) = tree.formats.get(format) {
