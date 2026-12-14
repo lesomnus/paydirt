@@ -240,6 +240,11 @@ impl Plan<'_> {
                     } else if op == "assign" {
                         self.mutable(e, f, tx)?;
                         self.patch[&f.json] = json!({&key.json:typed(key,&entry[op]["value"])?});
+                        // The last operation of an edge is what is written.
+                        self.patch
+                            .as_object_mut()
+                            .unwrap()
+                            .remove(&format!("{}Null", f.json));
                     } else {
                         return Err(Fault::unsupported("unsupported edge key operation"));
                     }
@@ -503,4 +508,114 @@ impl Transaction<'_> {
         }
         self.patch(e, &plan.patch, "Apply")
     }
+}
+
+/// What an Apply's document `doc` does to the edges of `e`, read from the
+/// document alone, as payday's gate compiles one before anything is read:
+/// the edges it moves, each with the key it assigns (none where the literal
+/// is not one), and the fields of those it clears, each in the order the
+/// document says them. A document that could not be compiled whatever the row
+/// holds is refused here in the words [Transaction::apply] refuses it with; what
+/// only the row can tell -- a test, a list index -- is left to it.
+pub fn moves(
+    model: &paydirt_model::Model,
+    e: &Entity,
+    doc: &Value,
+) -> Result<(Vec<(String, Option<Value>)>, Vec<String>)> {
+    if doc["minReaderRevision"].as_u64().unwrap_or(0) > 0 {
+        return Err(Fault::invalid("unsupported patch revision"));
+    }
+    if doc["messageType"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty() && s != e.name)
+    {
+        return Err(Fault::invalid("patch is for another message type"));
+    }
+    let entries = doc["delta"]["entries"]
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= 4096)
+        .ok_or_else(|| Fault::invalid("expected a nonempty patch delta"))?;
+    let mut out = (Vec::new(), Vec::new());
+    for entry in entries {
+        moved(model, e, entry, None, 0, &mut out)?;
+    }
+    Ok(out)
+}
+fn moved(
+    model: &paydirt_model::Model,
+    e: &Entity,
+    entry: &Value,
+    inherited: Option<&Field>,
+    depth: u8,
+    out: &mut (Vec<(String, Option<Value>)>, Vec<String>),
+) -> Result<()> {
+    if depth > 32 {
+        return Err(Fault::invalid("patch nesting exceeds limit"));
+    }
+    let acts = ["test", "assign", "remove", "insert", "nest", "move", "copy"];
+    let mut acts = acts.iter().copied().filter(|k| entry.get(k).is_some());
+    let op = acts
+        .next()
+        .ok_or_else(|| Fault::invalid("missing patch operation"))?;
+    if acts.next().is_some() {
+        return Err(Fault::invalid("multiple patch operations"));
+    }
+    let skip = entry["onMissing"] == "ON_MISSING_SKIP" || entry["onMissing"] == 1;
+    if op == "test" && skip {
+        return Err(Fault::invalid("patch tests cannot skip missing targets"));
+    }
+    let mut container = inherited;
+    for segment in entry["path"]["segments"].as_array().into_iter().flatten() {
+        if container.is_some() {
+            return Err(Fault::unsupported("only one mapped column is addressable"));
+        }
+        container =
+            Some(field(e, &segment["field"])?.ok_or_else(|| Fault::invalid("unknown patch path"))?);
+    }
+    if entry.get("container").is_some() {
+        return Ok(());
+    }
+    let selectors = entry["targets"]["selectors"]
+        .as_array()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Fault::invalid("patch operation requires targets"))?;
+    for selector in selectors {
+        if let Some(f) = container {
+            if !f.target.is_empty() && op == "assign" {
+                let target = model.entity(&f.target).map_err(Fault::invalid)?;
+                let key = target.key().map_err(Fault::invalid)?;
+                if field(target, &selector["key"]["field"])?.map(|f| f.number) == Some(key.number) {
+                    // The last operation of an edge is what is written.
+                    out.1.retain(|v| *v != f.name);
+                    out.0.retain(|(v, _)| *v != f.name);
+                    out.0
+                        .push((f.name.clone(), typed(key, &entry[op]["value"]).ok()));
+                }
+            }
+            continue;
+        }
+        let Some(f) = field(e, &selector["key"]["field"])? else {
+            if op != "test" && !skip {
+                return Err(Fault::invalid("patch field does not exist"));
+            }
+            continue;
+        };
+        match op {
+            "nest" if !f.target.is_empty() => {
+                for sub in entry["nest"]["delta"]["entries"]
+                    .as_array()
+                    .ok_or_else(|| Fault::invalid("missing nested delta"))?
+                {
+                    moved(model, e, sub, Some(f), depth + 1, out)?;
+                }
+            }
+            "remove" if !f.target.is_empty() && f.collection.is_empty() => {
+                out.0.retain(|(v, _)| *v != f.name);
+                out.1.retain(|v| *v != f.name);
+                out.1.push(f.name.clone())
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

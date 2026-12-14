@@ -63,12 +63,70 @@ impl Fixture {
             .batch_execute(sql)
             .expect("the fixture's statement");
     }
+
+    /// Where the fixture's database is: what the store opens, and what an
+    /// app that connects to the same database is given.
+    pub fn url(&self) -> String {
+        let path = self.dir.path().join("app.sqlite3");
+        path.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// How many rows `table` of the fixture's database holds, read behind
+    /// the store's back, and `None` when there is no such table.
+    pub fn count(&self, table: &str) -> Option<i64> {
+        use diesel::{Connection, QueryableByName, RunQueryDsl, sql_types::BigInt};
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        let mut db =
+            diesel::SqliteConnection::establish(&self.url()).expect("the fixture's database");
+        diesel::sql_query(format!("SELECT count(*) AS n FROM {table}"))
+            .get_result::<Count>(&mut db)
+            .ok()
+            .map(|c| c.n)
+    }
 }
 pub fn client(router: Router) -> (ServiceTransport<ConnectRpcService>, ClientConfig) {
     (
         ServiceTransport::new(ConnectRpcService::new(router)),
         ClientConfig::new("http://app.test".parse().unwrap()),
     )
+}
+/// What `router` answers a POST to `path` of `body` as it is, with
+/// `headers`: a request no generated client makes, such as one carrying a
+/// field its message does not have. The status, and the body's first frame
+/// -- all of it for a unary call; for a stream, its first message or the end
+/// it ended with.
+pub async fn raw(
+    router: Router,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> (http::StatusCode, Vec<u8>) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let mut r = http::Request::builder()
+        .method("POST")
+        .uri(format!("http://app.test{path}"));
+    for (k, v) in headers {
+        r = r.header(*k, *v);
+    }
+    let r = r
+        .body(http_body_util::Full::new(bytes::Bytes::from(body)))
+        .expect("a request");
+    let res = ConnectRpcService::new(router)
+        .oneshot(r)
+        .await
+        .unwrap_or_else(|e| panic!("the router: {e:?}"));
+    let (parts, mut body) = res.into_parts();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame.expect("a frame of the body").into_data() {
+            return (parts.status, data.to_vec());
+        }
+    }
+    (parts.status, Vec::new())
 }
 #[track_caller]
 pub fn assert_code<T>(result: Result<T, ConnectError>, expected: ErrorCode) {

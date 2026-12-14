@@ -45,6 +45,7 @@ fn exercise(url: &str) {
         presence: None,
         trace: vec![1; 16],
         action: "/app.RobotService/Move".into(),
+        delegated: false,
     };
     let begin = || Packet::Begin {
         id: "owner".into(),

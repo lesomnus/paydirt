@@ -45,8 +45,8 @@ asset_test.go	397	TestAnAddManyRefusalSaysWhichItemAndWhichField	verified	connec
 asset_test.go	429	TestAFileIsTheTenantsOfItsRowHoweverFarAway	verified	connect/sqlite	tests/fleet/assets.rs#L656	-	
 asset_test.go	519	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests/fleet/assets.rs#L753	-	
 asset_test.go	546	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
-assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	tracked			135	
-assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	tracked			135	
+assetcheck_test.go	60	TestAServerWhoseFilesHaveNoTablesDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L1940	-	this server makes the files' tables as it opens the database, as it makes its own (no `db.migrate`): a database with the app's tables gets them, and tables of a layout it does not know stop it
+assetcheck_test.go	88	TestFilesElsewhereAreAskedNothing	verified	connect/sqlite	tests/fleet/assets.rs#L1963	-	
 assetclient_test.go	56	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	89	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	144	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
@@ -120,8 +120,8 @@ files_test.go	339	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/
 files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L83	-	
 files_test.go	394	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-	
 files_test.go	426	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-	
-files_test.go	448	TestTheFilesAreKeptInOnePlace	tracked			135	
-files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135	
+files_test.go	448	TestTheFilesAreKeptInOnePlace	verified	connect/sqlite	tests/fleet/assets.rs#L1990	-	
+files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	verified	connect/sqlite	tests/fleet/assets.rs#L2008	-	
 files_test.go	503	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	
@@ -325,13 +325,13 @@ pdcmd_test.go	1201	TestATemplateThatDoesNotParseNamesItsFlag	verified	connect/sq
 plate_test.go	53	TestAWriteOfAnEntityNoRequestAddsMovesItsEdgeOnlyInsideTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L485	-	
 plate_test.go	96	TestAWriteOfAnEntityNoRequestAddsByANameThroughAnotherTenantIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L485	-	
 policy_test.go	61	TestAPolicyIsWhatASecondBinaryIsBuiltFrom	verified	connect/sqlite	web/generated-web-contracts.mjs#L68	-	
-portrait_test.go	67	TestAPortraitIsTheHoldersGet	verified	connect/sqlite	tests/fleet/assets.rs#L1645	-	
-portrait_test.go	108	TestAPortraitWithNoCredentialIsRefusedAsTheCallIs	verified	connect/sqlite	tests/fleet/assets.rs#L1677	-	
-portrait_test.go	129	TestAPolicyThatRefusesTheGetRefusesThePortrait	verified	connect/sqlite	tests/fleet/assets.rs#L1694	-	
-portrait_test.go	145	TestAPortraitDrawsOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1716	-	
-portrait_test.go	170	TestAPortraitIsOnTheAccessRecord	verified	connect/sqlite	tests/fleet/assets.rs#L1743	-	
+portrait_test.go	67	TestAPortraitIsTheHoldersGet	verified	connect/sqlite	tests/fleet/assets.rs#L1670	-	
+portrait_test.go	108	TestAPortraitWithNoCredentialIsRefusedAsTheCallIs	verified	connect/sqlite	tests/fleet/assets.rs#L1702	-	
+portrait_test.go	129	TestAPolicyThatRefusesTheGetRefusesThePortrait	verified	connect/sqlite	tests/fleet/assets.rs#L1719	-	
+portrait_test.go	145	TestAPortraitDrawsOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1741	-	
+portrait_test.go	170	TestAPortraitIsOnTheAccessRecord	verified	connect/sqlite	tests/fleet/assets.rs#L1768	-	
 portrait_test.go	193	TestASessionCookieIsAnsweredOnAPortrait	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L84	-	the portrait of a holder with none, admitted on a live session and refused on a dead one
-portrait_test.go	226	TestAPanicAfterTheChainIsAnsweredAsACallsIs	verified	connect/sqlite	tests/fleet/assets.rs#L1802	-	
+portrait_test.go	226	TestAPanicAfterTheChainIsAnsweredAsACallsIs	verified	connect/sqlite	tests/fleet/assets.rs#L1827	-	
 profile_test.go	30	TestAMessageFieldComesBack	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-	
 profile_test.go	69	TestAPatchReplacesAMessageWhole	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-	
 profile_test.go	113	TestAMessageFieldIsReachableFromSql	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L258	-	
@@ -354,70 +354,70 @@ relation_names_test.go	79	TestASubjectIsTypedByItsIdentifier	verified	unit	runti
 relation_names_test.go	96	TestARobotsEdgesAreItsFields	verified	unit	runtime/tests/reference_cases/relation.rs#L92	-	
 relation_names_test.go	112	TestTheRelationNamesSayWhatHoldsARowAndWhoCalls	verified	unit	runtime/tests/reference_cases/relation.rs#L109	-	
 relation_names_test.go	160	TestARenamedEntityKeepsItsEarlierType	verified	unit	runtime/tests/reference_cases/relation.rs#L131	-	
-relation_read_test.go	169	TestAGuardThatAllowsEverythingChangesNothing	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	304	TestARefusedGetIsPermissionDenied	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	408	TestARefusedChildOfAListEdgeIsLeftOut	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	653	TestANameIsReadAsTheCallerWould	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	749	TestABoundedListIsOneCheck	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	801	TestAnOpenListIsNarrowedByWhatTheListerSays	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	865	TestAWatchIsAskedThroughItsGetAndItsList	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	964	TestAWriteNamingARefusedRowIsPermissionDenied	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1020	TestAnAddIsNotAskedAboutTheRowItMade	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1045	TestACheckerThatCannotAnswerFailsTheRead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1080	TestARelationCostsWhatItSays	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1171	TestASkipIsByTheOuterMethod	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1209	TestRelationsAreAskedInsideATransaction	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_read_test.go	169	TestAGuardThatAllowsEverythingChangesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L2659	-	
+relation_read_test.go	304	TestARefusedGetIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L355	-	
+relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	verified	connect/sqlite	tests/fleet/relation.rs#L377	-	
+relation_read_test.go	408	TestARefusedChildOfAListEdgeIsLeftOut	verified	unit	runtime/src/relation/tests.rs#L451	-	
+relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	verified	connect/sqlite	tests/fleet/relation.rs#L435	-	nothing read is held as no call of the store; the Go scope's read count is not ported
+relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	tracked			133	the name is resolved in the call's transaction; resolving it before the engine is asked, outside, is #133's last part
+relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	verified	connect/sqlite	tests/fleet/relation.rs#L527	-	
+relation_read_test.go	653	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L612	-	
+relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2148	-	
+relation_read_test.go	749	TestABoundedListIsOneCheck	verified	connect/sqlite	tests/fleet/relation.rs#L655	-	
+relation_read_test.go	801	TestAnOpenListIsNarrowedByWhatTheListerSays	verified	connect/sqlite	tests/fleet/relation.rs#L695	-	
+relation_read_test.go	865	TestAWatchIsAskedThroughItsGetAndItsList	verified	connect/sqlite	tests/fleet/relation.rs#L797	-	
+relation_read_test.go	964	TestAWriteNamingARefusedRowIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L880	-	
+relation_read_test.go	1020	TestAnAddIsNotAskedAboutTheRowItMade	verified	connect/sqlite	tests/fleet/relation.rs#L932	-	
+relation_read_test.go	1045	TestACheckerThatCannotAnswerFailsTheRead	verified	connect/sqlite	tests/fleet/relation.rs#L1015	-	
+relation_read_test.go	1080	TestARelationCostsWhatItSays	verified	connect/sqlite	tests/fleet/relation.rs#L1134	-	the sink-alone count of a Patch whose edge names nothing has no counterpart: the store is reached through the gate alone
+relation_read_test.go	1171	TestASkipIsByTheOuterMethod	verified	connect/sqlite	tests/fleet/relation.rs#L1265	-	
+relation_read_test.go	1209	TestRelationsAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L1877	-	the caller's transaction is an RPC's request transaction
 relation_read_test.go	1243	TestNoPatternSelectsARecordingEntity	verified	unit	runtime/tests/reference_cases/relation.rs#L144	-	
-relation_read_test.go	1277	TestANameCostsTheSameWhetherOrNotItNamesARow	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1423	TestANameIsResolvedOnce	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1450	TestAKeyThatIsNoIdentifierIsNotShown	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1515	TestNoRowHoldsTheIdentifierOfNoRow	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1608	TestNotFoundByKeyNeverTellsOfARowTheCallerMayNotRead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1675	TestARefusalByNameIsOnlyInTheCallersTenant	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1706	TestARefusalCarriesNothingOfTheRow	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1745	TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1791	TestAGuardThatAllowsEverythingAnswersAsNoGuard	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	1934	TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	2247	TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	2432	TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_read_test.go	1277	TestANameCostsTheSameWhetherOrNotItNamesARow	verified	connect/sqlite	tests/fleet/relation.rs#L2192	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time; the recorder stack is Go's
+relation_read_test.go	1423	TestANameIsResolvedOnce	verified	connect/sqlite	tests/fleet/relation.rs#L2307	-	held as the store being handed the key the name was decided as; renaming between the reads needs a Go scope hook
+relation_read_test.go	1450	TestAKeyThatIsNoIdentifierIsNotShown	verified	connect/sqlite	tests/fleet/relation.rs#L2344	-	
+relation_read_test.go	1515	TestNoRowHoldsTheIdentifierOfNoRow	verified	connect/sqlite	tests/fleet/relation.rs#L2399	-	
+relation_read_test.go	1608	TestNotFoundByKeyNeverTellsOfARowTheCallerMayNotRead	verified	connect/sqlite	tests/fleet/relation.rs#L2457	-	
+relation_read_test.go	1675	TestARefusalByNameIsOnlyInTheCallersTenant	verified	connect/sqlite	tests/fleet/relation.rs#L2535	-	
+relation_read_test.go	1706	TestARefusalCarriesNothingOfTheRow	verified	connect/sqlite	tests/fleet/relation.rs#L2566	-	a Guard has no logger of its own: held on the process log
+relation_read_test.go	1745	TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough	verified	connect/sqlite	tests/fleet/relation.rs#L2604	-	
+relation_read_test.go	1791	TestAGuardThatAllowsEverythingAnswersAsNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1406	-	
+relation_read_test.go	1934	TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1542	-	held as answers, the call the store is handed and what the engine is asked; statement shapes and the sink-alone and recorder stacks are Go's
+relation_read_test.go	2247	TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1750	-	statements are held as the call the store is handed; the sink-alone and recorder stacks are Go's
+relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	tracked	connect/sqlite	tests/fleet/relation.rs#L1919	133	held as with no Guard; a call the store refuses fails the request transaction here, where payday's goes on; decided with #133's last part
+relation_read_test.go	2432	TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine	verified	connect/sqlite	tests/fleet/relation.rs#L2018	-	held through the gate; the sink-alone answer has no counterpart
+relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	verified	connect/sqlite	tests/fleet/relation.rs#L2064	-	held through the gate; the sink-alone answer has no counterpart
+relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified	connect/sqlite	tests/fleet/relation.rs#L2081	-	
 relation_records_test.go	290	TestARefusedRobotsRecordsAreNotHiddenByTheRelations	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	392	TestTheRecordReadsAreAnAuditorsRole	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	456	TestAHistoryIsAnsweredToWhoeverMayReadItsSubject	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	128	TestAWriteNeedsARead	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	764	TestWritesAreAskedInsideATransaction	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	verified	connect/sqlite	tests/fleet/relation.rs#L3952	-	the app's stream records an update's previous image, so the allowed Robot's update is two Checks
+relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	verified	connect/sqlite	tests/fleet/relation.rs#L3991	-	
+relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	verified	connect/sqlite	tests/fleet/relation.rs#L4022	-	
+relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	verified	connect/sqlite	tests/fleet/relation.rs#L4059	-	
+relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	verified	connect/sqlite	tests/fleet/relation.rs#L4425	-	
+relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	verified	connect/sqlite	tests/fleet/relation.rs#L4099	-	Paydirt's resource filter has no expression that fails on an image; the refused image is one the filter matches, and is not sent
+relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L4150	-	
+relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4202	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
+relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4227	-	
+relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3952	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
+relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	a stream to a caller with no credential needs a public read of a decided entity, which no fleet app serves yet
+relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4270	-	
+relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3077	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
+relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3196	-	nothing recorded is held as no write reaching the store
+relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3274	-	
+relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3416	-	
+relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	verified	connect/sqlite	tests/fleet/relation.rs#L3469	-	the entity's edges are in the order of the model, by field number; Go's name table holds them in the order they are declared
+relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	verified	connect/sqlite	tests/fleet/relation.rs#L3571	-	the event kept is held as no event call reaching the store
+relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	verified	connect/sqlite	tests/fleet/relation.rs#L3596	-	
+relation_write_test.go	764	TestWritesAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L3639	-	the caller's transaction is an RPC's request transaction
+relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	verified	connect/sqlite	tests/fleet/relation.rs#L3662	-	
+relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	verified	connect/sqlite	tests/fleet/relation.rs#L3701	-	
+relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
+relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3748	-	
+relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
 relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	not-applicable			-	pins the Go generator: a request field and a name-table edge agree by name; Paydirt reads both from one model
-relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
+relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	verified	connect/sqlite	tests/fleet/relation.rs#L4390	-	the provider is asked once a call, payday's remembered shape: a call's queries do not ask it again
 relationships_guide_test.go	322	TestRelationshipsGuideAdapterDecidesWritesByTheirParents	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRemainNull	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	52	TestDirectMethodRefusesRepresentationAtTransportAndInsideTheProcess	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	

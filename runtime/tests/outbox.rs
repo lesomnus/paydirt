@@ -68,6 +68,7 @@ async fn publication_is_confirmed_before_deletion() {
             presence: None,
             trace: vec![0; 16],
             action: "/app.CellService/Add".into(),
+            delegated: false,
         };
         store
             .handle(Packet::Begin {

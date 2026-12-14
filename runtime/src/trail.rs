@@ -215,6 +215,7 @@ impl Transaction<'_> {
             frame: None,
             failed: None,
             reason: None,
+            decided: None,
         };
         for (own, data) in [("OWN_AUDIT", audit), ("OWN_OUTBOX", outbox)] {
             if (own == "OWN_AUDIT" && !audit_on) || (own == "OWN_OUTBOX" && !recorder.outbox) {

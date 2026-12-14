@@ -249,6 +249,7 @@ impl Transaction<'_> {
             frame: frame.or(host_frame.as_ref()),
             failed: None,
             reason: None,
+            decided: None,
         };
         let record = db.owned_entity("OWN_NOTIFICATION")?.clone();
         let receipts = db.owned_entity("OWN_NOTIFICATION_RECEIPT")?.clone();
@@ -482,6 +483,7 @@ impl Transaction<'_> {
                 frame: None,
                 failed: None,
                 reason: None,
+                decided: None,
             };
             queue.insert(&e,&json!({"actorId":value::encoded(&nil),"tenantId":r.tenant,"method":by,"by":by,"objectId":r.tenant,
                 "routes":value::encoded(&serde_json::to_vec(&routes).map_err(|e|Fault::internal(e.to_string()))?),"signal":signal}))?;
@@ -783,7 +785,7 @@ impl crate::Store {
                 let tenant=value::bytes(&row["tenantId"])?;
                 let ref_id=json!({"id":row["id"]});
                 let frame=crate::entitle::deployment(tenant,"payday.notify.expire");
-                let mut writer=Transaction{scope_rules:tx.scope_rules,pending_access:None,inputs:tx.inputs,trail:tx.trail,resources:tx.resources,topic_policy:None,admission:None,origin:None,seen:None,changes:tx.changes,outbox:tx.outbox,searched:tx.searched.as_deref_mut(),namer:tx.namer,db:tx.db,model:tx.model,policies:tx.policies,scope:&Scope::Internal,frame:Some(&frame),failed:None,reason:None};
+                let mut writer=Transaction{scope_rules:tx.scope_rules,pending_access:None,inputs:tx.inputs,trail:tx.trail,resources:tx.resources,topic_policy:None,admission:None,origin:None,seen:None,changes:tx.changes,outbox:tx.outbox,searched:tx.searched.as_deref_mut(),namer:tx.namer,db:tx.db,model:tx.model,policies:tx.policies,scope:&Scope::Internal,frame:Some(&frame),failed:None,reason:None,decided:None};
                 let mut del=Query::new("");
                 let k=del.param(Bind::Bytes(value::bytes(&row["id"])?),d);
                 del.sql=format!("DELETE FROM {} WHERE {}={k}",quote(&r.table()),quote(&r.field("notification_id").map_err(Fault::internal)?.column()));

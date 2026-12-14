@@ -45,6 +45,7 @@ copyfile(repo / "tests/fleet/assets.rs", app / "tests/assets.rs")
 copyfile(repo / "tests/fleet/contract.rs", app / "tests/contract.rs")
 copyfile(repo / "tests/fleet/failures.rs", app / "tests/failures.rs")
 copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
+copyfile(repo / "tests/fleet/relation.rs", app / "tests/relation.rs")
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
 # A route of the app's own served as an RPC through the chain (payday's portrait).

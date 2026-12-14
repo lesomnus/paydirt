@@ -50,8 +50,11 @@ impl Transaction<'_> {
         Ok(format!("r.{}={param}", quote(&f.column())))
     }
     fn filters(&mut self, e: &Entity, q: &mut Query, fs: &[Value], spec: &Value) -> Result<String> {
-        if fs.len() > 32 {
-            return Err(Fault::invalid("at most 32 filters"));
+        if fs.len() > crate::MOST_FILTERS {
+            return Err(Fault::invalid(format!(
+                "at most {} filters",
+                crate::MOST_FILTERS
+            )));
         }
         let mut any = Vec::new();
         for filter in fs {

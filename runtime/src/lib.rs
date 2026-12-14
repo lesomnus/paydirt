@@ -49,6 +49,8 @@ mod value;
 mod watch;
 pub use driver::Connection;
 use driver::Driver;
+#[cfg(feature = "assets-sql")]
+pub use driver::files_connector;
 pub use notify::TopicGrants;
 use paydirt_model::Model;
 use serde::{Deserialize, Serialize};
@@ -303,7 +305,14 @@ impl Default for Inputs {
 /// A host hook can narrow an entity's existing visibility with typed equality predicates.
 pub type ScopeRule =
     std::sync::Arc<dyn Fn(&str, Option<&Frame>) -> Result<Vec<(String, Value)>> + Send + Sync>;
+/// The most items one AddMany adds.
+pub const MOST_ITEMS: usize = 1000;
+/// The most filters one List or Watch is given.
+pub const MOST_FILTERS: usize = 32;
+/// What is shown every packet a store is handed, before it is handled.
+pub type Tap = std::sync::Arc<dyn Fn(&Packet) + Send + Sync>;
 pub struct Store {
+    tap: Option<Tap>,
     scope_rules: Option<Vec<ScopeRule>>,
     pending_reads: Vec<Value>,
     trail: Option<audit_content::Recorder>,
@@ -353,9 +362,17 @@ impl Store {
             session: None,
             pending_reads: vec![],
             scope_rules: None,
+            tap: None,
             model,
             policies,
         })
+    }
+    /// Shows `tap` every packet this store is handed, as it is handed it: what
+    /// a test says a call cost the store by. The store's statements follow from
+    /// the packets and the rows alone.
+    pub fn with_tap(mut self, tap: Tap) -> Self {
+        self.tap = Some(tap);
+        self
     }
     pub fn with_scopes(mut self, rules: Vec<ScopeRule>) -> Result<Self> {
         if self.scope_rules.is_some() {
@@ -544,6 +561,7 @@ impl Store {
                 frame,
                 failed: None,
                 reason: None,
+                decided: None,
             };
             let result = f(&mut tx);
             if let Some(err) = tx.failed {
@@ -594,6 +612,9 @@ pub struct Transaction<'a> {
     failed: Option<Fault>,
     /// Why this transaction's writes are made: on every line of the trail it writes.
     reason: Option<String>,
+    /// What the relations decided this call may match, met in every wall
+    /// ([relation::Verdict]); none for a call no Guard decided.
+    decided: Option<&'a relation::Verdict>,
 }
 impl Policy {
     fn past_write(&self, method: &str) -> bool {
@@ -642,7 +663,7 @@ impl Transaction<'_> {
             return Err(Fault::denied("direct credential required"));
         }
         if matches!(self.scope, Scope::Account { .. })
-            && !matches!(call.method.as_str(), "Get" | "List")
+            && !matches!(call.method.as_str(), "Get" | "List" | "$relation_names")
         {
             return Err(Fault::denied("account read scopes permit Get and List"));
         }
