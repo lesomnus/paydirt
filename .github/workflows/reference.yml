@@ -37,4 +37,14 @@ jobs:
           PDTEST_POSTGRES: postgres://postgres:paydirt@127.0.0.1:5432/reference?sslmode=disable
         run: |
           ./scripts/with-spicedb.sh ./scripts/with-opensearch.sh bash -c 'go test -C internal/apptest -json ./cmd -count=1 > "$RUNNER_TEMP/reference.jsonl"'
-      - run: python3 scripts/reference-tests.py upstream-go --go-json "$RUNNER_TEMP/reference.jsonl"
+      # Also after a failed run, whose output is only in the file: it names each
+      # test that failed, with what it printed, or what the package printed
+      # when the run ended before a test could fail (a panic, a timeout).
+      - if: ${{ !cancelled() }}
+        run: python3 scripts/reference-tests.py upstream-go --go-json "$RUNNER_TEMP/reference.jsonl"
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-go-test
+          path: ${{ runner.temp }}/reference.jsonl
+          if-no-files-found: ignore
