@@ -1,0 +1,2766 @@
+#![cfg(feature = "client")]
+//! payday's relation read cases (`internal/apptest/cmd/relation_read_test.go`),
+//! through this app's own router, in process: a Guard installed on the
+//! `Database` decides, before any call reaches the store, which rows of an
+//! entity the relations let the call match, and the store meets what it
+//! decided as a predicate of the call's scope. The engine is pdtest's, in
+//! memory (`paydirt_test::relation::Engine`): a map of refused objects.
+//!
+//! What is under test is payday's: a row the relations refuse is never
+//! matched -- a List does not show it, a filter cannot tell of it -- and a call
+//! naming one row answers its refusal PermissionDenied, decided before the row
+//! is looked for, so that by key it is one answer at one cost for a row
+//! present, behind the wall, erased or never made.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use connectrpc::{ConnectError, client::ClientConfig};
+use fleet::{
+    router,
+    services::{
+        app::{CellServiceClient, HolderServiceClient, RobotServiceClient},
+        shared::ThingServiceClient,
+    },
+    transport::{self, Database, MODEL, POLICIES},
+};
+use futures_util::future::BoxFuture;
+use paydirt_store::{
+    Call, Packet, Scope, ScopeRule, Store,
+    relation::{Action, Checker, Failed, Guard, Lister, Listing, Options, Query, Readable, UNREAD},
+};
+use paydirt_test::relation::Engine;
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+    time::Duration,
+};
+
+type Transport = connectrpc::client::ServiceTransport<connectrpc::ConnectRpcService>;
+
+const GET: &str = "/app.RobotService/Get";
+const LIST: &str = "/app.RobotService/List";
+const WATCH: &str = "/app.RobotService/Watch";
+const ROBOT: u8 = 7;
+
+/// Clients of a server of the app, as the tenant's member.
+struct Client {
+    robots: RobotServiceClient<Transport>,
+    cells: CellServiceClient<Transport>,
+    holders: HolderServiceClient<Transport>,
+    #[allow(dead_code)]
+    things: ThingServiceClient<Transport>,
+}
+
+/// What a caller is answered: the message, or the error's code, words and
+/// details -- what a caller can tell apart.
+#[derive(Clone, Debug, PartialEq)]
+enum Answer {
+    Ok(Value),
+    Err(String, String, String),
+}
+impl Answer {
+    fn code(&self) -> &str {
+        match self {
+            Answer::Ok(_) => "Ok",
+            Answer::Err(c, ..) => c,
+        }
+    }
+    fn message(&self) -> &str {
+        match self {
+            Answer::Ok(_) => "",
+            Answer::Err(_, m, _) => m,
+        }
+    }
+    fn value(&self) -> &Value {
+        match self {
+            Answer::Ok(v) => v,
+            Answer::Err(..) => panic!("{self:?} is not an answer"),
+        }
+    }
+}
+fn answer<T: serde::Serialize>(r: Result<T, ConnectError>) -> Answer {
+    match r {
+        Ok(v) => Answer::Ok(serde_json::to_value(v).unwrap()),
+        Err(e) => Answer::Err(
+            format!("{:?}", e.code),
+            e.message.unwrap_or_default(),
+            format!("{:?}", e.details),
+        ),
+    }
+}
+
+/// `$c.$m` asked `$req`, a request in its JSON.
+macro_rules! ask {
+    ($c:expr, $m:ident, $req:expr) => {
+        answer(
+            $c.$m(serde_json::from_value($req).unwrap())
+                .await
+                .map(|v| v.into_owned()),
+        )
+    };
+}
+
+/// Fails unless `a` is the answer to a refused read, exactly: the code, the
+/// words, and nothing more.
+#[track_caller]
+fn unread(a: &Answer) {
+    assert_eq!(
+        a,
+        &Answer::Err("PermissionDenied".into(), UNREAD.into(), "[]".into()),
+        "not a refused read"
+    );
+}
+
+fn key(id: [u8; 16]) -> Value {
+    json!({"id": STANDARD.encode(id)})
+}
+fn id_of(v: &Value) -> [u8; 16] {
+    STANDARD
+        .decode(v.as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+fn slug(tenant: Value, alias: &str) -> Value {
+    json!({"slug":{"tenant":tenant,"alias":alias}})
+}
+fn acme() -> Value {
+    json!({"alias":"acme"})
+}
+/// A reference by identifier to a robot that was never there.
+fn absent() -> Value {
+    key(paydirt::mint(ROBOT))
+}
+
+/// The tenant's deployment, and the packets its store was handed.
+struct Built {
+    fixture: paydirt_test::Fixture,
+    tenant: [u8; 16],
+    holder: [u8; 16],
+    tapped: Arc<Mutex<Vec<Packet>>>,
+}
+
+fn build() -> Built {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    let tenant = paydirt_test::id(1, 300);
+    let mut b = Built {
+        fixture,
+        tenant,
+        holder: [0; 16],
+        tapped: Default::default(),
+    };
+    b.store()
+        .seed(vec![(
+            "app.Tenant".into(),
+            json!({"id":STANDARD.encode(tenant),"alias":"acme"}),
+        )])
+        .unwrap();
+    b.holder = id_of(
+        &b.under(
+            "app.Holder",
+            "Add",
+            json!({"tenant":key(tenant),"alias":"probe"}),
+        )["id"],
+    );
+    b
+}
+
+impl Built {
+    fn store(&self) -> Store {
+        let tapped = self.tapped.clone();
+        self.fixture
+            .store(MODEL, POLICIES)
+            .unwrap()
+            .with_tap(Arc::new(move |p| tapped.lock().unwrap().push(p.clone())))
+    }
+
+    /// The packets the store was handed since this was last asked.
+    fn packets(&self) -> Vec<Packet> {
+        std::mem::take(&mut self.tapped.lock().unwrap())
+    }
+
+    /// `method` of `entity` called as `tenant`, beneath the servers.
+    fn under_in(&self, tenant: [u8; 16], entity: &str, method: &str, request: Value) -> Value {
+        self.store()
+            .call(
+                &Scope::Tenant(tenant.to_vec()),
+                Call {
+                    entity: entity.into(),
+                    method: method.into(),
+                    request,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{entity}.{method}: {e:?}"))
+    }
+    fn under(&self, entity: &str, method: &str, request: Value) -> Value {
+        self.under_in(self.tenant, entity, method, request)
+    }
+
+    /// A cell of `tenant`, within `within` when there is one.
+    fn cell_in(&self, tenant: [u8; 16], alias: &str, within: Option<[u8; 16]>) -> [u8; 16] {
+        let mut req = json!({"tenant":key(tenant),"alias":alias});
+        if let Some(w) = within {
+            req["within"] = key(w);
+        }
+        id_of(&self.under_in(tenant, "app.Cell", "Add", req)["id"])
+    }
+    fn cell(&self, alias: &str) -> [u8; 16] {
+        self.cell_in(self.tenant, alias, None)
+    }
+
+    /// A robot of the tenant in `cell`.
+    fn robot_in(&self, alias: &str, cell: Option<[u8; 16]>) -> [u8; 16] {
+        let mut req =
+            json!({"tenant":key(self.tenant),"alias":alias,"secret":STANDARD.encode("hunter2")});
+        if let Some(c) = cell {
+            req["cell"] = key(c);
+        }
+        id_of(&self.under("app.Robot", "Add", req)["id"])
+    }
+
+    /// `n` robots of `tenant`, aliased `prefix` and a letter each.
+    fn sow(&self, tenant: [u8; 16], n: usize, prefix: &str) -> Vec<[u8; 16]> {
+        (0..n)
+            .map(|i| {
+                let alias = format!("{prefix}{}", (b'a' + i as u8) as char);
+                id_of(
+                    &self.under_in(
+                        tenant,
+                        "app.Robot",
+                        "Add",
+                        json!({"tenant":key(tenant),"alias":alias}),
+                    )["id"],
+                )
+            })
+            .collect()
+    }
+
+    /// A second tenant, "other", which the member is not.
+    fn other(&self) -> [u8; 16] {
+        let other = paydirt_test::id(1, 301);
+        self.store()
+            .seed(vec![(
+                "app.Tenant".into(),
+                json!({"id":STANDARD.encode(other),"alias":"other"}),
+            )])
+            .unwrap();
+        other
+    }
+
+    fn erase(&self, id: [u8; 16]) {
+        self.under("app.Robot", "Erase", key(id));
+    }
+
+    /// The robot as it is stored, beneath the servers.
+    fn robot(&self, id: [u8; 16]) -> Value {
+        self.under("app.Robot", "Get", json!({"ref":key(id)}))
+    }
+
+    fn database(&self, store: Store, guard: Option<Guard>) -> Database {
+        let principals =
+            json!({"member":{"tenant":hex::encode(self.tenant),"actor":hex::encode(self.holder)}});
+        let mut db = Database::from_store(store, &principals.to_string())
+            .unwrap()
+            .allow_general_writes(true);
+        if let Some(g) = guard {
+            db = db.with_relations(g);
+        }
+        db
+    }
+
+    fn serve_db(&self, db: Database) -> Client {
+        let (transport, config) = paydirt_test::client(router(db, "relation".into()));
+        let config: ClientConfig = config.with_default_header(
+            "authorization",
+            http::HeaderValue::from_static("Bearer member"),
+        );
+        Client {
+            robots: RobotServiceClient::new(transport.clone(), config.clone()),
+            cells: CellServiceClient::new(transport.clone(), config.clone()),
+            holders: HolderServiceClient::new(transport.clone(), config.clone()),
+            things: ThingServiceClient::new(transport, config),
+        }
+    }
+
+    /// The app with `guard` installed, or none.
+    fn serve(&self, guard: Option<Guard>) -> Client {
+        self.serve_db(self.database(self.store(), guard))
+    }
+
+    /// The app with a Guard of `e` over what `o` selects -- the robot and the
+    /// cell when it selects nothing -- installed.
+    fn guarded(&self, e: &Engine, o: Options) -> Client {
+        self.serve(Some(guard(e, o)))
+    }
+}
+
+/// A Guard of `e` over what `o` selects, the robot and the cell when it
+/// selects nothing.
+fn guard(e: &Engine, mut o: Options) -> Guard {
+    if o.entities.is_empty() {
+        o.entities = vec!["app.Robot".into(), "app.Cell".into()];
+    }
+    transport::relations(e.arc(), o).unwrap()
+}
+
+/// The first message a Watch of `request` sends, or what it fails with.
+async fn first(c: &Client, request: Value) -> Answer {
+    let r = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut s = c
+            .robots
+            .watch(serde_json::from_value(request).unwrap())
+            .await?;
+        match s.message().await? {
+            Some(v) => Ok(serde_json::to_value(v.to_owned_message()).unwrap()),
+            None => Ok(Value::Null),
+        }
+    })
+    .await
+    .expect("the watch said nothing at all");
+    answer(r)
+}
+
+fn ids(v: &Value) -> Vec<[u8; 16]> {
+    v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| id_of(&v["id"]))
+        .collect()
+}
+
+fn aliases(v: &Value) -> Vec<String> {
+    v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| v["alias"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// TestARefusedGetIsPermissionDenied: a row the relations refuse is answered
+/// PermissionDenied in the one message of a refused read, while a row behind
+/// the wall the engine allows is still the wall's NotFound.
+#[tokio::test]
+async fn a_refused_get_is_permission_denied() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let allowed = b.robot_in("allowed", Some(cell));
+    let walled = b.sow(b.other(), 1, "theirs-")[0];
+    let d = Engine::new();
+    d.refuse(&[refused]);
+    let c = b.guarded(&d, Options::default());
+
+    let wall = ask!(c.robots, get, json!({"ref":key(walled)}));
+    assert_eq!(wall.code(), "NotFound", "{wall:?}");
+    unread(&ask!(c.robots, get, json!({"ref":key(refused)})));
+    let got = ask!(c.robots, get, json!({"ref":key(allowed)}));
+    assert_eq!(got.value()["alias"], "allowed");
+}
+
+/// TestARefusedCarriedRowIsTheWallsReference: what the scope makes of an edge
+/// whose target it hides -- the reference, the identifier alone -- and the
+/// relations held to it: the same row, hidden one way and then the other, is
+/// the same answer. At the first edge and at the second, by a Get and a List.
+#[tokio::test]
+async fn a_refused_carried_row_is_the_walls_reference() {
+    let b = build();
+    let outer = b.cell("hall");
+    let inner = b.cell_in(b.tenant, "bay", Some(outer));
+    let robot = b.robot_in("arm", Some(inner));
+    let select =
+        json!({"alias":true,"cell":{"alias":true,"tenant":{"alias":true},"within":{"alias":true}}});
+    for (hidden, kept) in [(inner, "hall"), (outer, "bay")] {
+        // A scope that keeps one cell from everybody: what the wall does to a
+        // row of another tenant, done to a row of the caller's own.
+        let rule: ScopeRule = Arc::new(move |entity, _| {
+            Ok(if entity == "app.Cell" {
+                vec![("alias".into(), json!(kept))]
+            } else {
+                Vec::new()
+            })
+        });
+        let by_scope = b.serve_db(b.database(b.store().with_scopes(vec![rule]).unwrap(), None));
+        let d = Engine::new();
+        d.refuse(&[hidden]);
+        let by_relation = b.guarded(&d, Options::default());
+
+        let want = ask!(
+            by_scope.robots,
+            get,
+            json!({"ref":key(robot),"select":select})
+        );
+        assert_eq!(want.value()["alias"], "arm");
+        if hidden == inner {
+            assert_eq!(want.value()["cell"], key(inner), "{want:?}");
+        } else {
+            assert_eq!(want.value()["cell"]["alias"], "bay");
+            assert_eq!(want.value()["cell"]["tenant"]["alias"], "acme");
+            assert_eq!(want.value()["cell"]["within"], key(outer), "{want:?}");
+        }
+        assert_eq!(
+            ask!(
+                by_relation.robots,
+                get,
+                json!({"ref":key(robot),"select":select})
+            ),
+            want
+        );
+        // A List carries it as a Get does.
+        let listed = ask!(by_scope.robots, list, json!({"select":select}));
+        assert_eq!(listed.value()["items"][0]["cell"], want.value()["cell"]);
+        assert_eq!(
+            ask!(by_relation.robots, list, json!({"select":select})),
+            listed
+        );
+    }
+}
+
+/// TestARowNamedByKeyIsAskedAboutBeforeItIsRead: refused, a row that is
+/// there, one behind the wall, one erased and one that never was answer alike
+/// for every request that names one -- PermissionDenied, on one Check -- and
+/// none of them reaches the store: nothing is read, written or recorded.
+#[tokio::test]
+async fn a_row_named_by_key_is_asked_about_before_it_is_read() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let walled = b.sow(b.other(), 1, "theirs-")[0];
+    let erased = b.robot_in("erased", Some(cell));
+    b.erase(erased);
+    let never = paydirt::mint(ROBOT);
+    let d = Engine::new();
+    d.refuse(&[refused, walled, erased, never]);
+    let c = b.guarded(&d, Options::default());
+    let allowed = b.robot_in("allowed", Some(cell));
+    assert_eq!(
+        ask!(c.robots, get, json!({"ref":key(allowed)})).code(),
+        "Ok"
+    );
+    d.take();
+    b.packets();
+
+    let test = |r: Value| json!({"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"alias"}}}]},"test":{"value":{"s":r}}}]}});
+    for (name, call) in [
+        ("a Get", json!({"ref":null})),
+        (
+            "a Patch",
+            json!({"ref":null,"dateUpdatedForce":true,"alias":"renamed"}),
+        ),
+        (
+            "a Patch that changes nothing",
+            json!({"ref":null,"dateUpdatedForce":true}),
+        ),
+        (
+            "a Patch with an alias that is not one",
+            json!({"ref":null,"dateUpdatedForce":true,"alias":"  !! not an alias !!  "}),
+        ),
+        (
+            "a Patch with a version that is not the row's",
+            json!({"ref":null,"dateUpdated":"1970-01-01T00:00:01Z","alias":"x"}),
+        ),
+        (
+            "an Apply whose test fails",
+            json!({"ref":null,"patch":test(json!("wrong"))}),
+        ),
+        ("an Erase", Value::Null),
+    ] {
+        let mut calls = Vec::new();
+        for id in [refused, walled, erased, never] {
+            let mut req = call.clone();
+            let got = match name {
+                "a Get" => {
+                    req["ref"] = key(id);
+                    ask!(c.robots, get, req)
+                }
+                "an Apply whose test fails" => {
+                    req["ref"] = key(id);
+                    ask!(c.robots, apply, req)
+                }
+                "an Erase" => ask!(c.robots, erase, key(id)),
+                _ => {
+                    req["ref"] = key(id);
+                    ask!(c.robots, patch, req)
+                }
+            };
+            unread(&got);
+            let reached: Vec<_> = b
+                .packets()
+                .into_iter()
+                .filter(|p| matches!(p, Packet::Call { .. } | Packet::Decided { .. }))
+                .collect();
+            assert!(
+                reached.is_empty(),
+                "{name}: a row refused by key was looked for: {reached:?}"
+            );
+            calls.push(d.take().len());
+        }
+        assert_eq!(
+            calls,
+            [1, 1, 1, 1],
+            "{name}: the engine was asked a different number of times"
+        );
+    }
+    assert_eq!(
+        b.robot(refused)["alias"],
+        "refused",
+        "a refused row was written"
+    );
+}
+
+/// TestARefusedRowIsRefusedBeforeTheRequestIsValidated: a row refused is
+/// PermissionDenied whatever else is wrong with the request; an allowed one
+/// is answered as with no Guard. What is refused before the row is decided
+/// -- an Apply whose document cannot be compiled -- is refused first.
+#[tokio::test]
+async fn a_refused_row_is_refused_before_the_request_is_validated() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let allowed = b.robot_in("allowed", Some(cell));
+    let walled = b.sow(b.other(), 1, "theirs-")[0];
+    let never = paydirt::mint(ROBOT);
+    let d = Engine::new();
+    d.refuse(&[refused, walled, never]);
+    let (s, none) = (b.guarded(&d, Options::default()), b.serve(None));
+    let by_slug = |alias: &str| slug(key(b.tenant), alias);
+    let refs = [key(refused), key(walled), key(never), by_slug("refused")];
+
+    let doc = |entry: Value| json!({"delta":{"entries":[entry]}});
+    let cases: [(&str, bool, Value); 4] = [
+        (
+            "a Patch with an alias that is not one",
+            false,
+            json!({"dateUpdatedForce":true,"alias":"  !! not an alias !!  "}),
+        ),
+        (
+            "a Patch with a version that is not the row's",
+            false,
+            json!({"dateUpdated":"1970-01-01T00:00:01Z","alias":"x"}),
+        ),
+        (
+            "an Apply whose document does not compile",
+            true,
+            json!({"patch":doc(json!({"targets":{"selectors":[{"key":{"field":{"name":"nope"}}}]},"assign":{"value":{"s":"x"}}}))}),
+        ),
+        (
+            "an Apply whose test fails",
+            false,
+            json!({"patch":doc(json!({"targets":{"selectors":[{"key":{"field":{"name":"alias"}}}]},"test":{"value":{"s":"wrong"}}}))}),
+        ),
+    ];
+    for (name, above, req) in cases {
+        let call = async |c: &Client, r: &Value| {
+            let mut req = req.clone();
+            req["ref"] = r.clone();
+            if req.get("patch").is_some() {
+                ask!(c.robots, apply, req)
+            } else {
+                ask!(c.robots, patch, req)
+            }
+        };
+        let want = call(&none, &key(allowed)).await;
+        if above {
+            assert_eq!(want.code(), "InvalidArgument", "{name}: {want:?}");
+            for r in refs.iter().chain([&key(allowed)]) {
+                assert_eq!(call(&s, r).await, want, "{name}");
+            }
+            continue;
+        }
+        for r in &refs {
+            let a = call(&s, r).await;
+            assert_eq!(a.code(), "PermissionDenied", "{name}: {r}: {a:?}");
+            unread(&a);
+        }
+        let got = call(&s, &key(allowed)).await;
+        assert_ne!(got.code(), "Ok", "{name}");
+        assert_ne!(got.code(), "PermissionDenied", "{name}: {got:?}");
+        assert_eq!(got, want, "{name}");
+        assert_eq!(
+            call(&s, &by_slug("nobody")).await,
+            call(&none, &by_slug("nobody")).await,
+            "{name}"
+        );
+    }
+    for r in &refs {
+        unread(&ask!(s.robots, erase, r.clone()));
+    }
+    let v = ask!(s.robots, erase, by_slug("nobody"));
+    assert_ne!(v.value()["erased"], true, "{v:?}");
+    assert_eq!(
+        b.robot(refused)["alias"],
+        "refused",
+        "a row refused was erased"
+    );
+}
+
+/// TestANameIsReadAsTheCallerWould: a name of another entity's row -- a
+/// filter's tenant alias, a slug's tenant -- is read as the caller would read
+/// it: a tenant the relations refuse is a name of no row.
+#[tokio::test]
+async fn a_name_is_read_as_the_caller_would() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let tenant = |alias: &str| json!({"alias":alias});
+    let listed = async |c: &Client, alias: &str| {
+        ask!(
+            c.robots,
+            list,
+            json!({"filters":[{"ref":key(robot),"tenant":tenant(alias)}]})
+        )
+    };
+    let got = async |c: &Client, alias: &str| {
+        ask!(c.robots, get, json!({"ref":slug(tenant(alias), "arm")}))
+    };
+    let entities = || Options {
+        entities: vec!["app.Robot".into(), "app.Tenant".into()],
+        ..Default::default()
+    };
+    let d = Engine::new();
+    d.refuse(&[b.tenant]);
+    let hidden = b.guarded(&d, entities());
+    assert_eq!(
+        listed(&hidden, "nope").await,
+        listed(&hidden, "acme").await,
+        "the hidden tenant's alias is readable through a filter"
+    );
+    assert_eq!(got(&hidden, "acme").await.code(), "NotFound");
+    assert_eq!(got(&hidden, "nope").await, got(&hidden, "acme").await);
+
+    let allowed = b.guarded(&Engine::new(), entities());
+    assert_ne!(
+        listed(&allowed, "nope").await,
+        listed(&allowed, "acme").await,
+        "an allowed target no longer filters"
+    );
+    assert_eq!(got(&allowed, "acme").await.code(), "Ok");
+}
+
+/// TestABoundedListIsOneCheck: a List that names its rows by `ref` asks about
+/// them in one Check a page, and a refused one is in no page; a Watch's
+/// snapshot of them is one Check by the List.
+#[tokio::test]
+async fn a_bounded_list_is_one_check() {
+    let b = build();
+    let vs = b.sow(b.tenant, 4, "arm-");
+    let d = Engine::new();
+    d.refuse(&[vs[1]]);
+    let c = b.guarded(&d, Options::default());
+    let fs: Vec<Value> = vs.iter().map(|v| json!({"ref":key(*v)})).collect();
+    let mut got = Vec::new();
+    let mut after = String::new();
+    loop {
+        let res = ask!(
+            c.robots,
+            list,
+            json!({"size":1,"after":after,"order":"ROBOT_LIST_ORDER_ALIAS","filters":fs})
+        );
+        got.extend(aliases(res.value()));
+        let qs = d.take();
+        assert_eq!(qs.len(), 1, "one Check a List");
+        assert_eq!(qs[0].items.len(), 4);
+        assert!(d.take_listings().is_empty());
+        after = res.value()["next"].as_str().unwrap_or_default().to_owned();
+        if after.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(got, ["arm-a", "arm-c", "arm-d"]);
+
+    let res = first(&c, json!({"filters":fs[2..]})).await;
+    assert_eq!(res.value()["items"].as_array().unwrap().len(), 2, "{res:?}");
+    let listing = d.take().iter().filter(|q| q.by == LIST).count();
+    assert_eq!(listing, 1, "the snapshot was not one Check");
+    assert!(d.take_listings().is_empty());
+}
+
+/// TestAnOpenListIsNarrowedByWhatTheListerSays: a List that names no rows is
+/// narrowed to what the Lister says the caller may read, asked once a page;
+/// a cursor naming a row it did not list shows nothing of it; with no
+/// Lister it is Unimplemented, past `most` ResourceExhausted, and a Skip
+/// asks nothing.
+#[tokio::test]
+async fn an_open_list_is_narrowed_by_what_the_lister_says() {
+    let b = build();
+    let vs = b.sow(b.tenant, 6, "arm-");
+    let only = |keep: Vec<[u8; 16]>| {
+        move |_: &paydirt_store::relation::Listing| Ok(Readable::Ids(keep.clone()))
+    };
+    let d = Engine::new();
+    d.list_with(only(vec![vs[0], vs[2], vs[4]]));
+    let walk = async |c: &Client, after: &str| -> Result<Vec<String>, Answer> {
+        let mut got = Vec::new();
+        let mut after = after.to_owned();
+        loop {
+            let res = ask!(
+                c.robots,
+                list,
+                json!({"size":2,"after":after,"order":"ROBOT_LIST_ORDER_ALIAS"})
+            );
+            let Answer::Ok(v) = &res else { return Err(res) };
+            got.extend(aliases(v));
+            after = v["next"].as_str().unwrap_or_default().to_owned();
+            if after.is_empty() {
+                return Ok(got);
+            }
+        }
+    };
+    let c = b.guarded(&d, Options::default());
+    assert_eq!(walk(&c, "").await.unwrap(), ["arm-a", "arm-c", "arm-e"]);
+    let ls = d.take_listings();
+    assert_eq!(ls.len(), 2, "once a page");
+    assert_eq!(
+        (
+            ls[0].method.as_str(),
+            ls[0].by.as_str(),
+            ls[0].entity.as_str(),
+            ls[0].kind.as_str(),
+            ls[0].most
+        ),
+        (LIST, LIST, "app.Robot", "robot", 5000)
+    );
+    assert!(d.take().is_empty());
+
+    // A cursor after a row the Lister did not list, as one with no Guard
+    // answers it.
+    let none = b.serve(None);
+    let page = ask!(
+        none.robots,
+        list,
+        json!({"size":2,"order":"ROBOT_LIST_ORDER_ALIAS"})
+    );
+    assert_eq!(aliases(page.value()), ["arm-a", "arm-b"]);
+    let forged = page.value()["next"].as_str().unwrap().to_owned();
+    assert_eq!(walk(&c, &forged).await.unwrap(), ["arm-c", "arm-e"]);
+
+    d.list_with(|_| Ok(Readable::All));
+    assert_eq!(walk(&c, "").await.unwrap().len(), 6);
+
+    d.list_with(only(vec![vs[0], vs[1], vs[2]]));
+    let most = b.guarded(
+        &d,
+        Options {
+            most: 2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        walk(&most, "").await.unwrap_err().code(),
+        "ResourceExhausted"
+    );
+
+    let plain = Engine::new();
+    let unlisted = b.serve(Some(
+        transport::relations(
+            plain.checker(),
+            Options {
+                entities: vec!["app.Robot".into(), "app.Cell".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    ));
+    assert_eq!(
+        walk(&unlisted, "").await.unwrap_err().code(),
+        "Unimplemented"
+    );
+    assert!(plain.take().is_empty());
+
+    d.take_listings();
+    let skipped = b.guarded(
+        &d,
+        Options {
+            skip: Some(Arc::new(|m| m == LIST)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(walk(&skipped, "").await.unwrap().len(), 6);
+    assert!(d.take_listings().is_empty());
+}
+
+/// TestAWatchIsAskedThroughItsGetAndItsList: a Watch opened on a refused row
+/// is PermissionDenied, by key and by name; its snapshot holds only what its
+/// List may; a row refused after it was sent is gone when it is next written.
+#[tokio::test]
+async fn a_watch_is_asked_through_its_get_and_its_list() {
+    let b = build();
+    let cell = b.cell("bay");
+    let one = b.robot_in("one", Some(cell));
+    let two = b.robot_in("two", Some(cell));
+    let by_ref = |vs: &[[u8; 16]]| json!({"filters":vs.iter().map(|v| json!({"ref":key(*v)})).collect::<Vec<_>>()});
+
+    // Opened on a refused row, it is PermissionDenied.
+    let d = Engine::new();
+    d.refuse(&[two]);
+    let c = b.guarded(&d, Options::default());
+    unread(&first(&c, by_ref(&[one, two])).await);
+    unread(
+        &first(
+            &c,
+            json!({"filters":[{"ref":key(one)},{"ref":slug(key(b.tenant), "two")}]}),
+        )
+        .await,
+    );
+
+    // The snapshot holds only what is allowed.
+    let d = Engine::new();
+    d.refuse_with(move |q, v| q.by == LIST && v.object == two);
+    let c = b.guarded(&d, Options::default());
+    let res = first(&c, by_ref(&[one, two])).await;
+    assert_eq!(ids(res.value()), [one], "{res:?}");
+    let listed: Vec<_> = d.take().into_iter().filter(|q| q.by == LIST).collect();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].method, WATCH, "the outer method is the Watch");
+
+    // A row refused after it was sent is gone when it is next written.
+    let d = Engine::new();
+    let c = b.guarded(&d, Options::default());
+    let mut s = c
+        .robots
+        .watch(serde_json::from_value(by_ref(&[one])).unwrap())
+        .await
+        .unwrap();
+    macro_rules! next {
+        ($s:expr) => {{
+            let v = tokio::time::timeout(Duration::from_secs(10), $s.message())
+                .await
+                .expect("the watch said nothing")
+                .unwrap()
+                .unwrap();
+            serde_json::to_value(v.to_owned_message()).unwrap()
+        }};
+    }
+    let res = next!(s);
+    assert_eq!(res["items"][0]["value"]["alias"], "one");
+    d.refuse_with(move |q, v| q.by == GET && v.object == one);
+    let version = res["items"][0]["value"]["dateUpdated"].clone();
+    let patched = ask!(
+        c.robots,
+        patch,
+        json!({"ref":key(one),"dateUpdated":version,"alias":"renamed"})
+    );
+    assert_eq!(patched.code(), "Ok", "{patched:?}");
+    let res = next!(s);
+    assert_eq!(ids(&res), [one]);
+    assert_eq!(
+        res["items"][0].get("value"),
+        None,
+        "a row refused is said as one gone"
+    );
+
+    d.allow();
+    let v = b.robot(one);
+    let patched = ask!(
+        c.robots,
+        patch,
+        json!({"ref":key(one),"dateUpdated":v["dateUpdated"],"alias":"back"})
+    );
+    assert_eq!(patched.code(), "Ok", "{patched:?}");
+    let res = next!(s);
+    assert_eq!(res["items"][0]["value"]["alias"], "back");
+}
+
+/// TestAWriteNamingARefusedRowIsPermissionDenied: a write that sets an edge
+/// to a row the caller may not read -- by key, or by a name the wall lets it
+/// see -- is PermissionDenied, as a refused row named as the call's own is; a
+/// name of no row is the edge's NotFound.
+#[tokio::test]
+async fn a_write_naming_a_refused_row_is_permission_denied() {
+    let b = build();
+    let refused = b.cell("refused");
+    let allowed = b.cell("allowed");
+    let hidden = b.robot_in("hidden", Some(allowed));
+    let d = Engine::new();
+    d.refuse(&[refused, hidden]);
+    let c = b.guarded(&d, Options::default());
+    let add = |cell: [u8; 16], alias: &str| json!({"tenant":key(b.tenant),"cell":key(cell),"alias":alias});
+
+    unread(&ask!(c.robots, add, add(refused, "arm-refused")));
+    let robot = ask!(c.robots, add, add(allowed, "arm-allowed"));
+    let id = id_of(&robot.value()["id"]);
+    unread(&ask!(
+        c.robots,
+        patch,
+        json!({"ref":key(id),"dateUpdated":robot.value()["dateUpdated"],"cell":key(refused)})
+    ));
+    let entry = json!({"path":{"segments":[{"field":{"name":"cell"}}]},"targets":{"selectors":[{"key":{"field":{"name":"id"}}}]},"assign":{"value":{"x":STANDARD.encode(refused)}}});
+    unread(&ask!(
+        c.robots,
+        apply,
+        json!({"ref":key(id),"patch":{"delta":{"entries":[entry]}}})
+    ));
+    assert_eq!(b.robot(id)["cell"], key(allowed));
+
+    let link = async |r: Value| {
+        ask!(
+            c.holders,
+            patch,
+            json!({"ref":key(b.holder),"dateUpdatedForce":true,"robot":r})
+        )
+    };
+    unread(&link(slug(key(b.tenant), "hidden")).await);
+    unread(&link(key(hidden)).await);
+    let err = link(slug(key(b.tenant), "nobody")).await;
+    assert_eq!(
+        (err.code(), err.message()),
+        ("NotFound", "Robot not found"),
+        "{err:?}"
+    );
+    let holder = b.under("app.Holder", "Get", json!({"ref":key(b.holder)}));
+    assert!(
+        holder.get("robot").is_none_or(Value::is_null),
+        "a holder was pointed at a robot it may not read: {holder}"
+    );
+}
+
+/// TestAnAddIsNotAskedAboutTheRowItMade: an Add and an AddMany are one Check
+/// each, of the add alone: the row an Add answers with did not exist a
+/// moment ago.
+#[tokio::test]
+async fn an_add_is_not_asked_about_the_row_it_made() {
+    let b = build();
+    let d = Engine::new();
+    d.refuse_action(Action::read());
+    let c = b.guarded(
+        &d,
+        Options {
+            entities: vec!["app.Robot".into()],
+            ..Default::default()
+        },
+    );
+    let got = ask!(
+        c.robots,
+        add,
+        json!({"tenant":key(b.tenant),"alias":"made"})
+    );
+    assert_eq!(got.value()["alias"], "made");
+    let res = ask!(
+        c.robots,
+        add_many,
+        json!({"items":[{"tenant":key(b.tenant),"alias":"made-too"}]})
+    );
+    assert_eq!(res.value()["items"].as_array().unwrap().len(), 1);
+    let qs = d.take();
+    assert_eq!(qs.len(), 2, "an Add and an AddMany, one Check each");
+    for q in qs {
+        for v in q.items {
+            assert_eq!(v.action, Action::add(), "{} asked about a read", q.by);
+        }
+    }
+}
+
+/// An engine that fails as it is told to -- an error, a panic, no answer, an
+/// answer one short -- of every question, or of a Watch's alone.
+#[derive(Default)]
+struct Failing {
+    mode: AtomicU8,
+    watch_only: AtomicBool,
+}
+impl Failing {
+    fn on(&self, method: &str) -> u8 {
+        if self.watch_only.load(Ordering::SeqCst) && method != WATCH {
+            return 0;
+        }
+        self.mode.load(Ordering::SeqCst)
+    }
+}
+impl Checker for Failing {
+    fn check<'a>(&'a self, q: &'a Query) -> BoxFuture<'a, Result<Vec<bool>, Failed>> {
+        Box::pin(async move {
+            let n = q.items.len();
+            match self.on(&q.method) {
+                0 => Ok(vec![true; n]),
+                1 => Err(Failed("engine down".into())),
+                2 => panic!("engine down"),
+                3 => std::future::pending().await,
+                _ => Ok(vec![true; n - 1]),
+            }
+        })
+    }
+    fn lister(&self) -> Option<&dyn Lister> {
+        Some(self)
+    }
+}
+impl Lister for Failing {
+    fn readable<'a>(&'a self, l: &'a Listing) -> BoxFuture<'a, Result<Readable, Failed>> {
+        Box::pin(async move {
+            match self.on(&l.method) {
+                1 => Err(Failed("engine down".into())),
+                2 => panic!("engine down"),
+                3 => std::future::pending().await,
+                _ => Ok(Readable::All),
+            }
+        })
+    }
+}
+
+/// TestACheckerThatCannotAnswerFailsTheRead, and each way an engine fails
+/// held to the call it fails: no answer is served on an engine error, a
+/// panic, a timeout or an answer of the wrong length -- not of a Get, a List,
+/// a write, the rows a select carried, a Watch's opening, nor a row a Watch
+/// re-reads -- and nothing is written.
+#[tokio::test]
+async fn a_checker_that_cannot_answer_fails_the_call() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    for (mode, name, code) in [
+        (1, "an error", "Unavailable"),
+        (2, "a panic", "Unavailable"),
+        (3, "no answer", "DeadlineExceeded"),
+        (4, "an answer of the wrong length", "Unavailable"),
+    ] {
+        let engine = Arc::new(Failing::default());
+        let guard = |entities: &[&str]| {
+            transport::relations(
+                engine.clone(),
+                Options {
+                    entities: entities.iter().map(|v| v.to_string()).collect(),
+                    timeout: Duration::from_millis(50),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let c = b.serve(Some(guard(&["app.Robot", "app.Cell"])));
+        let carried = b.serve(Some(guard(&["app.Cell"])));
+        // A Watch that has sent a row, before the engine fails.
+        let mut s = c
+            .robots
+            .watch(serde_json::from_value(json!({"filters":[{"ref":key(robot)}]})).unwrap())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), s.message())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let failed = |a: Answer, what: &str| {
+            assert_eq!(a.code(), code, "{name}: {what}: {a:?}");
+        };
+        engine.mode.store(mode, Ordering::SeqCst);
+        failed(ask!(c.robots, get, json!({"ref":key(robot)})), "a Get");
+        failed(
+            ask!(c.robots, get, json!({"ref":slug(key(b.tenant), "arm")})),
+            "a Get by name",
+        );
+        failed(
+            ask!(
+                carried.robots,
+                get,
+                json!({"ref":key(robot),"select":{"cell":{"alias":true}}})
+            ),
+            "the rows a Get carried",
+        );
+        failed(
+            ask!(c.robots, list, json!({"filters":[{"ref":key(robot)}]})),
+            "a bounded List",
+        );
+        if mode != 4 {
+            // A Lister answers no list of Checks: it has no wrong length.
+            failed(ask!(c.robots, list, json!({})), "an open List");
+        }
+        failed(
+            ask!(
+                c.robots,
+                patch,
+                json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":"written"})
+            ),
+            "a Patch",
+        );
+        failed(
+            ask!(
+                c.robots,
+                add,
+                json!({"tenant":key(b.tenant),"alias":"made"})
+            ),
+            "an Add",
+        );
+        failed(
+            ask!(
+                c.robots,
+                add_many,
+                json!({"items":[{"tenant":key(b.tenant),"alias":"made"}]})
+            ),
+            "an AddMany",
+        );
+        failed(ask!(c.robots, erase, key(robot)), "an Erase");
+        failed(
+            first(&c, json!({"filters":[{"ref":key(robot)}]})).await,
+            "a Watch opened",
+        );
+        // The Watch that sent the row: the write is served, and the Watch's
+        // re-read of the row fails it.
+        engine.watch_only.store(true, Ordering::SeqCst);
+        let moved = ask!(
+            c.robots,
+            patch,
+            json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":"moved"})
+        );
+        assert_eq!(moved.code(), "Ok", "{moved:?}");
+        let ended = tokio::time::timeout(Duration::from_secs(10), s.message())
+            .await
+            .expect("the watch said nothing");
+        let ended =
+            answer(ended.map(|v| v.map(|v| serde_json::to_value(v.to_owned_message()).unwrap())));
+        failed(ended, "a row a Watch re-read");
+        let stored = b.robot(robot);
+        assert_eq!(stored["keeper"], "moved", "{name}: a write was served");
+        let made = b.under("app.Robot", "List", json!({}));
+        assert!(
+            !aliases(&made).contains(&"made".to_owned()),
+            "{name}: an Add was served"
+        );
+    }
+}
+
+/// TestARelationCostsWhatItSays: what each call asks the engine -- a name
+/// once in a call however often the request says it, the rows a list filtered
+/// by an edge carries once -- and that a reference that names nothing is
+/// refused before anything is asked.
+#[tokio::test]
+async fn a_relation_costs_what_it_says() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let d = Engine::new();
+    let c = b.guarded(
+        &d,
+        Options {
+            entities: vec!["*.*".into()],
+            ..Default::default()
+        },
+    );
+    let by_slug = slug(acme(), "arm");
+    let cost = |what: &str, a: Answer, checks: usize, lists: usize| {
+        assert_eq!(a.code(), "Ok", "{what}: {a:?}");
+        let qs = d.take();
+        assert_eq!(
+            qs.len(),
+            checks,
+            "{what}: {a:?}: {:?}",
+            qs.iter()
+                .map(|q| (
+                    &q.by,
+                    q.items
+                        .iter()
+                        .map(|v| (&v.entity, v.action.as_str()))
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(d.take_listings().len(), lists, "{what}");
+    };
+    cost(
+        "a Get by key",
+        ask!(c.robots, get, json!({"ref":key(robot)})),
+        1,
+        0,
+    );
+    cost(
+        "a Get by key that carries a cell",
+        ask!(
+            c.robots,
+            get,
+            json!({"ref":key(robot),"select":{"cell":{"alias":true}}})
+        ),
+        2,
+        0,
+    );
+    cost(
+        "a Get by slug, its tenant by alias",
+        ask!(c.robots, get, json!({"ref":by_slug})),
+        2,
+        0,
+    );
+    cost(
+        "a List with one tenant alias three times",
+        ask!(
+            c.robots,
+            list,
+            json!({"filters":[{"tenant":acme()},{"tenant":acme()},{"tenant":acme()}]})
+        ),
+        2,
+        1,
+    );
+    cost("an open List", ask!(c.robots, list, json!({})), 1, 1);
+    cost(
+        "a Patch by key",
+        ask!(
+            c.robots,
+            patch,
+            json!({"ref":key(robot),"dateUpdatedForce":true})
+        ),
+        1,
+        0,
+    );
+    cost(
+        "a Patch by slug, its tenant by alias",
+        ask!(
+            c.robots,
+            patch,
+            json!({"ref":by_slug,"dateUpdatedForce":true})
+        ),
+        2,
+        0,
+    );
+    cost("an Erase by key", ask!(c.robots, erase, absent()), 1, 0);
+
+    let nothing = json!({"slug":{"tenant":{},"alias":"arm"}});
+    let refused = |what: &str, a: Answer| {
+        assert_eq!(a.code(), "InvalidArgument", "{what}: {a:?}");
+        assert!(d.take().is_empty(), "{what}");
+        assert!(d.take_listings().is_empty(), "{what}");
+    };
+    refused(
+        "a Get by a slug whose tenant names nothing",
+        ask!(c.robots, get, json!({"ref":nothing})),
+    );
+    refused(
+        "a Patch by key whose edge names nothing",
+        ask!(
+            c.holders,
+            patch,
+            json!({"ref":key(b.holder),"dateUpdatedForce":true,"robot":nothing})
+        ),
+    );
+    refused(
+        "a List whose filter names nothing",
+        ask!(c.robots, list, json!({"filters":[{"tenant":{}}]})),
+    );
+
+    let only = Engine::new();
+    let c = b.guarded(
+        &only,
+        Options {
+            entities: vec!["app.Robot".into()],
+            ..Default::default()
+        },
+    );
+    assert_eq!(ask!(c.cells, get, json!({"ref":key(cell)})).code(), "Ok");
+    assert_eq!(ask!(c.holders, list, json!({})).code(), "Ok");
+    assert!(
+        only.take().is_empty(),
+        "an entity nobody selected was asked about"
+    );
+    assert!(only.take_listings().is_empty());
+}
+
+/// TestASkipIsByTheOuterMethod: a Skip is said of the method a caller called:
+/// a List skipped asks nothing, and a Watch, whose rows are read by its Get
+/// and its List, is asked about with the Watch as the outer method.
+#[tokio::test]
+async fn a_skip_is_by_the_outer_method() {
+    let b = build();
+    let vs = b.sow(b.tenant, 1, "arm-");
+    let d = Engine::new();
+    let c = b.guarded(
+        &d,
+        Options {
+            skip: Some(Arc::new(|m| m == LIST)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(ask!(c.robots, list, json!({})).code(), "Ok");
+    assert!(d.take().is_empty());
+    assert!(d.take_listings().is_empty(), "a skipped List was narrowed");
+
+    first(&c, json!({"filters":[{"ref":key(vs[0])}]}))
+        .await
+        .value();
+    let by_op: std::collections::BTreeMap<_, _> =
+        d.take().into_iter().map(|q| (q.by, q.method)).collect();
+    assert_eq!(
+        by_op,
+        [
+            (GET.to_owned(), WATCH.to_owned()),
+            (LIST.to_owned(), WATCH.to_owned())
+        ]
+        .into(),
+        "the snapshot's List was skipped with the List RPC"
+    );
+}
+
+/// What a Guard installed costs a call, against none: with none, the store is
+/// handed the call's packets as they were, and nothing more -- no name is
+/// resolved and no call carries a decision -- so it runs the statements it
+/// ran. With one, the call is decided.
+#[tokio::test]
+async fn no_guard_costs_nothing() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let calls = async |c: &Client| {
+        ask!(
+            c.robots,
+            get,
+            json!({"ref":slug(acme(), "arm"),"select":{"cell":{"alias":true}}})
+        );
+        ask!(c.robots, list, json!({"filters":[{"tenant":acme()}]}));
+        ask!(
+            c.robots,
+            patch,
+            json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(cell)})
+        );
+    };
+    let none = b.serve(None);
+    b.packets();
+    calls(&none).await;
+    let packets = b.packets();
+    let sent: Vec<_> = packets
+        .iter()
+        .filter_map(|p| match p {
+            Packet::Call { call, .. } => Some((call.method.clone(), call.request.clone())),
+            Packet::Decided { .. } => panic!("a call with no Guard carried a decision"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (
+                "Get".to_owned(),
+                json!({"ref":slug(acme(), "arm"),"select":{"cell":{"alias":true}}})
+            ),
+            ("List".to_owned(), json!({"filters":[{"tenant":acme()}]})),
+            (
+                "Patch".to_owned(),
+                json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(cell)})
+            ),
+        ],
+        "the store was handed what the caller sent, and nothing more"
+    );
+
+    let d = Engine::new();
+    let c = b.guarded(&d, Options::default());
+    calls(&c).await;
+    assert!(
+        b.packets()
+            .iter()
+            .any(|p| matches!(p, Packet::Decided { .. })),
+        "a Guard installed decided nothing"
+    );
+    assert!(!d.take().is_empty());
+}
+
+/// A key of the layout of a random UUID, version 4: no identifier of any
+/// entity's.
+fn v4_key() -> [u8; 16] {
+    let mut v = paydirt::mint(0);
+    v[6] = 0x40 | (v[6] & 15);
+    v[9] = 0xa5;
+    v
+}
+
+/// What `request` asks of `method` of the robots, by name, of `c`.
+async fn robots(c: &Client, method: &str, request: Value) -> Answer {
+    match method {
+        "Get" => ask!(c.robots, get, request),
+        "Patch" => ask!(c.robots, patch, request),
+        "Apply" => ask!(c.robots, apply, request),
+        "Erase" => ask!(c.robots, erase, request),
+        "List" => ask!(c.robots, list, request),
+        "Add" => ask!(c.robots, add, request),
+        "AddMany" => ask!(c.robots, add_many, request),
+        _ => unreachable!("{method}"),
+    }
+}
+
+/// The request of `verb` of the robots naming its row by `r`, or by nothing
+/// at all: a Patch with no version, refused before a row is written, and an
+/// Apply whose test holds, which writes nothing.
+fn naming(verb: &str, r: Option<&Value>) -> Value {
+    let mut req = match verb {
+        "Get" => json!({}),
+        "Patch" => json!({"keeper":"k"}),
+        "Apply" => {
+            json!({"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"test":{"value":{"s":""}}}]}}})
+        }
+        "Erase" => return r.cloned().unwrap_or(json!({})),
+        _ => unreachable!("{verb}"),
+    };
+    if let Some(r) = r {
+        req["ref"] = r.clone();
+    }
+    req
+}
+
+/// TestAGuardThatAllowsEverythingAnswersAsNoGuard: a Guard that allows
+/// everything answers a Get, a Patch, an Apply and an Erase as no Guard does,
+/// whatever the reference: a key of a row or of none, a name of a row or of
+/// none, or nothing at all -- with the tenant decided too. A row whose key is
+/// no identifier the Guard cannot show: not found, and not erased.
+#[tokio::test]
+async fn a_guard_that_allows_everything_answers_as_no_guard() {
+    let b = build();
+    let cell = b.cell("bay");
+    let seen = b.robot_in("seen", Some(cell));
+    let other = b.other();
+    let walled = b.sow(other, 1, "theirs-")[0];
+    let erased = b.robot_in("erased", Some(cell));
+    b.erase(erased);
+    let v4 = v4_key();
+    // A row no Minter made: this app makes none, but a database it is put
+    // over may hold one, made before it made its own keys.
+    let made = b.robot_in("v4", None);
+    b.fixture.execute(&format!(
+        r#"UPDATE "pd_app__Robot" SET f1 = X'{}' WHERE f1 = X'{}'"#,
+        hex::encode(v4),
+        hex::encode(made)
+    ));
+    assert_eq!(b.robot(v4)["alias"], "v4");
+    let random = v4_key();
+    let mine = |alias: &str| slug(key(b.tenant), alias);
+    let refs: Vec<(&str, Option<Value>)> = vec![
+        ("key: a visible row", Some(key(seen))),
+        ("key: another entity's identifier", Some(key(cell))),
+        ("key: a random key", Some(key(random))),
+        (
+            "key: three bytes",
+            Some(json!({"id":STANDARD.encode("abc")})),
+        ),
+        (
+            "key: the identifier of no row",
+            Some(key(paydirt_store::relation::none(ROBOT))),
+        ),
+        ("key: never made", Some(absent())),
+        ("key: behind the wall", Some(key(walled))),
+        ("key: erased", Some(key(erased))),
+        ("name: a visible row", Some(mine("seen"))),
+        ("name: nobody's", Some(mine("nobody"))),
+        ("name: another tenant's", Some(slug(key(other), "theirs-a"))),
+        ("name: an erased row's", Some(mine("erased"))),
+        ("nothing: nil", None),
+        ("nothing: an empty reference", Some(json!({}))),
+        ("nothing: an empty slug", Some(json!({"slug":{}}))),
+        (
+            "nothing: a slug with no tenant",
+            Some(json!({"slug":{"alias":"seen"}})),
+        ),
+        (
+            "nothing: a slug with an empty tenant",
+            Some(json!({"slug":{"tenant":{},"alias":"seen"}})),
+        ),
+    ];
+    let inherent = [
+        ("key: a visible row no Minter made", key(v4)),
+        ("name: a visible row no Minter made", mine("v4")),
+    ];
+    for decided in [
+        vec!["app.Robot", "app.Cell"],
+        vec!["app.Robot", "app.Cell", "app.Tenant"],
+    ] {
+        let entities = decided.iter().map(|v| v.to_string()).collect();
+        let (s, none) = (
+            b.guarded(
+                &Engine::new(),
+                Options {
+                    entities,
+                    ..Default::default()
+                },
+            ),
+            b.serve(None),
+        );
+        for verb in ["Get", "Patch", "Apply", "Erase"] {
+            for (what, r) in &refs {
+                let name = format!("tenants decided={}/{verb}/{what}", decided.len() == 3);
+                if verb == "Erase" && what.ends_with("a visible row") {
+                    // Erasing it is a write; each server erases a row of its own.
+                    let (g, n) = (
+                        b.robot_in(&format!("erase-g-{}", decided.len()), Some(cell)),
+                        b.robot_in(&format!("erase-n-{}", decided.len()), Some(cell)),
+                    );
+                    let (got, want) = (
+                        robots(&s, verb, key(g)).await,
+                        robots(&none, verb, key(n)).await,
+                    );
+                    assert_eq!(got, want, "{name}");
+                    continue;
+                }
+                let got = robots(&s, verb, naming(verb, r.as_ref())).await;
+                let want = robots(&none, verb, naming(verb, r.as_ref())).await;
+                assert_eq!(got, want, "{name}");
+            }
+            for (what, r) in &inherent {
+                let name = format!("tenants decided={}/{verb}/{what}", decided.len() == 3);
+                // The Guard first: the server with none erases the row.
+                let got = robots(&s, verb, naming(verb, Some(r))).await;
+                let want = robots(&none, verb, naming(verb, Some(r))).await;
+                match verb {
+                    "Erase" => assert_ne!(
+                        got.value()["erased"],
+                        true,
+                        "{name}: erased a row the Guard cannot show"
+                    ),
+                    // Refused for the version it did not give before the row
+                    // matters, with a Guard or without.
+                    "Patch" => assert_eq!(got, want, "{name}"),
+                    _ => assert_eq!(
+                        got.code(),
+                        "NotFound",
+                        "{name}: a row the Guard cannot show was shown: {got:?}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// The calls of the store a client's packets made, as `(method, request)`,
+/// decided or not.
+fn calls_of(ps: &[Packet]) -> Vec<(String, Value)> {
+    ps.iter()
+        .filter_map(|p| match p {
+            Packet::Call { call, .. } | Packet::Decided { call, .. } => {
+                Some((call.method.clone(), call.request.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard: an edge in a request
+/// body whose reference names nothing -- an empty one, an empty key, an empty
+/// slug, a slug with no tenant, or with an empty or a malformed tenant -- is
+/// refused as with no Guard: in the same words, with no name read for it, and
+/// without the engine being asked about it, of an Add, an AddMany, a Patch
+/// and a List filter, with the tenant decided too. The one name read a Guard
+/// adds is the call's own row's, named by a name.
+#[tokio::test]
+async fn an_edge_that_names_nothing_is_refused_as_with_no_guard() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let slug_of = |tenant: Option<Value>, alias: Option<&str>| {
+        let mut s = json!({});
+        if let Some(t) = tenant {
+            s["tenant"] = t;
+        }
+        if let Some(a) = alias {
+            s["alias"] = json!(a);
+        }
+        json!({ "slug": s })
+    };
+    let robots_: Vec<(&str, Value)> = vec![
+        ("an empty reference", json!({})),
+        ("an empty key", json!({"id":""})),
+        ("an empty slug", slug_of(None, None)),
+        ("a slug with no tenant", slug_of(None, Some("x"))),
+        (
+            "a slug with an empty tenant",
+            slug_of(Some(json!({})), Some("x")),
+        ),
+        (
+            "a slug with a malformed tenant",
+            slug_of(Some(json!({"id":STANDARD.encode("abc")})), Some("x")),
+        ),
+    ];
+    let nothings: Vec<(&str, Value)> = vec![
+        ("an empty reference", json!({})),
+        ("an empty key", json!({"id":""})),
+    ];
+    let tenant = key(b.tenant);
+    // Each call: what it is, the entity whose reference names nothing, the
+    // client's service and method, and the request.
+    let mut calls: Vec<(String, &str, &str, &str, Value)> = Vec::new();
+    for (what, r) in &robots_ {
+        calls.push((
+            format!("Holder.Patch robot/{what}"),
+            "app.Robot",
+            "holders",
+            "Patch",
+            json!({"ref":key(b.holder),"dateUpdatedForce":true,"robot":r}),
+        ));
+        calls.push((
+            format!("Holder.Add robot/{what}"),
+            "app.Robot",
+            "holders",
+            "Add",
+            json!({"tenant":tenant,"robot":r}),
+        ));
+    }
+    for (what, r) in &nothings {
+        calls.push((
+            format!("Robot.Patch cell/{what}"),
+            "app.Cell",
+            "robots",
+            "Patch",
+            json!({"ref":key(robot),"dateUpdatedForce":true,"cell":r}),
+        ));
+        calls.push((
+            format!("Robot.Add cell/{what}"),
+            "app.Cell",
+            "robots",
+            "Add",
+            json!({"tenant":tenant,"cell":r,"alias":"added"}),
+        ));
+        // The first item is whole, so the second is refused by its index.
+        calls.push((format!("Robot.AddMany cell/{what}"), "app.Cell", "robots", "AddMany", json!({"items":[{"tenant":tenant,"cell":key(cell),"alias":"many-0"},{"tenant":tenant,"cell":r,"alias":"many-1"}]})));
+    }
+    for (what, r) in &nothings {
+        calls.push((
+            format!("Robot.Add tenant/{what}"),
+            "app.Tenant",
+            "robots",
+            "Add",
+            json!({"tenant":r,"alias":"added"}),
+        ));
+        calls.push((
+            format!("Robot.List tenant/{what}"),
+            "app.Tenant",
+            "robots",
+            "List",
+            json!({"filters":[{"tenant":r}]}),
+        ));
+        calls.push((
+            format!("Holder.List tenant/{what}"),
+            "app.Tenant",
+            "holders",
+            "List",
+            json!({"filters":[{"tenant":r}]}),
+        ));
+    }
+    let call = async |c: &Client, service: &str, method: &str, req: Value| match (service, method) {
+        ("holders", "Patch") => ask!(c.holders, patch, req),
+        ("holders", "Add") => ask!(c.holders, add, req),
+        ("holders", "List") => ask!(c.holders, list, req),
+        (_, m) => robots(c, m, req).await,
+    };
+    let domains = [("app.Robot", ROBOT), ("app.Cell", 10), ("app.Tenant", 1)];
+    for decided in [
+        vec!["app.Robot", "app.Cell"],
+        vec!["app.Robot", "app.Cell", "app.Tenant"],
+    ] {
+        let d = Engine::new();
+        let entities = decided.iter().map(|v| v.to_string()).collect();
+        let (s, none) = (
+            b.guarded(
+                &d,
+                Options {
+                    entities,
+                    ..Default::default()
+                },
+            ),
+            b.serve(None),
+        );
+        for (what, target, service, method, req) in &calls {
+            let name = format!("tenants decided={}/{what}", decided.len() == 3);
+            b.packets();
+            let want = call(&none, service, method, req.clone()).await;
+            let unguarded = calls_of(&b.packets());
+            d.take();
+            let got = call(&s, service, method, req.clone()).await;
+            let (guarded, asked) = (calls_of(&b.packets()), d.take());
+            assert_eq!(want.code(), "InvalidArgument", "{name}: no Guard: {want:?}");
+            assert_eq!(got, want, "{name}");
+            // The store is handed the call as with no Guard, or nothing: no
+            // name is read for the edge.
+            assert!(
+                guarded.iter().all(|(m, _)| m != "$relation_names"),
+                "{name}: a name was read: {guarded:?}"
+            );
+            assert!(
+                guarded.is_empty() || guarded == unguarded,
+                "{name}: {guarded:?} against {unguarded:?}"
+            );
+            let nothing =
+                paydirt_store::relation::none(domains.iter().find(|v| v.0 == *target).unwrap().1);
+            for q in &asked {
+                for v in &q.items {
+                    assert!(
+                        !(v.entity == *target && v.object == nothing),
+                        "{name}: asked about {target}'s None: {v:?}"
+                    );
+                    for l in &v.edges {
+                        // The edge that names nothing is to the zero
+                        // identifier; the AddMany's first item's is to its cell.
+                        assert_ne!(
+                            l.object, nothing,
+                            "{name}: an edge was handed to the engine as {target}'s None: {l:?}"
+                        );
+                        if l.entity == *target {
+                            assert!(l.object == [0; 16] || l.object == cell, "{name}: {l:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Refused for the edge before the row it writes is read or asked about,
+    // whatever row that is: one by a name, one the relations refuse, one
+    // behind the wall and one that never was -- as the gate's read of the
+    // edge refuses it first.
+    let refused = b.robot_in("refused", Some(cell));
+    let walled = b.sow(b.other(), 1, "theirs-")[0];
+    let d = Engine::new();
+    d.refuse(&[refused, walled]);
+    let (s, none) = (b.guarded(&d, Options::default()), b.serve(None));
+    let patch = |r: Value| json!({"ref":r,"dateUpdatedForce":true,"cell":{}});
+    let want = ask!(none.robots, patch, patch(key(robot)));
+    assert_eq!(want.code(), "InvalidArgument", "{want:?}");
+    for r in [
+        slug(key(b.tenant), "arm"),
+        key(robot),
+        key(refused),
+        key(walled),
+        absent(),
+    ] {
+        b.packets();
+        assert_eq!(ask!(s.robots, patch, patch(r.clone())), want, "{r}");
+        let read: Vec<_> = calls_of(&b.packets())
+            .into_iter()
+            .filter(|(m, _)| m == "$relation_names")
+            .collect();
+        assert!(read.is_empty(), "{r}: {read:?}");
+        assert!(
+            d.take().is_empty(),
+            "{r}: the row of a write refused for its edge was asked about"
+        );
+    }
+    b.erase(refused);
+
+    let robots_now = b.under("app.Robot", "List", json!({}));
+    assert_eq!(ids(&robots_now), [robot], "a robot was added");
+    let holder = b.under("app.Holder", "Get", json!({"ref":key(b.holder)}));
+    assert!(
+        holder.get("robot").is_none_or(Value::is_null),
+        "a holder was pointed at a robot"
+    );
+    assert_eq!(b.robot(robot)["cell"], key(cell), "a robot was moved");
+}
+
+/// TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard: a reference with no
+/// key and no whole name is refused by the store's validation as with no
+/// Guard -- in the same words, the store handed the same call, no name read
+/// for it, and nothing asked of the engine -- with the tenant decided too.
+#[tokio::test]
+async fn a_reference_that_names_nothing_is_refused_as_with_no_guard() {
+    let b = build();
+    let cell = b.cell("bay");
+    b.robot_in("seen", Some(cell));
+    let shapes: Vec<(&str, Option<Value>)> = vec![
+        ("nil", None),
+        ("empty", Some(json!({}))),
+        ("an empty key", Some(json!({"id":""}))),
+        ("an empty slug", Some(json!({"slug":{}}))),
+        (
+            "a slug with no tenant",
+            Some(json!({"slug":{"alias":"seen"}})),
+        ),
+        (
+            "a slug with an empty tenant",
+            Some(json!({"slug":{"tenant":{},"alias":"seen"}})),
+        ),
+        (
+            "a slug whose tenant's key is malformed",
+            Some(json!({"slug":{"tenant":{"id":STANDARD.encode("abc")},"alias":"seen"}})),
+        ),
+    ];
+    let request = |verb: &str, r: Option<&Value>| match verb {
+        "Patch" => {
+            let mut v = json!({"dateUpdatedForce":true,"keeper":"k"});
+            if let Some(r) = r {
+                v["ref"] = r.clone();
+            }
+            v
+        }
+        "Apply" => {
+            let mut v = json!({"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"k"}}}]}}});
+            if let Some(r) = r {
+                v["ref"] = r.clone();
+            }
+            v
+        }
+        "List" => json!({"filters":[match r { Some(r) => json!({"ref":r}), None => json!({}) }]}),
+        v => naming(v, r),
+    };
+    for decided in [
+        vec!["app.Robot", "app.Cell"],
+        vec!["app.Robot", "app.Cell", "app.Tenant"],
+    ] {
+        let d = Engine::new();
+        let entities = decided.iter().map(|v| v.to_string()).collect();
+        let (s, none) = (
+            b.guarded(
+                &d,
+                Options {
+                    entities,
+                    ..Default::default()
+                },
+            ),
+            b.serve(None),
+        );
+        for verb in ["Get", "Patch", "Apply", "Erase", "List"] {
+            for (what, r) in &shapes {
+                let name = format!("tenants decided={}/{verb}/{what}", decided.len() == 3);
+                if verb == "List" && r.is_none() {
+                    // A filter that is empty is no reference: it matches every row.
+                    continue;
+                }
+                b.packets();
+                let want = robots(&none, verb, request(verb, r.as_ref())).await;
+                let unguarded = calls_of(&b.packets());
+                d.take();
+                let got = robots(&s, verb, request(verb, r.as_ref())).await;
+                let (guarded, checks) = (calls_of(&b.packets()), d.take().len());
+                assert_eq!(want.code(), "InvalidArgument", "{name}: {want:?}");
+                assert_eq!(got, want, "{name}");
+                assert!(
+                    guarded.iter().all(|(m, _)| m != "$relation_names"),
+                    "{name}: a name was read: {guarded:?}"
+                );
+                assert!(
+                    guarded.is_empty() || guarded == unguarded,
+                    "{name}: {guarded:?} against {unguarded:?}"
+                );
+                assert_eq!(
+                    checks, 0,
+                    "{name}: a reference that names nothing was asked about"
+                );
+                assert!(d.take_listings().is_empty(), "{name}");
+            }
+        }
+    }
+}
+
+/// A transaction of the member's, as an RPC of the app's begins one, and the
+/// context its calls are made in.
+async fn begun(db: &Database) -> (connectrpc::RequestContext, transport::Guard) {
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "authorization",
+        http::HeaderValue::from_static("Bearer member"),
+    );
+    let ctx = connectrpc::RequestContext::new(headers);
+    let mut ctx = db
+        .authorize(ctx, "app.Robot", "Move", false, true, false)
+        .await
+        .unwrap();
+    let tx = db
+        .begin(&mut ctx)
+        .await
+        .unwrap()
+        .expect("no transaction begun");
+    (ctx, tx)
+}
+
+/// `method` of `entity` asked `request` in the transaction of `ctx`.
+async fn within(
+    db: &Database,
+    ctx: &connectrpc::RequestContext,
+    entity: &str,
+    method: &str,
+    request: Value,
+) -> Answer {
+    answer(db.rpc::<Value, Value>(ctx, entity, method, &request).await)
+}
+
+/// TestRelationsAreAskedInsideATransaction: the calls an RPC of the app makes
+/// in its transaction are asked about as calls of their own are, with the
+/// RPC as the outer method -- and a refused read leaves the transaction
+/// usable: nothing reached the store, so the reads and the writes after it go
+/// on and commit.
+#[tokio::test]
+async fn relations_are_asked_inside_a_transaction() {
+    let b = build();
+    let vs = b.sow(b.tenant, 2, "arm-");
+    let d = Engine::new();
+    d.refuse(&[vs[0]]);
+    let db = b.database(b.store(), Some(guard(&d, Options::default())));
+    let (ctx, tx) = begun(&db).await;
+    unread(&within(&db, &ctx, "app.Robot", "Get", json!({"ref":key(vs[0])})).await);
+    let res = within(
+        &db,
+        &ctx,
+        "app.Robot",
+        "List",
+        json!({"filters":[{"ref":key(vs[0])},{"ref":key(vs[1])}]}),
+    )
+    .await;
+    assert_eq!(ids(res.value()), [vs[1]]);
+    let qs = d.take();
+    assert_eq!(qs.len(), 2);
+    assert!(
+        qs.iter().all(|q| q.method == "/app.RobotService/Move"),
+        "{qs:?}"
+    );
+    let patched = within(
+        &db,
+        &ctx,
+        "app.Robot",
+        "Patch",
+        json!({"ref":key(vs[1]),"dateUpdatedForce":true,"keeper":"after"}),
+    )
+    .await;
+    assert_eq!(patched.code(), "Ok", "{patched:?}");
+    tx.finish(true).await.unwrap();
+    assert_eq!(b.robot(vs[1])["keeper"], "after");
+}
+
+/// TestAReferenceThatNamesNothingLeavesATransactionUsable, as the store holds
+/// it: inside an RPC's transaction, a request refused for a reference that
+/// names nothing -- an edge's, a filter's, or the slug's tenant of the call's
+/// own row -- is refused as with no Guard, and leaves the transaction as with
+/// no Guard: the store refused it, so the transaction ends with that refusal.
+#[tokio::test]
+async fn a_reference_that_names_nothing_leaves_a_transaction_as_with_no_guard() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let empty = json!({"slug":{"tenant":{},"alias":"arm"}});
+    let tenant = key(b.tenant);
+    let refused: Vec<(&str, &str, &str, Value)> = vec![
+        (
+            "Holder.Patch robot",
+            "app.Holder",
+            "Patch",
+            json!({"ref":key(b.holder),"dateUpdatedForce":true,"robot":empty}),
+        ),
+        (
+            "Holder.Add robot",
+            "app.Holder",
+            "Add",
+            json!({"tenant":tenant,"robot":empty}),
+        ),
+        (
+            "Robot.Patch cell",
+            "app.Robot",
+            "Patch",
+            json!({"ref":key(robot),"dateUpdatedForce":true,"cell":{}}),
+        ),
+        (
+            "Robot.AddMany cell",
+            "app.Robot",
+            "AddMany",
+            json!({"items":[{"tenant":tenant,"cell":{},"alias":"many"}]}),
+        ),
+        (
+            "Robot.List tenant",
+            "app.Robot",
+            "List",
+            json!({"filters":[{"tenant":{}}]}),
+        ),
+        ("Robot.Get", "app.Robot", "Get", json!({"ref":empty})),
+        (
+            "Robot.Patch",
+            "app.Robot",
+            "Patch",
+            json!({"ref":empty,"dateUpdatedForce":true}),
+        ),
+        (
+            "Robot.Apply",
+            "app.Robot",
+            "Apply",
+            json!({"ref":empty,"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"k"}}}]}}}),
+        ),
+        ("Robot.Erase", "app.Robot", "Erase", empty.clone()),
+    ];
+    let entities = || Options {
+        entities: vec!["app.Robot".into(), "app.Cell".into(), "app.Tenant".into()],
+        ..Default::default()
+    };
+    for (what, entity, method, req) in refused {
+        let mut ends = Vec::new();
+        for guarded in [false, true] {
+            let keeper = format!("{what}-{guarded}");
+            let db = b.database(
+                b.store(),
+                guarded.then(|| guard(&Engine::new(), entities())),
+            );
+            let (ctx, tx) = begun(&db).await;
+            let answered = within(&db, &ctx, entity, method, req.clone()).await;
+            assert_eq!(
+                answered.code(),
+                "InvalidArgument",
+                "{what}: guard={guarded}: {answered:?}"
+            );
+            let after = within(
+                &db,
+                &ctx,
+                "app.Robot",
+                "Patch",
+                json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":keeper}),
+            )
+            .await;
+            let finished = tx
+                .finish(true)
+                .await
+                .map_err(|e| format!("{:?}: {}", e.code, e.message.unwrap_or_default()));
+            let kept = b.robot(robot)["keeper"] == json!(keeper);
+            ends.push((answered, after, finished, kept));
+        }
+        assert_eq!(
+            ends[1], ends[0],
+            "{what}: a Guard left the transaction otherwise"
+        );
+    }
+}
+
+/// TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine, as this app's
+/// router serves it: an engine that refuses a write whose parent names no
+/// row does not change what an Add or a Patch setting an edge that names
+/// nothing is answered -- InvalidArgument, as with no Guard -- and nothing is
+/// written.
+#[tokio::test]
+async fn a_write_whose_edge_names_nothing_is_answered_as_with_no_guard() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let parentless = || {
+        let d = Engine::new();
+        d.refuse_with(|_, v| {
+            v.edges.iter().any(|l| {
+                l.object == [0; 16] || l.object == paydirt_store::relation::none(l.object[9])
+            })
+        });
+        d
+    };
+    let none = b.serve(None);
+    for (verb, req) in [
+        (
+            "Add",
+            json!({"tenant":key(b.tenant),"cell":{},"alias":"added"}),
+        ),
+        (
+            "Patch",
+            json!({"ref":key(robot),"dateUpdatedForce":true,"cell":{}}),
+        ),
+    ] {
+        let want = robots(&none, verb, req.clone()).await;
+        assert_eq!(want.code(), "InvalidArgument", "{verb}: {want:?}");
+        let d = parentless();
+        assert_eq!(
+            robots(&b.guarded(&d, Options::default()), verb, req).await,
+            want,
+            "{verb}"
+        );
+    }
+    assert_eq!(b.robot(robot)["cell"], key(cell), "a robot was moved");
+    assert_eq!(
+        ids(&b.under("app.Robot", "List", json!({}))),
+        [robot],
+        "a robot was added"
+    );
+}
+
+/// TestARequestWithTwoFaultsMayBeAnsweredForTheOther, as this app's router
+/// serves it: an Add that names its tenant by a name nobody has and sets an
+/// edge that names nothing is answered as with no Guard, with the tenant
+/// decided too.
+#[tokio::test]
+async fn a_request_with_two_faults_is_answered_as_with_no_guard() {
+    let b = build();
+    let req = json!({"tenant":{"alias":"nobody-has-this"},"cell":{},"alias":"added"});
+    let want = ask!(b.serve(None).robots, add, req.clone());
+    let everything = Options {
+        entities: vec!["app.Robot".into(), "app.Cell".into(), "app.Tenant".into()],
+        ..Default::default()
+    };
+    let got = ask!(b.guarded(&Engine::new(), everything).robots, add, req);
+    assert_eq!(got, want);
+}
+
+/// TestARefusedItemOfAnAddManyIsNamedByItsIndex: an item of an AddMany whose
+/// edge's target the caller may not read is refused as a read of it is --
+/// PermissionDenied, in the read's words -- named by its index; and no item is
+/// written.
+#[tokio::test]
+async fn a_refused_item_of_an_add_many_is_named_by_its_index() {
+    let b = build();
+    let open = b.cell("open");
+    let shut = b.cell("shut");
+    let d = Engine::new();
+    d.refuse(&[shut]);
+    let c = b.guarded(&d, Options::default());
+    let item = |cell: [u8; 16], alias: &str| json!({"tenant":key(b.tenant),"cell":key(cell),"alias":alias});
+    let got = ask!(
+        c.robots,
+        add_many,
+        json!({"items":[item(open, "a"), item(shut, "b")]})
+    );
+    assert_eq!(got.code(), "PermissionDenied", "{got:?}");
+    assert_eq!(got.message(), format!("items[1]: {UNREAD}"));
+    assert!(
+        ids(&b.under("app.Robot", "List", json!({}))).is_empty(),
+        "an item of a refused AddMany was written"
+    );
+}
+
+impl Built {
+    /// A robot of the tenant in `cell` whose key is `key`, which this app
+    /// makes none of: written around the servers, as a database the app is
+    /// put over may hold one.
+    fn plant(&self, alias: &str, cell: Option<[u8; 16]>, key: [u8; 16]) -> [u8; 16] {
+        let made = self.robot_in(alias, cell);
+        self.rekey("pd_app__Robot", made, key);
+        key
+    }
+
+    /// The row of `table` whose key is `from` given the key `to`, and every
+    /// robot in it, when it is a cell, moved with it.
+    fn rekey(&self, table: &str, from: [u8; 16], to: [u8; 16]) {
+        let (from, to) = (hex::encode(from), hex::encode(to));
+        self.fixture.execute(&format!(
+            r#"UPDATE "{table}" SET f1 = X'{to}' WHERE f1 = X'{from}'"#
+        ));
+        if table == "pd_app__Cell" {
+            self.fixture.execute(&format!(
+                r#"UPDATE "pd_app__Robot" SET f3 = X'{to}' WHERE f3 = X'{from}'"#
+            ));
+        }
+    }
+}
+
+/// The four calls that name one row of their own: an Erase that erased
+/// nothing is answered NotFound.
+async fn by_row(c: &Client, verb: &str, r: Value) -> Answer {
+    let req = match verb {
+        "Patch" => json!({"ref":r,"dateUpdatedForce":true}),
+        "Erase" => r,
+        v => naming(v, Some(&r)),
+    };
+    match robots(c, verb, req).await {
+        Answer::Ok(v) if verb == "Erase" && v["erased"] != true => {
+            Answer::Err("NotFound".into(), "erased nothing".into(), "[]".into())
+        }
+        a => a,
+    }
+}
+
+/// TestAFilterSaysNothingOfARefusedRow: a filter beside a refused row's key
+/// answers alike whatever else it says of the row, and a name of a refused
+/// row costs and answers what a name of none does -- with padding filters or
+/// without.
+#[tokio::test]
+async fn a_filter_says_nothing_of_a_refused_row() {
+    let b = build();
+    let thing = |alias: &str| id_of(&b.under("shared.Thing", "Add", json!({"alias":alias}))["id"]);
+    let (one, two) = (thing("one"), thing("two"));
+    let hidden = id_of(
+        &b.under(
+            "app.Robot",
+            "Add",
+            json!({"tenant":key(b.tenant),"thing":key(one),"alias":"zz-hidden"}),
+        )["id"],
+    );
+    let pads = b.sow(b.tenant, 9, "pad-");
+    let d = Engine::new();
+    d.refuse(&[hidden]);
+    d.refuse(&pads);
+    let c = b.guarded(&d, Options::default());
+    let seen = async |padded: bool, f: Value| {
+        let mut fs: Vec<Value> = if padded {
+            pads.iter().map(|v| json!({"ref":key(*v)})).collect()
+        } else {
+            Vec::new()
+        };
+        fs.push(f);
+        let a = ask!(c.robots, list, json!({"size":1,"filters":fs}));
+        (a, d.take().len(), d.take_listings().len())
+    };
+    for padded in [false, true] {
+        assert_eq!(
+            seen(padded, json!({"ref":key(hidden),"thing":key(two)})).await,
+            seen(padded, json!({"ref":key(hidden),"thing":key(one)})).await,
+            "padded: {padded}"
+        );
+        let taken = seen(padded, json!({"ref":slug(key(b.tenant), "zz-hidden")})).await;
+        let free = seen(padded, json!({"ref":slug(key(b.tenant), "zz-nobody")})).await;
+        assert_eq!(free, taken, "padded: {padded}");
+    }
+}
+
+/// TestANameCostsTheSameWhetherOrNotItNamesARow: a name of a refused row, of
+/// a walled row, of none and of a row whose key is no identifier cost alike,
+/// with the engine answering, failing and out of slots, and answer alike
+/// while it fails; answering, the refused row's is PermissionDenied and the
+/// rest are a name nobody has, as with no Guard.
+#[tokio::test]
+async fn a_name_costs_the_same_whether_or_not_it_names_a_row() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused-row", Some(cell));
+    let other = b.other();
+    b.sow(other, 1, "theirs-");
+    b.plant("unnamed-row", Some(cell), v4_key());
+    let names = [
+        slug(key(b.tenant), "refused-row"),
+        slug(key(other), "theirs-a"),
+        slug(key(b.tenant), "nobody"),
+        slug(key(b.tenant), "unnamed-row"),
+    ];
+    let call = async |c: &Client, verb: &str, r: &Value| match verb {
+        "Get" => ask!(c.robots, get, json!({"ref":r})),
+        "Patch" => ask!(
+            c.robots,
+            patch,
+            json!({"ref":r,"dateUpdatedForce":true,"keeper":"k"})
+        ),
+        _ => ask!(c.robots, erase, r.clone()),
+    };
+    let none = b.serve(None);
+    for engine in ["answering", "failing", "out of slots"] {
+        let d = Engine::new();
+        d.refuse(&[refused]);
+        let mut o = Options::default();
+        let release = Arc::new(tokio::sync::Notify::new());
+        if engine == "failing" {
+            d.fail("down");
+        }
+        if engine == "out of slots" {
+            // One question holds the only slot, and every other is refused.
+            o.limit = 1;
+            o.timeout = Duration::from_secs(60);
+        }
+        let g = guard(&d, o);
+        if engine == "out of slots" {
+            let held = Arc::new(tokio::sync::Notify::new());
+            let (h, r) = (held.clone(), release.clone());
+            d.before(move |_| {
+                let (h, r) = (h.clone(), r.clone());
+                Box::pin(async move {
+                    h.notify_one();
+                    r.notified().await;
+                    Ok(())
+                })
+            });
+            let frame: paydirt_store::Frame = serde_json::from_value(
+                json!({"tenant":b.tenant.to_vec(),"actor":b.holder.to_vec(),"action":GET}),
+            )
+            .unwrap();
+            let holder = g.clone();
+            tokio::spawn(async move {
+                let _ = holder
+                    .check(
+                        Some(&frame),
+                        GET,
+                        GET,
+                        &[paydirt_store::relation::Item::read("app.Robot", refused)],
+                    )
+                    .await;
+            });
+            held.notified().await;
+            d.take();
+        }
+        let s = b.serve(Some(g));
+        for verb in ["Get", "Patch", "Erase"] {
+            let mut answers = Vec::new();
+            let mut checks = Vec::new();
+            for r in &names {
+                answers.push(call(&s, verb, r).await);
+                checks.push(d.take().len());
+            }
+            let name = format!("{engine}/{verb}");
+            match engine {
+                "answering" | "failing" => assert_eq!(
+                    checks,
+                    [1, 1, 1, 1],
+                    "{name}: a name cost a different number of Checks"
+                ),
+                _ => assert!(checks.iter().all(|v| *v == checks[0]), "{name}: {checks:?}"),
+            }
+            if engine != "answering" {
+                let code = if engine == "failing" {
+                    "Unavailable"
+                } else {
+                    "ResourceExhausted"
+                };
+                assert_eq!(answers[0].code(), code, "{name}: {answers:?}");
+                assert!(
+                    answers.iter().all(|a| *a == answers[0]),
+                    "{name}: {answers:?}"
+                );
+                continue;
+            }
+            unread(&answers[0]);
+            assert_eq!(answers[1], answers[2], "{name}: walled and none");
+            assert_eq!(answers[3], answers[2], "{name}: no identifier and none");
+            assert_eq!(
+                call(&none, verb, &names[2]).await,
+                answers[2],
+                "{name}: a name of no row answers otherwise than with no Guard"
+            );
+        }
+        release.notify_one();
+    }
+    assert_ne!(b.robot(refused)["keeper"], "k", "a refused row was written");
+}
+
+/// TestANameIsResolvedOnce: a name is read once, through the wall, and the
+/// store is handed the key it was decided as -- a name of no row its
+/// entity's identifier of no row, asked about as that -- so a row given the
+/// name after it was read is not the one the call reads.
+#[tokio::test]
+async fn a_name_is_resolved_once() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let d = Engine::new();
+    d.refuse(&[refused]);
+    let c = b.guarded(&d, Options::default());
+    b.packets();
+    let got = ask!(c.robots, get, json!({"ref":slug(key(b.tenant), "x")}));
+    assert_eq!(got.code(), "NotFound", "{got:?}");
+    let calls = calls_of(&b.packets());
+    let read: Vec<_> = calls
+        .iter()
+        .filter(|(m, _)| m == "$relation_names")
+        .collect();
+    assert_eq!(read.len(), 1, "{calls:?}");
+    let nothing = paydirt_store::relation::none(ROBOT);
+    assert!(
+        calls
+            .iter()
+            .any(|(m, r)| m == "Get" && r["ref"] == key(nothing)),
+        "the store was not handed the key the name was decided as: {calls:?}"
+    );
+    let qs = d.take();
+    assert_eq!(qs.len(), 1);
+    assert_eq!(
+        qs[0].items[0].object, nothing,
+        "a name of no row was not asked about as its None"
+    );
+}
+
+/// TestAKeyThatIsNoIdentifierIsNotShown: a row whose key is no identifier
+/// cannot be named to the engine, and what cannot be asked about is not shown:
+/// by key a key nobody has, without asking, the engine answering or not; left
+/// out of a filter; reduced to its reference when carried; and in an open
+/// List shown only where the Lister said every row.
+#[tokio::test]
+async fn a_key_that_is_no_identifier_is_not_shown() {
+    let b = build();
+    let cell = b.cell("bay");
+    let unnamed = b.cell("v4-cell");
+    let carrier = b.robot_in("carrier", Some(unnamed));
+    let ck = v4_key();
+    b.rekey("pd_app__Cell", unnamed, ck);
+    let v = b.plant("v4", Some(cell), v4_key());
+    let d = Engine::new();
+    let c = b.guarded(&d, Options::default());
+    let none = b.serve(None);
+
+    let want = ask!(none.robots, get, json!({"ref":absent()}));
+    assert_eq!(want.code(), "NotFound", "{want:?}");
+    assert_eq!(ask!(c.robots, get, json!({"ref":key(v)})), want);
+    // Without asking, so the same while the engine cannot answer.
+    d.fail("down");
+    assert_eq!(ask!(c.robots, get, json!({"ref":key(v)})), want);
+    d.heal();
+    let res = ask!(c.robots, list, json!({"filters":[{"ref":key(v)}]}));
+    assert!(ids(res.value()).is_empty(), "{res:?}");
+    assert!(
+        d.take().is_empty(),
+        "a key that is no identifier was asked about"
+    );
+
+    // Carried: a cell with no identifier is its reference.
+    let got = ask!(
+        c.robots,
+        get,
+        json!({"ref":key(carrier),"select":{"cell":{"alias":true}}})
+    );
+    assert_eq!(got.value()["cell"], key(ck), "{got:?}");
+
+    // An open List: a list of ids holds only what could have been asked about.
+    let only = [v, carrier];
+    d.list_with(move |_| Ok(Readable::Ids(only.to_vec())));
+    let res = ask!(c.robots, list, json!({}));
+    assert_eq!(ids(res.value()), [carrier]);
+    // And every row, when the Lister says every row: the adapter's word.
+    d.list_with(|_| Ok(Readable::All));
+    let res = ask!(c.robots, list, json!({}));
+    assert!(ids(res.value()).contains(&v));
+
+    // With no Guard it is there, so it is the relations that hid it.
+    assert_eq!(ask!(none.robots, get, json!({"ref":key(v)})).code(), "Ok");
+}
+
+/// TestNoRowHoldsTheIdentifierOfNoRow: no caller may make a row under its
+/// entity's identifier of no row, and a row that holds it anyway, written
+/// around the servers, is never matched where the relations are installed: a
+/// name of no row is NotFound and an Erase by it erases nothing, a name of a
+/// refused row is PermissionDenied, and that identifier named by key is
+/// answered as any key nobody has.
+#[tokio::test]
+async fn no_row_holds_the_identifier_of_no_row() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let d = Engine::new();
+    d.refuse(&[refused]);
+    let c = b.guarded(&d, Options::default());
+    let nothing = paydirt_store::relation::none(ROBOT);
+
+    let made = ask!(
+        c.robots,
+        add,
+        json!({"id":STANDARD.encode(nothing),"tenant":key(b.tenant),"alias":"planted"})
+    );
+    assert_eq!(made.code(), "InvalidArgument", "{made:?}");
+
+    b.plant("planted", None, nothing);
+    let mine = |alias: &str| slug(key(b.tenant), alias);
+    let nobody = |a: Answer| assert_eq!(a.code(), "NotFound", "{a:?}");
+    nobody(ask!(c.robots, get, json!({"ref":mine("nobody")})));
+    nobody(ask!(
+        c.robots,
+        patch,
+        json!({"ref":mine("nobody"),"dateUpdatedForce":true,"keeper":"written"})
+    ));
+    nobody(by_row(&c, "Erase", mine("nobody")).await);
+    for verb in ["Get", "Patch", "Erase"] {
+        unread(&by_row(&c, verb, mine("refused")).await);
+    }
+    // By key: the engine's verdict of it, as of any key; never the row.
+    nobody(ask!(c.robots, get, json!({"ref":key(nothing)})));
+    nobody(by_row(&c, "Erase", key(nothing)).await);
+    d.refuse(&[nothing]);
+    unread(&ask!(c.robots, get, json!({"ref":key(nothing)})));
+    unread(&ask!(
+        c.robots,
+        patch,
+        json!({"ref":key(nothing),"dateUpdatedForce":true,"keeper":"written"})
+    ));
+    // And a name of no row is not refused for it: its None is not used.
+    nobody(ask!(c.robots, get, json!({"ref":mine("nobody")})));
+    let planted = b.robot(nothing);
+    assert_ne!(
+        planted["keeper"], "written",
+        "a name of no row was written into the planted row"
+    );
+    assert!(
+        planted.get("dateErased").is_none_or(Value::is_null),
+        "a name of no row erased the planted row"
+    );
+}
+
+/// TestNotFoundByKeyNeverTellsOfARowTheCallerMayNotRead: by key, NotFound is
+/// answered only of a key the engine was asked about in that call and let the
+/// caller read, or of a key that is no identifier, which is never put to the
+/// engine and answers what it does with no Guard; PermissionDenied only of a
+/// key the engine refused.
+#[tokio::test]
+async fn not_found_by_key_never_tells_of_a_row_the_caller_may_not_read() {
+    let b = build();
+    let cell = b.cell("bay");
+    let walled = b.sow(b.other(), 1, "theirs-")[0];
+    let erased = b.robot_in("erased", Some(cell));
+    b.erase(erased);
+    let random = v4_key();
+    let refusing = Arc::new(AtomicBool::new(false));
+    let d = Engine::new();
+    let r = refusing.clone();
+    d.refuse_with(move |_, _| r.load(Ordering::SeqCst));
+    let (c, none) = (b.guarded(&d, Options::default()), b.serve(None));
+    for refuse in [false, true] {
+        for verb in ["Get", "Patch", "Apply", "Erase"] {
+            let present = b.robot_in(
+                &format!("present-{}-{refuse}", verb.to_lowercase()),
+                Some(cell),
+            );
+            let keys: [(&str, Vec<u8>); 8] = [
+                ("present", present.to_vec()),
+                ("behind the wall", walled.to_vec()),
+                ("erased", erased.to_vec()),
+                ("never made", paydirt::mint(ROBOT).to_vec()),
+                ("of no row", paydirt_store::relation::none(ROBOT).to_vec()),
+                ("another entity's", cell.to_vec()),
+                ("a random key", random.to_vec()),
+                ("no key", b"abc".to_vec()),
+            ];
+            for (what, k) in keys {
+                let name = format!("{verb}/{what}/refusing={refuse}");
+                refusing.store(refuse, Ordering::SeqCst);
+                let r = json!({"id":STANDARD.encode(&k)});
+                let got = by_row(&c, verb, r.clone()).await;
+                let asked: Vec<_> = d
+                    .take()
+                    .into_iter()
+                    .flat_map(|q| q.items)
+                    .filter(|v| v.action.is_read())
+                    .map(|v| v.object.to_vec())
+                    .collect();
+                if matches!(what, "another entity's" | "a random key" | "no key") {
+                    assert!(
+                        !asked.contains(&k),
+                        "{name}: a key that is no identifier was asked about"
+                    );
+                    refusing.store(false, Ordering::SeqCst);
+                    assert_eq!(got, by_row(&none, verb, r).await, "{name}");
+                    continue;
+                }
+                assert!(
+                    asked.contains(&k),
+                    "{name}: an identifier was not asked about"
+                );
+                if got.code() == "NotFound" {
+                    assert!(
+                        !refuse,
+                        "{name}: NotFound of a key the engine refused: {got:?}"
+                    );
+                }
+                if got.code() == "PermissionDenied" {
+                    assert!(
+                        refuse,
+                        "{name}: PermissionDenied of a key the engine allowed: {got:?}"
+                    );
+                }
+                if refuse {
+                    unread(&got);
+                }
+            }
+        }
+    }
+}
+
+/// TestARefusalByNameIsOnlyInTheCallersTenant: with the engine refusing
+/// every read, a name is PermissionDenied only when it resolves, through the
+/// wall, to a row of the caller's own tenant; one of another tenant's, of a
+/// row erased and one nobody has are NotFound, as with no Guard.
+#[tokio::test]
+async fn a_refusal_by_name_is_only_in_the_callers_tenant() {
+    let b = build();
+    let cell = b.cell("bay");
+    b.robot_in("mine", Some(cell));
+    let other = b.other();
+    b.sow(other, 1, "theirs-");
+    let gone = b.robot_in("gone", Some(cell));
+    b.erase(gone);
+    let d = Engine::new();
+    d.refuse_action(Action::read());
+    let (c, none) = (b.guarded(&d, Options::default()), b.serve(None));
+    for verb in ["Get", "Patch", "Apply", "Erase"] {
+        unread(&by_row(&c, verb, slug(key(b.tenant), "mine")).await);
+        for r in [
+            slug(key(other), "theirs-a"),
+            slug(key(b.tenant), "gone"),
+            slug(key(b.tenant), "nobody"),
+        ] {
+            let got = by_row(&c, verb, r.clone()).await;
+            assert_eq!(got.code(), "NotFound", "{verb}: {r}: {got:?}");
+            assert_eq!(got, by_row(&none, verb, r).await, "{verb}");
+        }
+    }
+}
+
+static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// TestARefusalCarriesNothingOfTheRow: every refused read is the same
+/// answer, whichever row, by key or by name, whatever the call: no key a
+/// name resolved to, no detail -- and it is not logged.
+#[tokio::test]
+async fn a_refusal_carries_nothing_of_the_row() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| paydirt::log::hear(|line| HEARD.lock().unwrap().push(line.to_owned())));
+    let b = build();
+    let cell = b.cell("bay");
+    let one = b.robot_in("one", Some(cell));
+    let two = b.robot_in("two", Some(cell));
+    let d = Engine::new();
+    d.refuse(&[one, two]);
+    let c = b.guarded(&d, Options::default());
+    for verb in ["Get", "Patch", "Apply", "Erase"] {
+        for r in [
+            key(one),
+            key(two),
+            slug(key(b.tenant), "one"),
+            slug(key(b.tenant), "two"),
+        ] {
+            unread(&by_row(&c, verb, r).await);
+        }
+    }
+    let ids = [one, two].map(|v| paydirt::format_id(&v).unwrap());
+    let logged: Vec<_> = HEARD
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| ids.iter().any(|v| l.contains(v.as_str())))
+        .cloned()
+        .collect();
+    assert!(logged.is_empty(), "a refused read was logged: {logged:?}");
+}
+
+/// TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough: the app's own RPCs read
+/// the row they name through the Get, and pass on what it answers. A Move of
+/// a robot the caller may not read, or into a cell it may not read, is
+/// PermissionDenied, with nothing moved and no event written; a cell nobody
+/// has is still "Cell not found". The namesake that only reads answers the
+/// Get's.
+#[tokio::test]
+async fn an_rpc_of_the_apps_reads_as_the_get_it_reads_through() {
+    let b = build();
+    let from = b.cell("from");
+    let shut = b.cell("shut");
+    let open = b.cell("open");
+    let robot = b.robot_in("arm", Some(from));
+    let hidden = b.robot_in("hidden", Some(from));
+    let d = Engine::new();
+    d.refuse(&[shut, hidden]);
+    let c = b.guarded(&d, Options::default());
+    let r#move = async |r: [u8; 16], to: [u8; 16]| {
+        ask!(c.robots, r#move, json!({"ref":key(r),"to":key(to)}))
+    };
+    b.packets();
+    unread(&r#move(hidden, open).await);
+    unread(&r#move(robot, shut).await);
+    let err = r#move(robot, paydirt::mint(10)).await;
+    assert_eq!(
+        (err.code(), err.message()),
+        ("NotFound", "Cell not found"),
+        "{err:?}"
+    );
+    for v in [robot, hidden] {
+        assert_eq!(b.robot(v)["cell"], key(from));
+    }
+    let events: Vec<_> = calls_of(&b.packets())
+        .into_iter()
+        .filter(|(m, _)| m.starts_with("$event"))
+        .collect();
+    assert!(
+        events.is_empty(),
+        "the event of a refused move was written: {events:?}"
+    );
+    let moved = r#move(robot, open).await;
+    assert_eq!(
+        moved.code(),
+        "Ok",
+        "an allowed move is refused, so this proved nothing: {moved:?}"
+    );
+    assert!(
+        calls_of(&b.packets())
+            .iter()
+            .any(|(m, _)| m.starts_with("$event")),
+        "an allowed move wrote no event"
+    );
+    unread(&ask!(c.robots, seal, key(hidden)));
+}
+
+/// TestAGuardThatAllowsEverythingChangesNothing: the same requests with no
+/// Guard and with one that allows every row and lists every row answer the
+/// same -- by key and by name, filters by key and by alias, pages and their
+/// `next`, selects, a Patch, an Apply, an Erase, an edge by a name of no row,
+/// the Adds, a Watch's snapshot -- and a Guard made and not installed is
+/// never asked.
+#[tokio::test]
+async fn a_guard_that_allows_everything_changes_nothing() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let more = b.sow(b.tenant, 5, "arm-");
+    let unused = Engine::new();
+    unused.refuse(&[robot, cell]);
+    let _made = guard(
+        &unused,
+        Options {
+            entities: vec!["*.*".into()],
+            ..Default::default()
+        },
+    );
+    let all = Engine::new();
+    let none = b.serve(None);
+    let asked = b.guarded(
+        &all,
+        Options {
+            entities: vec!["*.*".into()],
+            ..Default::default()
+        },
+    );
+    let named = |alias: &str| slug(acme(), alias);
+    let sel = json!({"alias":true,"cell":{"alias":true,"tenant":{"alias":true}}});
+    // A write's answer with what each server made of it alone taken out.
+    let made = |mut a: Answer| {
+        if let Answer::Ok(v) = &mut a {
+            for k in ["id", "dateCreated", "dateUpdated", "alias"] {
+                v.as_object_mut().unwrap().remove(k);
+            }
+        }
+        a
+    };
+    // `$e` asked of each, with `$c` the client: no Guard first.
+    macro_rules! same {
+        ($what:expr, $c:ident => $e:expr) => {{
+            let want = {
+                let $c = &none;
+                $e
+            };
+            let got = {
+                let $c = &asked;
+                $e
+            };
+            assert_eq!(got, want, "{}", $what);
+        }};
+    }
+    for r in [key(robot), named("arm"), named("nobody"), absent()] {
+        same!(format!("Get {r}"), c => ask!(c.robots, get, json!({"ref":r,"select":sel})));
+    }
+    for fs in [
+        json!([]),
+        json!([{"tenant":acme()}]),
+        json!([{"ref":key(robot)},{"ref":named("arm-b")},{"ref":key(more[3])}]),
+    ] {
+        for order in ["ROBOT_LIST_ORDER_UNSPECIFIED", "ROBOT_LIST_ORDER_ALIAS"] {
+            let pages = async |c: &Client| {
+                let mut out = Vec::new();
+                let mut after = String::new();
+                loop {
+                    let a = ask!(
+                        c.robots,
+                        list,
+                        json!({"size":2,"after":after,"order":order,"select":sel,"filters":fs})
+                    );
+                    after = match &a {
+                        Answer::Ok(v) => v["next"].as_str().unwrap_or_default().to_owned(),
+                        _ => String::new(),
+                    };
+                    out.push(a);
+                    if after.is_empty() {
+                        return out;
+                    }
+                }
+            };
+            same!(format!("List {fs} {order}"), c => pages(c).await);
+        }
+    }
+    let unstamped = |mut a: Answer| {
+        if let Answer::Ok(v) = &mut a {
+            v.as_object_mut().unwrap().remove("dateUpdated");
+        }
+        a
+    };
+    same!("Patch", c => unstamped(ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true}))));
+    same!("Apply", c => unstamped(ask!(c.robots, apply, json!({"ref":named("arm"),"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"alias"}}}]},"test":{"value":{"s":"arm"}}}]}}}))));
+    same!("Erase", c => ask!(c.robots, erase, absent()));
+    same!("Holder.Patch", c => ask!(c.holders, patch, json!({"ref":key(b.holder),"dateUpdatedForce":true,"robot":named("nobody")})));
+    let adding =
+        |alias: &str, tenant: Value| json!({"tenant":tenant,"cell":key(cell),"alias":alias});
+    let mut n = 0;
+    same!("Add", c => {
+        n += 1;
+        made(ask!(c.robots, add, adding(&format!("made-{n}"), acme())))
+    });
+    same!("Add a name taken", c => made(ask!(c.robots, add, adding("arm", acme()))));
+    same!("Add to a tenant nobody has", c => made(ask!(c.robots, add, adding("nobody", json!({"alias":"nobody"})))));
+    same!("AddMany", c => ask!(c.robots, add_many, json!({"items":[adding("", acme()), adding("arm", acme())]})));
+    same!("Holder.Add", c => ask!(c.holders, add, json!({"tenant":acme(),"robot":named("nobody")})));
+    assert!(
+        !all.take().is_empty(),
+        "the Guard was not asked, so this compared nothing"
+    );
+    assert!(
+        !all.take_listings().is_empty(),
+        "the Lister was not asked, so this compared nothing"
+    );
+
+    let watch = json!({"filters":[{"ref":key(robot)},{"ref":key(more[0])}]});
+    assert_eq!(
+        first(&asked, watch.clone()).await,
+        first(&none, watch).await
+    );
+    assert!(unused.take().is_empty());
+    assert!(unused.take_listings().is_empty());
+}

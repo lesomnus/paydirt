@@ -29,16 +29,30 @@ pub fn domains() -> &'static paydirt_store::domain::Domains {
     &DOMAINS
 }
 
-pub fn header<M: buffa::MessageName + serde::Serialize>(
-    row: &M,
-) -> Result<paydirt_store::header::Header, Fault> {
+/// The app's storage model, read once.
+pub fn model() -> &'static paydirt_store::paydirt_model::Model {
     static SCHEMA: std::sync::LazyLock<paydirt_store::paydirt_model::Model> =
         std::sync::LazyLock::new(|| {
             paydirt_store::paydirt_model::Model::parse(MODEL.as_bytes())
                 .expect("generated storage model")
         });
-    let entity = SCHEMA.entity(M::FULL_NAME).map_err(Fault::invalid)?;
-    paydirt_store::header::Header::read(&SCHEMA, entity, row)
+    &SCHEMA
+}
+/// A relation Guard over this app's entities (payday's `pd.NewRelations`):
+/// `checker` asked about what `options` selects, installed with
+/// [Database::with_relations].
+pub fn relations(
+    checker: Arc<dyn paydirt_store::relation::Checker>,
+    options: paydirt_store::relation::Options,
+) -> Result<paydirt_store::relation::Guard, Fault> {
+    let names = paydirt_store::relation::Names::from_storage(MODEL, POLICIES)?;
+    paydirt_store::relation::Guard::new(checker, options, names)
+}
+pub fn header<M: buffa::MessageName + serde::Serialize>(
+    row: &M,
+) -> Result<paydirt_store::header::Header, Fault> {
+    let entity = model().entity(M::FULL_NAME).map_err(Fault::invalid)?;
+    paydirt_store::header::Header::read(model(), entity, row)
 }
 
 #[derive(Deserialize)]
@@ -147,6 +161,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                 Principal {
                     frame: Frame {
                         address: None,
+                        delegated: false,
                         row: None,
                         caller_row: None,
                         counterpart: None,
@@ -279,6 +294,8 @@ pub struct Database {
     resolve: Option<Arc<Resolver>>,
     /// The store the gate claims the files a write sets in (`with_assets`).
     assets: Option<Arc<paydirt::asset::Store>>,
+    /// What every call to the store is asked about first (`with_relations`).
+    relations: Option<paydirt_store::relation::Guard>,
     #[cfg(not(target_arch = "wasm32"))]
     queue: std::sync::mpsc::Sender<(
         Packet,
@@ -288,6 +305,7 @@ pub struct Database {
 
 type Resolver = dyn Fn(&RequestContext) -> Result<Option<String>, ConnectError> + Send + Sync;
 type Reply = Pin<Box<dyn Future<Output = Result<Value, ConnectError>> + Send>>;
+type Pending = futures_util::future::BoxFuture<'static, Result<Value, Fault>>;
 #[derive(Clone)]
 struct Session(String);
 #[derive(Clone)]
@@ -334,6 +352,7 @@ impl Database {
             presence: None,
             resolve: None,
             assets: None,
+            relations: None,
         })
     }
     #[cfg(target_arch = "wasm32")]
@@ -352,6 +371,7 @@ impl Database {
             resolve: None,
             // The page's files, claimed in its memory as payday's sandbox does.
             assets: Some(paydirt::asset::Store::in_memory()),
+            relations: None,
         })
     }
     /// Resolve an application credential to a host-registered principal.
@@ -362,6 +382,14 @@ impl Database {
     /// The store the gate claims the files a write sets in: the server's, which
     /// `assets.dir` makes, or one the app hands in. A schema with a field that
     /// is a `payday.Asset` does not serve without one.
+    /// Asks `guard` about every call to the store -- each generated operation
+    /// and each one an app's own RPC makes -- before it is sent, and about what
+    /// a read carried before it is answered (payday's `Sink.WithRelations`).
+    /// With none, a call is sent as it is, at no cost.
+    pub fn with_relations(mut self, guard: paydirt_store::relation::Guard) -> Self {
+        self.relations = Some(guard);
+        self
+    }
     pub fn with_assets(mut self, store: Option<Arc<paydirt::asset::Store>>) -> Self {
         self.assets = store;
         self
@@ -994,6 +1022,11 @@ impl Database {
             request: serde_json::to_value(request)
                 .map_err(|_| ConnectError::invalid_argument("invalid request"))?,
         };
+        if let Some(guard) = &self.relations {
+            let out = self.decided(guard, ctx, id, call).await?;
+            return serde_json::from_value(out)
+                .map_err(|_| ConnectError::internal("invalid response from storage"));
+        }
         let packet = match ctx.extensions().get::<paydirt_store::AccountReads>() {
             Some(reads) => Packet::AccountCall {
                 id: id.clone(),
@@ -1008,6 +1041,44 @@ impl Database {
         let out = self.send(packet).await?;
         serde_json::from_value(out)
             .map_err(|_| ConnectError::internal("invalid response from storage"))
+    }
+    /// `call` asked about first, sent with what was decided, and its answer
+    /// asked about before it is returned; see [Database::with_relations].
+    async fn decided(
+        &self,
+        guard: &paydirt_store::relation::Guard,
+        ctx: &RequestContext,
+        id: &str,
+        call: Call,
+    ) -> Result<Value, ConnectError> {
+        let frame = ctx.extensions().get::<Frame>();
+        let reads = ctx.extensions().get::<paydirt_store::AccountReads>().cloned();
+        let packet = |call: Call| match &reads {
+            Some(reads) => Packet::AccountCall {
+                id: id.to_owned(),
+                call,
+                reads: reads.clone(),
+            },
+            None => Packet::Call {
+                id: id.to_owned(),
+                call,
+            },
+        };
+        let send = |call: Call| self.send_fault(packet(call));
+        let decided = guard.decide(model(), frame, call, &send).await.map_err(error)?;
+        let mut out = self
+            .send(Packet::Decided {
+                id: id.to_owned(),
+                call: decided.call.clone(),
+                reads: reads.clone(),
+                verdict: decided.verdict.clone(),
+            })
+            .await?;
+        guard
+            .answered(frame, &decided, &mut out)
+            .await
+            .map_err(error)?;
+        Ok(out)
     }
     /// Write a declared domain event and the changed facts in this Core call's transaction.
     pub async fn event<E: buffa::Message + buffa::MessageName, I: Serialize>(
@@ -1211,7 +1282,12 @@ impl Database {
                 entity,
             )
             .await?;
-        let start = self.read(&ctx, entity, "$watch_start", &request).await?;
+        let mut snapshot = request.clone();
+        if watching.is_some() && self.relations.is_some() {
+            // Its rows were asked about when it was opened, as its Get asks.
+            snapshot[paydirt_store::relation::OPENED] = serde_json::Value::Bool(true);
+        }
+        let start = self.read(&ctx, entity, "$watch_start", &snapshot).await?;
         let db = self.clone();
         let stream = async_stream::try_stream! {
             let mut seen=std::collections::HashSet::new();
@@ -1238,19 +1314,22 @@ impl Database {
         };
         connectrpc::Response::stream_ok(stream)
     }
+    fn send(&self, packet: Packet) -> Reply {
+        let reply = self.send_fault(packet);
+        Box::pin(async move { reply.await.map_err(error) })
+    }
     // Enqueue synchronously. A dropped RPC always queues its rollback before the lock passes to the next call.
     #[cfg(not(target_arch = "wasm32"))]
-    fn send(&self, packet: Packet) -> Reply {
+    fn send_fault(&self, packet: Packet) -> Pending {
         let (tx, rx) = futures_channel::oneshot::channel();
         let _ = self.queue.send((packet, tx));
         Box::pin(async move {
             rx.await
-                .map_err(|_| ConnectError::unavailable("database stopped"))?
-                .map_err(error)
+                .map_err(|_| Fault::unavailable("database stopped"))?
         })
     }
     #[cfg(target_arch = "wasm32")]
-    fn send(&self, packet: Packet) -> Reply {
+    fn send_fault(&self, packet: Packet) -> Pending {
         use wasm_bindgen::prelude::*;
         #[wasm_bindgen]
         extern "C" {
@@ -1258,20 +1337,19 @@ impl Database {
             fn query(request: &str) -> Result<js_sys::Promise, JsValue>;
         }
         let pending = serde_json::to_string(&packet)
-            .map_err(|_| ConnectError::internal("invalid worker request"))
+            .map_err(|_| Fault::internal("invalid worker request"))
             .and_then(|p| {
-                query(&p).map_err(|_| ConnectError::unavailable("database worker not connected"))
+                query(&p).map_err(|_| Fault::unavailable("database worker not connected"))
             })
             .map(|p| send_wrapper::SendWrapper::new(wasm_bindgen_futures::JsFuture::from(p)));
         Box::pin(async move {
             let text = pending?
                 .await
-                .map_err(|_| ConnectError::unavailable("database worker stopped"))?
+                .map_err(|_| Fault::unavailable("database worker stopped"))?
                 .as_string()
-                .ok_or_else(|| ConnectError::internal("invalid worker reply"))?;
+                .ok_or_else(|| Fault::internal("invalid worker reply"))?;
             serde_json::from_str::<Result<Value, Fault>>(&text)
-                .map_err(|_| ConnectError::internal("invalid worker reply"))?
-                .map_err(error)
+                .map_err(|_| Fault::internal("invalid worker reply"))?
         })
     }
 }
