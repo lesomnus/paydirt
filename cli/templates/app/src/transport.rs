@@ -379,9 +379,6 @@ impl Database {
         self.broker = broker;
         self
     }
-    /// The store the gate claims the files a write sets in: the server's, which
-    /// `assets.dir` makes, or one the app hands in. A schema with a field that
-    /// is a `payday.Asset` does not serve without one.
     /// Asks `guard` about every call to the store -- each generated operation
     /// and each one an app's own RPC makes -- before it is sent, and about what
     /// a read carried before it is answered (payday's `Sink.WithRelations`).
@@ -390,6 +387,13 @@ impl Database {
         self.relations = Some(guard);
         self
     }
+    /// The Guard installed, if any.
+    pub fn relations(&self) -> Option<&paydirt_store::relation::Guard> {
+        self.relations.as_ref()
+    }
+    /// The store the gate claims the files a write sets in: the server's, which
+    /// `assets.dir` makes, or one the app hands in. A schema with a field that
+    /// is a `payday.Asset` does not serve without one.
     pub fn with_assets(mut self, store: Option<Arc<paydirt::asset::Store>>) -> Self {
         self.assets = store;
         self
