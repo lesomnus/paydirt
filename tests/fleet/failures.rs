@@ -262,6 +262,50 @@ async fn a_watch_takes_what_is_queued_and_one_that_fell_behind_is_told_to_ask_ag
         heard("/app.RobotService/Watch").is_empty(),
         "falling behind is not the server's failure"
     );
+    drop(s);
+
+    // payday's watchRobotKeys: a watch that names its row by slug is resolved
+    // to the row's key before it subscribes, so more than the backlog of
+    // changes to other robots is none of its business, and the change to its
+    // own row is told.
+    let by_slug: RobotWatchRequest = serde_json::from_value(json!({"filters":[{"ref":{
+        "slug":{"tenant":{"id":STANDARD.encode(tenant)},"alias":"arm-02"}
+    }}]}))
+    .unwrap();
+    let mut s = c.watch(by_slug).await.unwrap();
+    let first = s
+        .message()
+        .await
+        .unwrap()
+        .expect("the snapshot")
+        .to_owned_message();
+    assert_eq!(aliases(&first), ["arm-02"]);
+    let elsewhere = Event {
+        changes: vec![Change {
+            key: paydirt::format_id(&paydirt_test::id(4, 321)).unwrap(),
+            ..touched.changes[0].clone()
+        }],
+        ..touched.clone()
+    };
+    for _ in 0..BACKLOG + 1 {
+        broker.publish(elsewhere.clone()).await.unwrap();
+    }
+    let patch: fleet::proto::app::RobotPatchRequest = serde_json::from_value(
+        json!({"ref":{"id":robot["id"]},"alias":"arm-03","dateUpdatedForce":true}),
+    )
+    .unwrap();
+    c.patch(patch).await.unwrap();
+    let told = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let m = s.message().await.expect("other robots' changes left it be");
+            let m = m.expect("the stream goes on").to_owned_message();
+            if aliases(&m) == ["arm-03"] {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(told.is_ok(), "the change to the row it names was told");
 
     task.abort();
     let _ = task.await;

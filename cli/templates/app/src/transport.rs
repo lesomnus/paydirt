@@ -1077,20 +1077,35 @@ impl Database {
     ) -> connectrpc::ServiceResult<connectrpc::ServiceStream<O>> {
         let request = serde_json::to_value(request)
             .map_err(|_| ConnectError::invalid_argument("invalid watch request"))?;
-        let keys = request["filters"]
+        let key_of = |id: &serde_json::Value| {
+            use base64::Engine;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(id.as_str()?)
+                .ok()?;
+            paydirt::format_id(&raw)
+        };
+        let named = request["filters"]
             .as_array()
-            .and_then(|fs| {
-                fs.iter()
-                    .map(|f| {
-                        use base64::Engine;
-                        let raw = base64::engine::general_purpose::STANDARD
-                            .decode(f["ref"]["id"].as_str()?)
-                            .ok()?;
-                        paydirt::format_id(&raw)
-                    })
+            .and_then(|fs| fs.iter().map(|f| key_of(&f["ref"]["id"])).collect::<Option<Vec<_>>>());
+        // The rows a watch is about are resolved before it subscribes, as
+        // payday's `watch<Entity>Keys`: a filter naming a row by its slug
+        // watches that row's key, not every change of the service.
+        let (keys, watching) = match named {
+            Some(keys) => (keys, None),
+            None => {
+                let mut ask = request.clone();
+                ask["skipSnapshot"] = serde_json::Value::Bool(true);
+                let ids = self.read(&ctx, entity, "$watch_start", &ask).await?["ids"].take();
+                let keys = ids
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(key_of)
                     .collect::<Option<Vec<_>>>()
-            })
-            .unwrap_or_default();
+                    .ok_or_else(|| ConnectError::internal("invalid watch keys"))?;
+                (keys, Some(ids))
+            }
+        };
         let mut changes = self
             .subscribe(
                 &ctx,
@@ -1110,7 +1125,7 @@ impl Database {
                 for item in page["items"].as_array().into_iter().flatten(){seen.insert(item["id"].as_str().unwrap().to_owned());}
                 yield serde_json::from_value(page.clone()).map_err(|_|ConnectError::internal("invalid watch snapshot"))?;
             }
-            let mut poll=serde_json::json!({"ids":start["ids"],"revision":start["revision"]});
+            let mut poll=serde_json::json!({"ids":watching.unwrap_or_else(||start["ids"].clone()),"revision":start["revision"]});
             loop {
                 db.next_change(&ctx,&mut changes,false).await?;
                 let batch=db.read(&ctx,entity,"$watch_poll",&poll).await?;
