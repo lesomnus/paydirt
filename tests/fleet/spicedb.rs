@@ -745,6 +745,8 @@ async fn spicedb_decides_adds_and_moves_by_the_parent() {
         .await;
     let n = w.rows();
     code(&add(&s.of("admin"), w.tenant, Some(absent), "nowhere").await, connectrpc::ErrorCode::NotFound, "a cell there is not");
+    // And untold, the engine refuses its read first.
+    unread(&add(&s.of("admin"), w.tenant, Some(paydirt::mint(CELL)), "nowhere").await, "a cell untold");
     assert_eq!(w.rows(), n);
 
     // In another tenant's cell: the wall's answer, though the engine would
