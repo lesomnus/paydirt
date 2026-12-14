@@ -70,7 +70,10 @@ async fn related(
     if !g.decides(WATCH, ty) {
         return Ok(true);
     }
-    let frame = ctx.extensions().get::<paydirt_store::Frame>();
+    // Nobody's stream is sent no image of an entity the relations decide,
+    // and the engine is not asked: they are of somebody (payday's
+    // relationships guide, on the stream).
+    let frame = Database::caller(ctx);
     if frame.is_none_or(|f| f.actor.is_none() && f.caller.is_none()) {
         return Ok(false);
     }
@@ -129,9 +132,33 @@ impl ResourceService for Resources {
             ));
         }
         let db = self.db.clone();
+        let public = self.public;
         let ctx = db
-            .authorize(ctx, "payday.Resource", "Watch", false, false, false)
+            .authorize(
+                ctx,
+                "payday.Resource",
+                "Watch",
+                public.contains(&"/payday.ResourceService/Watch"),
+                false,
+                false,
+            )
             .await?;
+        // Nobody is sent a row only of a type whose Get is public as well:
+        // a stream for nobody where none is would be open and silent.
+        let nobody = ctx
+            .extensions()
+            .get::<paydirt_store::Frame>()
+            .is_some_and(|f| f.is_nobody());
+        if nobody
+            && !OPTIONS
+                .entities
+                .iter()
+                .any(|ty| public.contains(&format!("/{ty}Service/Get").as_str()))
+        {
+            return Err(ConnectError::unauthenticated(
+                "watch: this stream sends rows read as somebody, and nobody is calling",
+            ));
+        }
         let mut events = db
             .broker
             .as_ref()
@@ -152,12 +179,18 @@ impl ResourceService for Resources {
                         if !OPTIONS.entities.contains(ty){allowed=false;break}
                         let policy=&POLICIES_BY_NAME[ty].methods["Get"]["policy"];
                         if crate::transport::access::OPTIONS.downloads.contains(&format!("/{ty}Service/Get")){allowed=false;break}
-                        let mut read=match db.authorize_cost(ctx.clone(),ty,"Get",false,policy.get("direct").is_some(),false,0).await{
-                            Ok(c)=>c,Err(e) if matches!(e.code,ErrorCode::PermissionDenied|ErrorCode::NotFound|ErrorCode::Unimplemented)=>{allowed=false;break},Err(e)=>Err(e)?
+                        let get=format!("/{ty}Service/Get");
+                        // Nobody is refused a type it may not read, which is
+                        // not sent, rather than the stream: there is no
+                        // credential to go bad.
+                        let mut read=match db.authorize_cost(ctx.clone(),ty,"Get",public.contains(&get.as_str()),policy.get("direct").is_some(),false,0).await{
+                            Ok(c)=>c,Err(e) if matches!(e.code,ErrorCode::PermissionDenied|ErrorCode::NotFound|ErrorCode::Unimplemented)||nobody&&e.code==ErrorCode::Unauthenticated=>{allowed=false;break},Err(e)=>Err(e)?
                         };
                         let guard=db.begin(&mut read).await?.ok_or_else(||ConnectError::unauthenticated("resource watch requires a caller"))?;
                         let visible:Result<bool,_>=db.rpc(&read,ty,"$resource_visible",image).await;
                         guard.finish(visible.is_ok()).await?;
+                        // A type behind the wall has no tenant to read nobody's row in.
+                        let visible=match visible{Err(e) if nobody&&e.code==ErrorCode::Unauthenticated=>Ok(false),v=>v};
                         if !visible?{allowed=false;break}
                         // The relations are asked of an image the wall let
                         // through once its transaction is closed, on the
@@ -444,7 +477,7 @@ mod engine {
 
         /// The tenants an engine is asked about `n` in for the caller of
         /// `read`; none where a read of it is narrowed by more than its tenants
-        /// -- a caller with no tenant, its sets, a host's scope rule -- and
+        /// -- an account calling as itself, its sets, a host's scope rule -- and
         /// it is searched by its List.
         async fn narrowing(
             &self,
@@ -452,7 +485,7 @@ mod engine {
             n: &Name,
         ) -> Result<Option<Set>, ConnectError> {
             match read.extensions().get::<paydirt_store::Frame>() {
-                Some(f) if !f.tenant.is_empty() => {}
+                Some(f) if !f.tenant.is_empty() || f.is_nobody() => {}
                 _ => return Ok(None),
             }
             let mut probe = read.clone();
@@ -483,7 +516,8 @@ mod engine {
                 return Ok(Set::every());
             };
             let by = if n.list.is_empty() { &n.get } else { &n.list };
-            let frame = read.extensions().get::<paydirt_store::Frame>();
+            // Nobody is asked of no relation, as on a call.
+            let frame = Database::caller(read);
             match guard
                 .readable(frame, SEARCH, by, &n.entity)
                 .await

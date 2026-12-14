@@ -314,6 +314,40 @@ impl<N: RobotService> RobotServiceLayer<N> for Pair {
         .await;
         Response::ok(req)
     }
+    /// Reads the Thing and the Robot it is given by key, inside this call
+    /// and as its caller: an RPC of the app's own reading other types. Made
+    /// public, it reads them as nobody.
+    async fn peek(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, RobotPeekRequest>,
+    ) -> ServiceResult<StreamNumber> {
+        use crate::storage::{RobotCalls, ThingCalls};
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let req = req.to_owned_message();
+        let get = |id: &[u8]| serde_json::json!({"ref":{"id":STANDARD.encode(id)}});
+        let invalid = |_| ConnectError::internal("peek request");
+        let mut read = 0;
+        if !req.thing.is_empty() {
+            self.0
+                .shared_thing()
+                .get_owned(&ctx, serde_json::from_value(get(&req.thing)).map_err(invalid)?)
+                .await?;
+            read += 1;
+        }
+        if !req.robot.is_empty() {
+            self.0
+                .app_robot()
+                .get_owned(&ctx, serde_json::from_value(get(&req.robot)).map_err(invalid)?)
+                .await?;
+            read += 1;
+        }
+        Response::ok(StreamNumber {
+            value: read,
+            ..Default::default()
+        })
+    }
     async fn invited(
         &self,
         _: &N,

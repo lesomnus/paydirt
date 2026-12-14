@@ -46,6 +46,54 @@ pub struct Frame {
     /// not delegated is asked as both parties, `caller` beside `actor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delegated: bool,
+    /// A caller with no credential, served a method the deployment made
+    /// public ([Frame::nobody]). Said, not read off the frame's shape: a frame
+    /// that names no tenant, account, actor or caller by mistake is refused
+    /// as before, and is not taken for nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nobody: bool,
+}
+
+impl Frame {
+    /// The frame of a caller with no credential, served `action` because the
+    /// deployment made it public: nobody, in no tenant, from `address`.
+    pub fn nobody(action: String, address: Option<String>) -> Self {
+        Self {
+            tenant: Vec::new(),
+            account: None,
+            topics: Default::default(),
+            actor: None,
+            row: None,
+            caller_row: None,
+            tenants: None,
+            sets: None,
+            caller: None,
+            caller_tenant: None,
+            presence: None,
+            trace: Vec::new(),
+            address,
+            counterpart: None,
+            delegated: false,
+            nobody: true,
+            action,
+        }
+    }
+    /// Whether this is [Frame::nobody]'s. The store serves it only in its
+    /// shape -- in no tenant, naming no account, actor or caller.
+    pub fn is_nobody(&self) -> bool {
+        self.nobody
+    }
+    /// Whether this is nobody's frame and in nobody's shape: what the store
+    /// opens a transaction of nobody's for.
+    pub(crate) fn nobody_shaped(&self) -> bool {
+        self.nobody
+            && self.tenant.is_empty()
+            && self.account.is_none()
+            && self.actor.is_none()
+            && self.caller.is_none()
+            && self.tenants.is_none()
+            && self.sets.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -367,13 +415,18 @@ impl Store {
                 if self.session.is_some() {
                     return Err(Fault::aborted("another request owns this connection"));
                 }
+                if frame.nobody && !frame.nobody_shaped() {
+                    return Err(Fault::unauthenticated("invalid request frame"));
+                }
                 let as_account = frame.tenant.is_empty()
                     && frame.account.as_ref().is_some_and(|a| {
                         a.len() == 16
                             && a.iter().any(|&b| b != 0)
                             && frame.actor.as_ref() == Some(a)
                     });
-                if (!paydirt::has_domain(&frame.tenant, 1) && !as_account) || id.is_empty() {
+                if (!paydirt::has_domain(&frame.tenant, 1) && !as_account && !frame.nobody_shaped())
+                    || id.is_empty()
+                {
                     return Err(Fault::unauthenticated("invalid request frame"));
                 }
                 let db = self.db.driver()?;
@@ -512,9 +565,11 @@ impl Store {
                 "operation belongs to another transaction",
             ));
         }
-        let scope = if session.frame.tenant.is_empty() {
+        let scope = if session.frame.is_nobody() {
+            Scope::Nobody
+        } else if let (true, Some(id)) = (session.frame.tenant.is_empty(), &session.frame.account) {
             Scope::Account {
-                id: session.frame.account.clone().unwrap(),
+                id: id.clone(),
                 reads: reads.unwrap_or_default(),
             }
         } else {
@@ -563,7 +618,7 @@ impl Store {
         {
             let e = tx.model.entity(&call.entity).map_err(Fault::invalid)?;
             tx.check_add_input(e, &call.request, call.method == "$check_add_many")
-        } else if session.frame.tenant.is_empty() {
+        } else if session.frame.tenant.is_empty() && !session.frame.is_nobody() {
             let declared = self.policies.get(&call.entity).is_some_and(|p| {
                 p.entity["own"] == "OWN_HOLDER"
                     && p.methods.get("Memberships").unwrap_or(&Value::Null)["policy"]
