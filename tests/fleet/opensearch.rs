@@ -775,3 +775,64 @@ async fn opensearch_puts_off_a_row_it_cannot_hold() {
     .unwrap();
     assert_eq!(sorted(names(&res)), ["zz-held-1", "zz-held-2"]);
 }
+
+/// The engine `0`, and every query it is asked, as it is asked.
+struct Recorded(Arc<dyn Engine>, Arc<Mutex<Vec<paydirt::search::Query>>>);
+
+impl Engine for Recorded {
+    fn write<'a>(&'a self, ops: &'a [paydirt::search::Op]) -> paydirt::search::Answer<'a, ()> {
+        self.0.write(ops)
+    }
+    fn find<'a>(&'a self, query: &'a paydirt::search::Query) -> paydirt::search::Answer<'a, paydirt::search::Found> {
+        self.1.lock().unwrap().push(query.clone());
+        self.0.find(query)
+    }
+    fn tenant_remover(&self) -> Option<&dyn paydirt::search::TenantRemover> {
+        self.0.tenant_remover()
+    }
+    fn reindexer(&self) -> Option<&dyn paydirt::search::Reindexer> {
+        self.0.reindexer()
+    }
+    fn counter(&self) -> Option<&dyn paydirt::search::Counter> {
+        self.0.counter()
+    }
+    fn index_remover(&self) -> Option<&dyn paydirt::search::IndexRemover> {
+        self.0.index_remover()
+    }
+}
+
+/// payday's TestOpenSearchAnswersNoRowItsReadWouldNot, but for its relations
+/// half (#133): the cluster holds a row of another tenant, matching; it is not
+/// answered, and the engine was asked with the wall as a condition -- the
+/// tenant -- which the adapter's own tests hold to the filter it sends.
+#[tokio::test]
+async fn opensearch_answers_no_row_its_read_would_not() {
+    let Some(cluster) = Cluster::new() else {
+        return;
+    };
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let k = os_app(Arc::new(Recorded(cluster.engine(|_| {}), asked.clone()))).await;
+    let other = paydirt_test::id(1, 301);
+    k.store()
+        .seed(vec![("app.Tenant".into(), json!({"id":STANDARD.encode(other),"alias":"other"}))])
+        .unwrap();
+    k.robot("zk-mine", "");
+    k.call(
+        &Scope::Tenant(other.to_vec()),
+        "app.Robot",
+        "Add",
+        json!({"tenant":{"id":STANDARD.encode(other)},"alias":"zk-theirs"}),
+    );
+    k.drain().await;
+    let s = k.serve(Some(k.fresh(Duration::from_secs(2))));
+    asked.lock().unwrap().clear();
+    let res = search(&s, json!({"query":"zk","types":["app.Robot"]})).await.unwrap();
+    assert_eq!(names(&res), ["zk-mine"]);
+    assert!(!res.more);
+    let asked = asked.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    for q in asked {
+        assert_eq!(q.kinds.len(), 1);
+        assert_eq!(q.kinds[0].tenants, paydirt::search::Set::only([k.tenant]), "the wall, as a condition");
+    }
+}

@@ -14,6 +14,18 @@ fn keeper_hidden(ctx: &RequestContext) -> bool {
     ctx.headers().contains_key("x-keeper-hidden")
 }
 
+/// The robots payday's `robotsHiddenByLayer` (`search_unread_test.go`) hides
+/// whole from every read -- a List leaves them out, a Get is NotFound -- named
+/// in hex by a header, so that one served stack is both: what the search guide
+/// says not to do, held as the documented limit it is.
+fn hidden_robots(ctx: &RequestContext) -> Vec<Vec<u8>> {
+    ctx.headers()
+        .get("x-robots-hidden")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').filter_map(|h| hex::decode(h).ok()).collect())
+        .unwrap_or_default()
+}
+
 #[allow(refining_impl_trait)]
 impl<N: RobotService> RobotServiceLayer<N> for Fleet {
     async fn get(
@@ -23,6 +35,9 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
         request: ServiceRequest<'_, RobotGetRequest>,
     ) -> ServiceResult<Robot> {
         let mut robot = next.get_owned(&ctx, request.to_owned_message()).await?;
+        if hidden_robots(&ctx).contains(&robot.id) {
+            return Err(ConnectError::not_found("no such robot"));
+        }
         if keeper_hidden(&ctx) {
             robot.keeper.clear();
         }
@@ -35,6 +50,8 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
         request: ServiceRequest<'_, RobotListRequest>,
     ) -> ServiceResult<RobotListResponse> {
         let mut page = next.list_owned(&ctx, request.to_owned_message()).await?;
+        let hidden = hidden_robots(&ctx);
+        page.items.retain(|r| !hidden.contains(&r.id));
         if keeper_hidden(&ctx) {
             for robot in &mut page.items {
                 robot.keeper.clear();
