@@ -840,3 +840,53 @@ async fn test_claim_patch() {
     assert_eq!(err.code, ErrorCode::Unimplemented, "{err:?}");
     assert_eq!(asked(), 0);
 }
+
+/// payday's `asset/ref_test.go`: the tenant a stored `ref` is read of is the
+/// one its URL names before the digest, whatever path is before them, and a
+/// `ref` this server did not write is the digest of no tenant.
+#[test]
+fn a_ref_is_read_of_the_tenant_its_url_names() {
+    let tenant = new_tenant();
+    let id = crate::format_id(&tenant).unwrap();
+    let d = digest_of(b"a file");
+    let of = |v: Value| ref_of(&Asset::from_json(&v).unwrap());
+
+    let held = of(json!({"ref":{"digest":d,"url":format!("/old/path/{id}/{d}")}})).unwrap();
+    assert_eq!(
+        held,
+        Some(Held {
+            tenant: Some(tenant),
+            digest: d.clone()
+        })
+    );
+    assert_eq!(of(json!({"embedded":"aGVsbG8="})).unwrap(), None);
+    assert_eq!(of(json!({"name":"x"})).unwrap(), None);
+
+    for v in [
+        json!({"ref":{"digest":d}}),
+        json!({"ref":{"digest":d,"url":format!("/assets/{id}/{}", digest_of(b"another"))}}),
+        json!({"ref":{"digest":d,"url":format!("/assets/not-a-tenant/{d}")}}),
+        json!({"ref":{"digest":d,"url":format!("/assets/{}/{d}", id.to_uppercase())}}),
+        json!({"ref":{"digest":d,"url":format!("/assets/{}/{d}", crate::format_id(&[0; 16]).unwrap())}}),
+    ] {
+        let (h, why) = of(v.clone()).unwrap_err();
+        assert_eq!(
+            h,
+            Held {
+                tenant: None,
+                digest: d.clone()
+            },
+            "{v}"
+        );
+        assert!(!why.is_empty());
+        assert_eq!(
+            held_by(&v),
+            Some(Held {
+                tenant: None,
+                digest: d.clone()
+            })
+        );
+    }
+    let (h, _) = of(json!({"ref":{"digest":"md5:x","url":"/a/b"}})).unwrap_err();
+    assert_eq!(h.tenant, None);
+}

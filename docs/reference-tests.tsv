@@ -55,9 +55,9 @@ assetclient_test.go	229	TestACommandRefusesAFileItCannotReadBeforeAnyCall	tracke
 assetclient_test.go	267	TestAStrictRequestNamesNoFile	tracked			135	
 assetclient_test.go	298	TestACommandUploadsForTheTenantItIsTold	tracked			135	
 assetkeep_test.go	85	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
-assetkeep_test.go	104	TestEraseNowPassesOverWhatARowRefersTo	tracked			135	
+assetkeep_test.go	104	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
 assetkeep_test.go	124	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
-assetkeep_test.go	146	TestTheReadOfTheRowsIsEveryRowInPages	tracked			135	
+assetkeep_test.go	146	TestTheReadOfTheRowsIsEveryRowInPages	verified	connect/sqlite	tests/fleet/assets.rs#L929	-	
 broker_test.go	32	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
 broker_test.go	79	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
@@ -111,18 +111,18 @@ entitle_test.go	304	TestTwoWritesCannotBothPassALimitOfOne	verified	store/postgr
 entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postgres	runtime/tests/reference_cases/walls.rs#L1107	-	
 entitle_test.go	445	TestTheCopyGoesWithItsTenant	verified	connect/sqlite+postgres	web/generated-billing.mjs#L20	-	
 entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/grant-source	web/generated-grant-follower.mjs#L74	-	
-files_test.go	137	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L956	-	
-files_test.go	185	TestAFileIsForWhoeverKnowsItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L1014	-	
-files_test.go	254	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1073	-	
-files_test.go	290	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1112	-	
-files_test.go	314	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1146	-	
+files_test.go	137	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1055	-	
+files_test.go	185	TestAFileIsForWhoeverKnowsItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L1113	-	
+files_test.go	254	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1172	-	
+files_test.go	290	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1211	-	
+files_test.go	314	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1245	-	
 files_test.go	339	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-	
 files_test.go	364	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L78	-	
 files_test.go	394	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-	
 files_test.go	426	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-	
 files_test.go	448	TestTheFilesAreKeptInOnePlace	tracked			135	
 files_test.go	461	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	tracked			135	
-files_test.go	503	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1231	-	
+files_test.go	503	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	
 formerly_earlier_test.go	301	TestAStoreOfARenamedEntityIsMovedWhole	verified	store/sqlite+postgres	runtime/tests/upgrade.rs#L162	-	

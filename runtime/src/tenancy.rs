@@ -260,3 +260,116 @@ impl Scope {
         }
     }
 }
+
+/// How many rows a read of a column of files takes at a time.
+pub(crate) const ASSET_PAGE: usize = 1000;
+
+impl Transaction<'_> {
+    /// Every column of the schema that holds a file, as `(entity, field)`:
+    /// the ones the gate claims and the ones an app's own layer stamps, in
+    /// the order of the entities' names.
+    fn asset_columns(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (entity, p) in self.policies {
+            for a in &p.assets {
+                if let Some(name) = a["name"].as_str() {
+                    out.push((entity.clone(), name.to_owned()));
+                }
+            }
+            for name in &p.stamped_assets {
+                out.push((entity.clone(), name.clone()));
+            }
+        }
+        out
+    }
+    /// A page of the files the rows refer to (payday's generated
+    /// `AssetRefs`): from the column and after the key `after` names, at most
+    /// [ASSET_PAGE] rows of one column, read below the wall -- every tenant's
+    /// rows, and a row erased by a stamp with them -- by keyset pages on the
+    /// row's key, a column of each row and not the row. It answers
+    /// `{"refs": [{"tenant", "digest"}], "next"}`, with `next` null once every
+    /// column was read to its end; a `ref` this server did not write is a
+    /// digest of no tenant (`tenant` null).
+    pub(crate) fn asset_refs(&mut self, after: Option<&Value>) -> Result<Value> {
+        use crate::driver::Query;
+        use paydirt_model::{Dialect, Scalar, quote};
+        let columns = self.asset_columns();
+        let (mut at, mut key) = match after {
+            Some(c) => (
+                c["column"].as_u64().unwrap_or(0) as usize,
+                Some(c["after"].clone()).filter(|v| !v.is_null()),
+            ),
+            None => (0, None),
+        };
+        let mut refs = Vec::new();
+        while let Some((entity, name)) = columns.get(at) {
+            let e = self.model.entity(entity).map_err(Fault::internal)?;
+            let k = e.key().map_err(Fault::internal)?;
+            let f = e.field(name).map_err(Fault::internal)?;
+            let d = self.db.dialect();
+            let kc = format!("r.{}", quote(&k.column()));
+            let projected = if k.scalar().map_err(Fault::internal)? == Scalar::Binary {
+                if d == Dialect::Postgres {
+                    format!("encode({kc},'hex')")
+                } else {
+                    format!("hex({kc})")
+                }
+            } else {
+                format!("CAST({kc} AS TEXT)")
+            };
+            let fc = format!("CAST(r.{} AS TEXT)", quote(&f.column()));
+            let row = if d == Dialect::Postgres {
+                format!("CAST(json_build_array({projected},{fc}) AS TEXT)")
+            } else {
+                format!("json_array({projected},{fc})")
+            };
+            let mut q = Query::new("");
+            let from = match &key {
+                Some(v) => {
+                    let p = q.param(value::bind(k, v)?, d);
+                    format!(" WHERE {kc}>{p}")
+                }
+                None => String::new(),
+            };
+            q.sql = format!(
+                "SELECT {row} AS value FROM {} AS r{from} ORDER BY {kc} LIMIT {ASSET_PAGE}",
+                quote(&e.table())
+            );
+            let rows = self.db.rows(q)?;
+            let full = rows.len() == ASSET_PAGE;
+            let mut last = None;
+            for row in &rows {
+                let (id, stored): (String, Option<String>) =
+                    serde_json::from_str(row).map_err(|e| Fault::internal(e.to_string()))?;
+                last = Some(value::decode(k, &id)?);
+                let Some(stored) = stored else { continue };
+                let Ok(stored) = serde_json::from_str::<Value>(&stored) else {
+                    continue;
+                };
+                if let Some(h) = paydirt::asset::held_by(&stored) {
+                    refs.push(serde_json::json!({
+                        "tenant": h.tenant.and_then(|t| paydirt::format_id(&t)),
+                        "digest": h.digest,
+                    }));
+                }
+            }
+            if full {
+                return Ok(serde_json::json!({
+                    "refs": refs,
+                    "next": {"column": at, "after": last},
+                }));
+            }
+            at += 1;
+            key = None;
+            if !refs.is_empty() {
+                // A page answers what it read; the next column is the next
+                // page's.
+                return Ok(serde_json::json!({
+                    "refs": refs,
+                    "next": columns.get(at).map(|_| serde_json::json!({"column": at})),
+                }));
+            }
+        }
+        Ok(serde_json::json!({"refs": refs, "next": null}))
+    }
+}
