@@ -472,8 +472,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // The message each RPC takes, which a body that is not one is told it is not.
     config.serving.inputs = rpc_inputs()?;
     let (routes, files) = serve(db.clone(), config.service_name.clone());
+    // The app's own routes, which serve a request as a call of an RPC through
+    // the same router the calls are served with (`paydirt_server::webcall`).
+    let routes = std::sync::Arc::new(routes);
+    let door = paydirt_server::webcall::Door::new(routes.clone(), &config.serving).map_err(|e| e as Box<dyn Error>)?;
+    let mut http = routes::http(&db, &door);
     // The files rows refer to, at `assets.path`, through the gate the calls go through.
-    let mut http = routes::http(&db);
     if let Some(files) = files {
         http = http.merge(__APP_CRATE__::storage::asset_routes(files));
     }

@@ -18,12 +18,12 @@ if "$bin" new overwrite .; then exit 1; fi
 cargo test --quiet --test core
 cargo build --quiet
 # An app made before files, with no `payday.Asset` field, builds after `paydirt gen`
-# without editing its copy-once src/transport.rs and src/main.rs.
-cp src/transport.rs src/main.rs src/lib.rs "$work/"
+# without editing its copy-once src/transport.rs, src/main.rs and src/routes.rs.
+cp src/transport.rs src/main.rs src/lib.rs src/routes.rs "$work/"
 python3 "$repo/scripts/strip-asset-template.py" .
 "$bin" gen .
 cargo build --quiet
-cp "$work/transport.rs" "$work/main.rs" "$work/lib.rs" src/
+cp "$work/transport.rs" "$work/main.rs" "$work/lib.rs" "$work/routes.rs" src/
 mkdir -p proto/ext/app
 cat >proto/ext/app/setting_svc.ext.proto <<'PROTO'
 edition = "2023";

@@ -212,6 +212,58 @@ pub struct Host {
     telemetry: Option<SdkTracerProvider>,
 }
 pub use axum;
+/// The most a message may be when the deployment names no bound: connectrpc's
+/// own.
+const MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The Connect service the server answers the calls of `router` with, under
+/// `spec`: its deadline (`deadline_ms`), its bound of a message
+/// (`max_message_bytes`) and the edge in front of it, which answers a request
+/// it cannot read in the JSON every other failure is. A route served as an
+/// RPC sends its call through the same ([webcall::Door]).
+pub fn connect_service(router: Arc<connectrpc::Router>, spec: &Serving) -> Result<Router> {
+    let methods = router
+        .methods()
+        .map(|m| m.trim_start_matches('/').to_owned())
+        .collect();
+    let mut service = ConnectRpcService::from_arc(router);
+    if let Some(ms) = spec.deadline_ms {
+        if ms == 0 {
+            return Err("deadline_ms must be positive".into());
+        }
+        let duration = Duration::from_millis(ms);
+        service = service.with_deadline_policy(
+            DeadlinePolicy::new()
+                .with_max(duration)
+                .with_default_timeout(duration),
+        );
+    }
+    if let Some(bytes) = spec.max_message_bytes {
+        if bytes == 0 {
+            return Err("max_message_bytes must be positive".into());
+        }
+        service = service.with_limits(
+            Limits::default()
+                .max_request_body_size(bytes)
+                .max_message_size(bytes),
+        );
+    }
+    let edge = edge::Edge {
+        methods: Arc::new(methods),
+        inputs: Arc::new(spec.inputs.clone()),
+        limit: message_bytes(spec),
+    };
+    let service = tower::ServiceBuilder::new()
+        .layer(middleware::from_fn_with_state(edge, edge::edge))
+        .service(service);
+    Ok(Router::new().fallback_service(service))
+}
+
+/// The most a message may be under `spec`.
+pub(crate) fn message_bytes(spec: &Serving) -> usize {
+    spec.max_message_bytes.unwrap_or(MESSAGE_BYTES)
+}
+
 impl Host {
     pub async fn bind(
         addr: SocketAddr,
@@ -226,9 +278,10 @@ impl Host {
         addr: SocketAddr,
         spec: Serving,
         service_name: &str,
-        router: connectrpc::Router,
+        router: impl Into<Arc<connectrpc::Router>>,
         app: Router,
     ) -> Result<Self> {
+        let service = connect_service(router.into(), &spec)?;
         let primary = spec.tls.map(tls).transpose()?;
         let web = spec
             .web
@@ -264,42 +317,6 @@ impl Host {
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
             .transpose()?;
-        let methods = router
-            .methods()
-            .map(|m| m.trim_start_matches('/').to_owned())
-            .collect();
-        let mut service = ConnectRpcService::new(router);
-        if let Some(ms) = spec.deadline_ms {
-            if ms == 0 {
-                return Err("deadline_ms must be positive".into());
-            }
-            let duration = Duration::from_millis(ms);
-            service = service.with_deadline_policy(
-                DeadlinePolicy::new()
-                    .with_max(duration)
-                    .with_default_timeout(duration),
-            );
-        }
-        if let Some(bytes) = spec.max_message_bytes {
-            if bytes == 0 {
-                return Err("max_message_bytes must be positive".into());
-            }
-            service = service.with_limits(
-                Limits::default()
-                    .max_request_body_size(bytes)
-                    .max_message_size(bytes),
-            );
-        }
-        // connectrpc's own bound when the deployment names none.
-        let limit = spec.max_message_bytes.unwrap_or(4 * 1024 * 1024);
-        let edge = edge::Edge {
-            methods: Arc::new(methods),
-            inputs: Arc::new(spec.inputs),
-            limit,
-        };
-        let service = tower::ServiceBuilder::new()
-            .layer(middleware::from_fn_with_state(edge, edge::edge))
-            .service(service);
         let mut routes = app.fallback_service(service);
         let telemetry = if let Some(endpoint) = spec.otlp_traces_endpoint {
             if service_name.is_empty() {
@@ -500,3 +517,4 @@ impl Limiter {
 
 pub mod assets;
 pub mod authentication;
+pub mod webcall;
