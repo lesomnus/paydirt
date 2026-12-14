@@ -2401,6 +2401,7 @@ dependencies = [
  "diesel",
  "ed25519-dalek",
  "flate2",
+ "futures-channel",
  "futures-util",
  "getrandom 0.4.3",
  "heck",
@@ -2429,8 +2430,11 @@ dependencies = [
  "chrono",
  "connectrpc",
  "diesel",
+ "futures-util",
  "paydirt-store",
+ "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

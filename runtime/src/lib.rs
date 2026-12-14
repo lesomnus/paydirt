@@ -33,6 +33,7 @@ mod past;
 pub mod past_expiry;
 mod past_facts;
 mod past_values;
+pub mod relation;
 mod relations;
 pub mod resource;
 pub mod search;
