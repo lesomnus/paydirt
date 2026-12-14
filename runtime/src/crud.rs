@@ -116,6 +116,16 @@ impl Transaction<'_> {
             parts.extend(reads.clauses(e, id, q, self.db.dialect())?);
             return Ok(parts);
         }
+        if matches!(self.scope, Scope::Nobody) {
+            let global = self
+                .policies
+                .get(&e.name)
+                .is_some_and(|p| p.entity.get("global").is_some());
+            if !global {
+                return Err(Fault::unauthenticated(crate::NOBODY));
+            }
+            return Ok(parts);
+        }
         if let Scope::Granted {
             sets: Some(sets), ..
         } = self.scope

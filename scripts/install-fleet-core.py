@@ -45,6 +45,7 @@ copyfile(repo / "tests/fleet/assets.rs", app / "tests/assets.rs")
 copyfile(repo / "tests/fleet/contract.rs", app / "tests/contract.rs")
 copyfile(repo / "tests/fleet/failures.rs", app / "tests/failures.rs")
 copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
+copyfile(repo / "tests/fleet/nobody.rs", app / "tests/nobody.rs")
 copyfile(repo / "tests/fleet/relation.rs", app / "tests/relation.rs")
 copyfile(repo / "tests/fleet/coverage.rs", app / "tests/coverage.rs")
 copyfile(repo / "tests/fleet/spicedb.rs", app / "tests/spicedb.rs")
@@ -83,14 +84,23 @@ source = source.replace("let app = App(name);", "let app = App(name, storage::Ne
 copyfile(repo / "tests/fleet/invitation.proto", app / "proto/app/invitation.proto")
 copyfile(repo / "tests/fleet/pair.rs", app / "src/pair.rs")
 overlay = app / "proto/ext/app/robot_svc.ext.proto"
-overlay.write_text(overlay.read_text().replace("service RobotService {", "service RobotService {\n  rpc Journal(RobotJournalRequest) returns (RobotJournalReply);\n  rpc Describe(RobotJournalRequest) returns (RobotJournalReply);\n  rpc ExportRobot(RobotGetRequest) returns (Robot);\n  rpc Recent(StreamNumber) returns (StreamNumber);\n  rpc PresenceWait(StreamNumber) returns (stream StreamNumber);\n  rpc Who(StreamNumber) returns (StreamNumber);\n  rpc Login(StreamNumber) returns (StreamNumber);\n  rpc Logout(StreamNumber) returns (StreamNumber);\n  rpc Reveal(StreamNumber) returns (Robot);\n  rpc RevealStream(StreamNumber) returns (stream Robot);\n  rpc InFlight(StreamNumber) returns (StreamNumber);\n  rpc Pause(StreamNumber) returns (StreamNumber);\n  rpc Collect(stream StreamNumber) returns (StreamNumber);\n  rpc Converse(stream StreamNumber) returns (stream StreamNumber);\n  rpc RenamePair(RobotRenamePairRequest) returns (Robot);\n  rpc Invited(RobotAllowanceRequest) returns (InvitationCount) { option (payday.method) = {account:{}}; }\n  rpc Allowance(RobotAllowanceRequest) returns (RobotAllowanceResponse);") + "\n" + (repo / "tests/fleet/pair.proto").read_text())
+overlay.write_text(overlay.read_text().replace("service RobotService {", "service RobotService {\n  rpc Journal(RobotJournalRequest) returns (RobotJournalReply);\n  rpc Describe(RobotJournalRequest) returns (RobotJournalReply);\n  rpc ExportRobot(RobotGetRequest) returns (Robot);\n  rpc Recent(StreamNumber) returns (StreamNumber);\n  rpc PresenceWait(StreamNumber) returns (stream StreamNumber);\n  rpc Who(StreamNumber) returns (StreamNumber);\n  rpc Login(StreamNumber) returns (StreamNumber);\n  rpc Logout(StreamNumber) returns (StreamNumber);\n  rpc Reveal(StreamNumber) returns (Robot);\n  rpc RevealStream(StreamNumber) returns (stream Robot);\n  rpc InFlight(StreamNumber) returns (StreamNumber);\n  rpc Pause(StreamNumber) returns (StreamNumber);\n  rpc Collect(stream StreamNumber) returns (StreamNumber);\n  rpc Converse(stream StreamNumber) returns (stream StreamNumber);\n  rpc RenamePair(RobotRenamePairRequest) returns (Robot);\n  rpc Invited(RobotAllowanceRequest) returns (InvitationCount) { option (payday.method) = {account:{}}; }\n  rpc Allowance(RobotAllowanceRequest) returns (RobotAllowanceResponse);\n  rpc Peek(RobotPeekRequest) returns (StreamNumber);") + "\n" + (repo / "tests/fleet/pair.proto").read_text())
 source = "mod pair;\n" + source.replace("services::app::RobotServiceOverlay { next, layer: robot::Fleet(self.1.clone()) }", """let core=services::app::RobotServiceOverlay { next, layer: robot::Fleet(self.1.clone()) };
             services::app::RobotServiceOverlay { next:core, layer:pair::Pair(self.1.clone()) }""")
 # A deployment that serves Search to callers with no credential, as payday's search
 # cases ask of one: each type is still held to its own List.
 public = '&["/app.SettingService/Get"]'
 assert public in source
-source = source.replace(public, '&["/app.SettingService/Get", "/payday.ResourceService/Search"]')
+source = source.replace(public, "self.2")
+# And the set as each case serves it to nobody (payday's `cmd.Server.Public`):
+# the one value the gate, the search and the resource stream are all given.
+for old, new in [
+    ("struct App(String, storage::Next);", "struct App(String, storage::Next, &'static [&'static str]);"),
+    ("let app = App(name, storage::Next(database.clone()));", "let app = App(name, storage::Next(database.clone()), public);"),
+    ("pub fn serve(\n    database: transport::Database,\n    name: String,\n)", "pub fn serve(\n    database: transport::Database,\n    name: String,\n) -> (connectrpc::Router, Option<paydirt::asset::handler::Handler>) {\n    serve_public(database, name, PUBLIC)\n}\n\n/// What this app serves to callers with no credential.\npub const PUBLIC: &[&str] = &[\"/app.SettingService/Get\", \"/payday.ResourceService/Search\"];\n\n/// [serve], with `public` served to callers with no credential.\npub fn serve_public(\n    database: transport::Database,\n    name: String,\n    public: &'static [&'static str],\n)"),
+]:
+    assert old in source, old
+    source = source.replace(old, new)
 lib.write_text(source)
 
 # The upstream test page authenticates with Plain @acme/admin. Only this reference fixture trusts it.
