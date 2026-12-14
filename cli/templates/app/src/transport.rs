@@ -498,6 +498,7 @@ impl Database {
         let frame = ctx
             .extensions()
             .get::<Frame>()
+            .filter(|f| !f.is_nobody())
             .cloned()
             .ok_or_else(|| ConnectError::unauthenticated("recognized credential required"))?;
         let (add, index, request) = match row {
@@ -727,6 +728,16 @@ impl Database {
                     .iter()
                     .all(|k| ctx.header(*k).is_none())
             {
+                // Served as nobody: in no tenant, so the store reads it the
+                // rows of a type in none and refuses the rest, and counted
+                // against nobody's bucket, since nobody has one.
+                let address = ctx
+                    .extensions()
+                    .get::<std::net::SocketAddr>()
+                    .map(|a| a.ip().to_string());
+                let frame = Frame::nobody(action, address);
+                access::Attempt::frame(&ctx, &frame, &frame.action);
+                ctx.extensions_mut().insert(frame);
                 return Ok(ctx);
             }
             return Err(ConnectError::unauthenticated(
@@ -1055,7 +1066,9 @@ impl Database {
         id: &str,
         call: Call,
     ) -> Result<Value, ConnectError> {
-        let frame = ctx.extensions().get::<Frame>();
+        // Nobody is asked of no relation: a call with no credential is one
+        // with no frame to ask about.
+        let frame = ctx.extensions().get::<Frame>().filter(|f| !f.is_nobody());
         let reads = ctx.extensions().get::<paydirt_store::AccountReads>().cloned();
         let packet = |call: Call| match &reads {
             Some(reads) => Packet::AccountCall {

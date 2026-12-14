@@ -45,6 +45,7 @@ copyfile(repo / "tests/fleet/assets.rs", app / "tests/assets.rs")
 copyfile(repo / "tests/fleet/contract.rs", app / "tests/contract.rs")
 copyfile(repo / "tests/fleet/failures.rs", app / "tests/failures.rs")
 copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
+copyfile(repo / "tests/fleet/nobody.rs", app / "tests/nobody.rs")
 copyfile(repo / "tests/fleet/relation.rs", app / "tests/relation.rs")
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
@@ -75,7 +76,16 @@ source = "mod pair;\n" + source.replace("services::app::RobotServiceOverlay { ne
 # cases ask of one: each type is still held to its own List.
 public = '&["/app.SettingService/Get"]'
 assert public in source
-source = source.replace(public, '&["/app.SettingService/Get", "/payday.ResourceService/Search"]')
+source = source.replace(public, "self.2")
+# And the set as each case serves it to nobody (payday's `cmd.Server.Public`):
+# the one value the gate, the search and the resource stream are all given.
+for old, new in [
+    ("struct App(String, storage::Next);", "struct App(String, storage::Next, &'static [&'static str]);"),
+    ("let app = App(name, storage::Next(database.clone()));", "let app = App(name, storage::Next(database.clone()), public);"),
+    ("pub fn serve(\n    database: transport::Database,\n    name: String,\n)", "pub fn serve(\n    database: transport::Database,\n    name: String,\n) -> (connectrpc::Router, Option<paydirt::asset::handler::Handler>) {\n    serve_public(database, name, PUBLIC)\n}\n\n/// What this app serves to callers with no credential.\npub const PUBLIC: &[&str] = &[\"/app.SettingService/Get\", \"/payday.ResourceService/Search\"];\n\n/// [serve], with `public` served to callers with no credential.\npub fn serve_public(\n    database: transport::Database,\n    name: String,\n    public: &'static [&'static str],\n)"),
+]:
+    assert old in source, old
+    source = source.replace(old, new)
 lib.write_text(source)
 
 # The upstream test page authenticates with Plain @acme/admin. Only this reference fixture trusts it.

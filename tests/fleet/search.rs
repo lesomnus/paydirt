@@ -105,7 +105,13 @@ impl Kept {
 
     /// `db` served to a caller who sends `headers`.
     fn serve_as(&self, db: Database, headers: &[(&'static str, &'static str)]) -> Served {
-        let (transport, mut config) = paydirt_test::client(router(db, "search".into()));
+        self.serve_public_as(db, headers, fleet::PUBLIC)
+    }
+
+    /// [`Kept::serve_as`], by a deployment that serves `public` to callers
+    /// with no credential.
+    fn serve_public_as(&self, db: Database, headers: &[(&'static str, &'static str)], public: &'static [&'static str]) -> Served {
+        let (transport, mut config) = paydirt_test::client(fleet::serve_public(db, "search".into(), public).0);
         for (k, v) in headers {
             config = config.with_default_header(*k, http::HeaderValue::from_static(v));
         }
@@ -1147,6 +1153,51 @@ async fn search_with_no_frame_finds_nothing() {
         let mut found = names(&search(&s, json!({"query":"nf"})).await.unwrap());
         found.sort();
         assert_eq!(found, ["nf-robot", "nf-thing"], "{engine}: with a credential, found");
+    }
+}
+
+/// payday's TestSearchServedToAnybodyFindsWhatThePublicSetNames: a
+/// deployment that serves Search to callers with no credential finds for
+/// them the types whose List its public set names, as each List answers
+/// nobody: a global type's rows; and of a type behind the wall, whose List
+/// answers nobody Unauthenticated -- there is no tenant to narrow it by --
+/// that refusal where the request names the type, in the List's words, and
+/// nothing where it does not. Only the type nobody may read is asked of the
+/// engine. On both paths.
+#[tokio::test]
+async fn search_served_to_anybody_finds_what_the_public_set_names() {
+    let k = kept();
+    k.thing("pa-thing");
+    k.robot("pa-robot", "");
+    k.drain().await;
+    const THINGS: &[&str] = &["/payday.ResourceService/Search", "/shared.ThingService/List"];
+    const ROBOTS: &[&str] = &["/payday.ResourceService/Search", "/shared.ThingService/List", "/app.RobotService/List"];
+    for public in [THINGS, ROBOTS] {
+        let robots = public.len() == 3;
+        for engine in [false, true] {
+            let fresh = || engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+            let anybody = k.serve_public_as(k.database(k.store(), fresh()), &[], public);
+            k.engine.take_queries();
+            let listed = anybody.robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap_err();
+            assert_eq!(listed.code, ErrorCode::Unauthenticated, "{robots} {engine}: the Robot List, to nobody");
+
+            let res = search(&anybody, json!({"query":"pa"})).await.unwrap();
+            assert_eq!(names(&res), ["pa-thing"], "{robots} {engine}");
+            let res = search(&anybody, json!({"query":"pa","types":["shared.Thing"]})).await.unwrap();
+            assert_eq!(names(&res), ["pa-thing"], "{robots} {engine}");
+            let err = search(&anybody, json!({"query":"pa","types":["app.Robot"]})).await.unwrap_err();
+            assert_eq!(err.code, ErrorCode::Unauthenticated, "{robots} {engine}");
+            if robots {
+                assert_eq!(err.message, listed.message, "{engine}: what the List answers nobody");
+            }
+            let queries = k.engine.take_queries();
+            assert_eq!(!queries.is_empty(), engine, "{robots} {engine}: the engine is asked of the type nobody may read");
+            for q in queries {
+                for kind in &q.kinds {
+                    assert_eq!(kind.kind, "thing", "{robots}: only the type nobody may read is asked of the engine");
+                }
+            }
+        }
     }
 }
 
