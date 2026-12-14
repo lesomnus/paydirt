@@ -2,6 +2,8 @@
 mod display;
 #[path = "operator_search.rs"]
 mod search;
+#[path = "operator_files.rs"]
+mod attach;
 use __APP_CRATE__::{proto, transport::POLICIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, MessageDescriptor};
@@ -335,10 +337,18 @@ pub async fn run(args: &[String]) -> Result<()> {
     let policies: paydirt_store::Policies = serde_json::from_str(POLICIES)?;
     let mut tree = crate::tree::Tree::new(&policies)?;
     crate::commands::configure(&mut tree)?;
-    run_tree(args,&policies,&tree,||connection().map(|(client,config)|(client,config,()))).await
+    run_tree(args,&policies,&tree,||connection().map(|(client,config)|(client,config,())),files).await
 }
 /// The connector is opened only after command selection. Its guard lives until the command finishes.
-pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&crate::tree::Tree,connect:impl FnOnce()->Result<(HttpClient,ClientConfig,G)>)->Result<()>{
+/// `files` is the client a file a request names is uploaded by
+/// (payday's `pdcmd.Options.Files`): where a `payday.Asset` is expected,
+/// `"@path"` is that file, uploaded before the call and written as the `ref`
+/// the upload answered, with the file's base name and the type its extension
+/// says. `files` is asked only when a command names a file; with no client
+/// the file's bytes are written inside the call, `embedded`, which a server
+/// takes only of a small file. A file that cannot be read is refused before
+/// anything is uploaded or called, and `--in protojson` reads no `"@path"`.
+pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&crate::tree::Tree,connect:impl FnOnce()->Result<(HttpClient,ClientConfig,G)>,files:impl FnOnce()->Result<Option<paydirt::asset::client::Client>>)->Result<()>{
     if args.first().is_some_and(|v|v=="completion"){
         for word in tree.complete_words(&args[1..]){println!("{word}");}
         return Ok(());
@@ -364,12 +374,14 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let mut input = "json";
     let mut retry = false;
     let mut zone = None;
+    let mut files_for = None;
     let mut args = tail.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-o" | "--out" => output = args.next().ok_or("missing output format")?,
             "--tz" => zone = Some(args.next().ok_or("missing --tz display zone")?.as_str()),
             "--in" => input = args.next().ok_or("missing input format")?,
+            "--files-for" => files_for = Some(args.next().ok_or("missing --files-for tenant")?.as_str()),
             "--retry" if rpc == "Watch" => retry = true,
             "--size" if rpc == "List" => {
                 body["size"] = json!(args.next().ok_or("missing size")?.parse::<i32>()?)
@@ -417,6 +429,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let zone = display_zone(zone)?;
     check_input(input)?;
     check_output(tree, output)?;
+    let files_for = files_for.map(|v| attach::files_for(v, policies)).transpose()?;
     if let Some(ref key) = name {
         match rpc {
             "Get" | "Patch" | "Apply" => body["ref"] = key.clone(),
@@ -469,6 +482,13 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
             body[k] = v.clone();
         }
     }
+    let input_ty = meta["input"].as_str().unwrap().trim_start_matches('.');
+    let mut named = attach::Named::new(files_for);
+    if input == "json" {
+        named.find(&mut body, input_ty, &schema)?;
+    } else {
+        attach::no_paths(&body, input_ty, &schema)?;
+    }
     if input == "json" {
         translate(
             &mut body,
@@ -479,6 +499,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
         )?;
     }
     let (client, config, _guard) = connect()?;
+    named.send(&mut body, files).await?;
     let mut header=false;
     loop {
         match dispatch(&client, &config, entity, rpc, body.clone(), |v| {
@@ -509,7 +530,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
                             )
                         }) =>
             {
-                return Err(e);
+                return Err(named.explain(e));
             }
             _ => {
                 body.as_object_mut().unwrap().remove("skipSnapshot");
@@ -547,6 +568,17 @@ pub(crate) fn rpc_client(
         config = config.with_default_header("authorization", value);
     }
     Ok((client, config))
+}
+
+/// The client of the files of the server `PAYDIRT_URL` names, with the
+/// credential its calls carry: the files are served on the same address.
+fn files() -> Result<Option<paydirt::asset::client::Client>> {
+    let endpoint = env::var(paydirt::environment::PAYDIRT_URL).unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let mut c = paydirt::asset::client::Client::new(&endpoint)?;
+    if let Ok(token) = env::var(paydirt::environment::PAYDIRT_TOKEN) {
+        c = c.with_header("authorization", &format!("Bearer {token}"))?;
+    }
+    Ok(Some(c))
 }
 
 fn connection() -> Result<(HttpClient, ClientConfig)> {
