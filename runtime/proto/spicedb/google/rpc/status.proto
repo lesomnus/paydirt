@@ -1,0 +1,11 @@
+// google.rpc.Status as SpiceDB answers a check that failed: its code and
+// message, by googleapis' numbers (google/rpc/status.proto). Its details are
+// left out; the adapter reads none.
+syntax = "proto3";
+
+package google.rpc;
+
+message Status {
+  int32 code = 1;
+  string message = 2;
+}

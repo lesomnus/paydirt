@@ -48,6 +48,15 @@ copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
 copyfile(repo / "tests/fleet/nobody.rs", app / "tests/nobody.rs")
 copyfile(repo / "tests/fleet/relation.rs", app / "tests/relation.rs")
 copyfile(repo / "tests/fleet/coverage.rs", app / "tests/coverage.rs")
+copyfile(repo / "tests/fleet/spicedb.rs", app / "tests/spicedb.rs")
+copyfile(repo / "tests/fleet/spicedb.zed", app / "tests/spicedb.zed")
+# The SpiceDB adapter, which the spicedb and coverage cases install as an app does.
+cargo = app / "Cargo.toml"
+source = cargo.read_text()
+needle = re.compile(r'(features=\["postgres","sqlite","workers","relations"[^\]]*)\]')
+source, n = needle.subn(r'\1,"relations-spicedb"]', source)
+assert n == 1
+cargo.write_text(source)
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
 # A route of the app's own served as an RPC through the chain (payday's portrait).

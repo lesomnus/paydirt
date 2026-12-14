@@ -12,6 +12,9 @@ postgres = ["diesel/postgres"]
 # The relation Guard's timer on a native build: tokio's. A browser build hands
 # its own (`relation::Options::sleep`).
 relations = ["dep:tokio"]
+# The SpiceDB adapter (`relation::spicedb`), native only: a gRPC client of
+# authzed/api v1, generated with buffa and connectrpc as the app's own code is.
+relations-spicedb = ["relations", "dep:buffa", "dep:connectrpc", "dep:http"]
 sqlite = ["diesel/sqlite"]
 # The files kept in the app's database connect as the app does
 # (`files_connector`). Native only.
@@ -50,6 +53,9 @@ spki={version="0.7",features=["std"]}
 cel={version="0.16",optional=true,default-features=false}
 tokio = {version="1",features=["macros","time"],optional=true}
 tempfile = {version="3",optional=true}
+buffa = { version = "=0.8.1", features = ["json"], optional = true }
+connectrpc = { version = "=0.8.2", default-features = false, features = ["client"], optional = true }
+http = { version = "1", optional = true }
 
 [dev-dependencies]
 paydirt = { path = "..", features = ["search-index"] }
