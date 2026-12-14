@@ -2430,14 +2430,18 @@ dependencies = [
 name = "paydirt-test"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chrono",
  "connectrpc",
  "diesel",
  "futures-util",
+ "http",
+ "http-body-util",
  "paydirt-store",
  "serde_json",
  "tempfile",
  "tokio",
+ "tower",
 ]
 
 [[package]]

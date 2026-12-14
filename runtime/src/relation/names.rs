@@ -37,6 +37,9 @@ pub struct Name {
     /// Its secret fields, by proto and JSON name: removed from a caller's row
     /// before an adapter is handed the frame.
     secrets: BTreeSet<String>,
+    /// Every field of its answer that carries a row of another entity, by JSON
+    /// name, to that entity: what a select may carry, walked after a read.
+    carries: std::collections::BTreeMap<String, String>,
 }
 
 /// One edge of an entity: the relation it is to the engine.
@@ -126,7 +129,14 @@ impl Names {
                     }
                 }
             }
+            let carries = e
+                .fields
+                .iter()
+                .filter(|f| !f.target.is_empty())
+                .map(|f| (f.json.clone(), f.target.clone()))
+                .collect();
             let name = Name {
+                carries,
                 entity: e.name.clone(),
                 kind: short.to_ascii_lowercase(),
                 domain,
@@ -186,6 +196,12 @@ impl Names {
             .get(entity)
             .map(|v| v.edges.as_slice())
             .unwrap_or_default()
+    }
+
+    /// The entity the field `json` of an answer of `entity` carries a row
+    /// of, if it carries one.
+    pub fn carried(&self, entity: &str, json: &str) -> Option<&str> {
+        self.by.get(entity)?.carries.get(json).map(String::as_str)
     }
 
     /// The entity's earlier types.

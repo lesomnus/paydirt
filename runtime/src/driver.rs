@@ -73,6 +73,33 @@ pub(crate) trait Driver {
     fn rows(&mut self, query: Query) -> Result<Vec<String>>;
     fn batch(&mut self, sql: &str) -> Result<()>;
 }
+/// The driver of a call the relations sent on undecided, to be refused by
+/// the store's validation ([crate::relation::Verdict::invalid]): a row read
+/// or write it reaches fails, its cause logged.
+pub(crate) struct Undecided<'a>(pub &'a mut dyn Driver);
+impl Undecided<'_> {
+    fn reached<T>(&self, q: &Query) -> Result<T> {
+        paydirt::log::say(&format!(
+            "level=ERROR msg=\"relations: a call sent to be refused by validation reached a row\" sql={:?}",
+            q.sql
+        ));
+        Err(Fault::internal(crate::relation::UNDECIDED_ROW))
+    }
+}
+impl Driver for Undecided<'_> {
+    fn dialect(&self) -> Dialect {
+        self.0.dialect()
+    }
+    fn exec(&mut self, query: Query) -> Result<usize> {
+        self.reached(&query)
+    }
+    fn rows(&mut self, query: Query) -> Result<Vec<String>> {
+        self.reached(&query)
+    }
+    fn batch(&mut self, sql: &str) -> Result<()> {
+        self.0.batch(sql)
+    }
+}
 #[allow(unused_macros)]
 macro_rules! bound {
     ($query:expr,$backend:ty) => {{

@@ -108,8 +108,11 @@ impl Transaction<'_> {
         } else {
             single
         };
-        if items.len() > 1000 {
-            return Err(Fault::invalid("batch size exceeds 1000"));
+        if items.len() > crate::MOST_ITEMS {
+            return Err(Fault::invalid(format!(
+                "batch size exceeds {}",
+                crate::MOST_ITEMS
+            )));
         }
         for (index, item) in items.iter().enumerate() {
             let result = (|| {

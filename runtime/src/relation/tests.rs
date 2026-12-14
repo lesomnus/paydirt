@@ -442,3 +442,172 @@ fn an_identifier_is_of_its_entity() {
     f.message = format!("items[1]: {}", f.message);
     assert!(!Guard::is_unread(&f));
 }
+
+/// TestARefusedChildOfAListEdgeIsLeftOut: of a field that carries a list of
+/// rows, a child the relations refuse is left out of the list, the rest kept
+/// in order, in one Check; a child that is only its key is still a child, and
+/// asked about.
+#[tokio::test]
+async fn a_refused_child_of_a_list_edge_is_left_out() {
+    let model = r#"{"version":1,"entities":[
+ {"name":"app.Robot","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"alias","json":"alias","number":2,"kind":"string"}]},
+ {"name":"app.Crew","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"robots","json":"robots","number":2,"kind":"message","target":"app.Robot","repeated":true}]}
+]}"#;
+    let policies = r#"{"app.Robot":{"entity":{"domain":7}},"app.Crew":{"entity":{"domain":12}}}"#;
+    use base64::Engine as _;
+    let enc = |v: &Id| base64::engine::general_purpose::STANDARD.encode(v);
+    let vs = [id(7, 1), id(7, 2), id(7, 3)];
+    let refused = vs[1];
+    let f = Fake::new(move |q| Ok(q.items.iter().map(|v| v.object != refused).collect()));
+    let g = Guard::new(
+        f.clone(),
+        Options {
+            entities: vec!["app.Robot".into()],
+            sleep: Some(sleep()),
+            ..Default::default()
+        },
+        Names::from_storage(model, policies).unwrap(),
+    )
+    .unwrap();
+    let robot = |v: Id, alias: &str| serde_json::json!({"id": enc(&v), "alias": alias});
+    let mut crew = serde_json::json!({"id": enc(&id(12, 1)), "robots": [robot(vs[0], "a"), robot(vs[1], "b"), robot(vs[2], "c")]});
+    g.carried(
+        Some(&frame()),
+        "/app.CrewService/Get",
+        "/app.CrewService/Get",
+        vec![("app.Crew", &mut crew)],
+    )
+    .await
+    .unwrap();
+    let kept: Vec<_> = crew["robots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["alias"].clone())
+        .collect();
+    assert_eq!(kept, ["a", "c"]);
+    assert_eq!(f.asked.lock().unwrap().len(), 1);
+
+    let mut only = serde_json::json!({"id": enc(&id(12, 1)), "robots": [{"id": enc(&vs[1])}]});
+    g.carried(
+        Some(&frame()),
+        "/app.CrewService/Get",
+        "/app.CrewService/Get",
+        vec![("app.Crew", &mut only)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(only["robots"], serde_json::json!([]));
+}
+
+/// Every call the store dispatches is one a Guard decides, one it sends as
+/// it is for a reason it states, or one it refuses: a call the store comes to
+/// answer is not sent undecided until it is put in one of the three.
+#[test]
+fn every_call_of_the_store_is_one_the_relations_say_what_they_do_with() {
+    let source = include_str!("../crud.rs");
+    let body = source
+        .split("pub(crate) fn dispatch(")
+        .nth(1)
+        .and_then(|v| v.split("_ => Err(Fault::unsupported(").next())
+        .unwrap();
+    let mut dispatched = std::collections::BTreeSet::new();
+    for line in body.lines().map(str::trim) {
+        // A match arm: one or more literals, then `=>` or a guard.
+        let head = line.split("=>").next().unwrap().trim();
+        let mut names = Vec::new();
+        for part in head.split('|').map(str::trim).filter(|v| !v.is_empty()) {
+            match part.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                Some(v) => names.push(v.to_owned()),
+                None => {
+                    names.clear();
+                    break;
+                }
+            }
+        }
+        if line.contains("=>") || line == head && !names.is_empty() {
+            dispatched.extend(names);
+        }
+    }
+    assert!(
+        dispatched.contains("Get") && dispatched.contains("$watch_start"),
+        "{dispatched:?}"
+    );
+    let said: std::collections::BTreeSet<String> = DECIDED
+        .iter()
+        .chain(UNDECIDED.iter().map(|(m, _)| m))
+        .chain(UNHELD_CALLS)
+        .map(|v| v.to_string())
+        .collect();
+    let unsaid: Vec<_> = dispatched.difference(&said).collect();
+    assert!(unsaid.is_empty(), "the relations say nothing of {unsaid:?}");
+    // What is said and not dispatched is the session's own preflight of an Add.
+    let gone: Vec<_> = said.difference(&dispatched).collect();
+    assert_eq!(gone, ["$check_add", "$check_add_many"]);
+    for (m, why) in UNDECIDED {
+        assert!(!why.is_empty() && !DECIDED.contains(m) && !UNHELD_CALLS.contains(m));
+    }
+}
+
+/// A call the relations hold no decision of is refused, before anything is
+/// asked or sent, where the Guard decides its entity -- the rest of a row's
+/// past, the resource stream's visibility, search's narrowing, a method the
+/// store does not know -- and sent as it is where it does not. The calls sent
+/// as they are always are.
+#[tokio::test]
+async fn a_call_the_relations_hold_no_decision_of_is_refused() {
+    use crate::Call;
+    use paydirt_model::Model;
+    use serde_json::Value;
+    let model: Model = serde_json::from_str(MODEL).unwrap();
+    let f = Fake::new(|q| Ok(vec![true; q.items.len()]));
+    let g = guard(
+        f.clone(),
+        Options {
+            entities: vec!["app.Robot".into()],
+            ..Default::default()
+        },
+    );
+    let sent = std::sync::atomic::AtomicUsize::new(0);
+    let send = |_: Call| -> BoxFuture<'static, Result<Value>> {
+        sent.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(serde_json::json!({"names":[{}]})) })
+    };
+    let call = |entity: &str, method: &str| Call {
+        entity: entity.into(),
+        method: method.into(),
+        request: serde_json::json!({}),
+    };
+    let fr = frame();
+    for (family, methods) in [
+        ("a row's past", &UNHELD_CALLS[..8]),
+        ("the resource stream", &["$resource_visible"][..]),
+        ("search", &["$search_narrowing"][..]),
+        ("a method nobody knows", &["$nobody"][..]),
+    ] {
+        for m in methods {
+            let e = g
+                .decide(&model, Some(&fr), call("app.Robot", m), &send)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{family}: {m} was sent undecided"));
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str()),
+                ("unimplemented", UNHELD),
+                "{family}: {m}"
+            );
+            let d = g
+                .decide(&model, Some(&fr), call("app.Cell", m), &send)
+                .await
+                .unwrap();
+            assert_eq!(d.call.method, *m);
+        }
+    }
+    for (m, _) in UNDECIDED {
+        g.decide(&model, Some(&fr), call("app.Robot", m), &send)
+            .await
+            .unwrap();
+    }
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    assert!(f.asked.lock().unwrap().is_empty());
+}
