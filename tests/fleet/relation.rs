@@ -16,7 +16,10 @@ use connectrpc::{ConnectError, client::ClientConfig};
 use fleet::{
     router,
     services::{
-        app::{CellServiceClient, HolderServiceClient, RobotServiceClient},
+        app::{
+            CellServiceClient, HolderServiceClient, ReadingServiceClient, RobotServiceClient,
+            TenantServiceClient,
+        },
         shared::ThingServiceClient,
     },
     transport::{self, Database, MODEL, POLICIES},
@@ -48,6 +51,8 @@ struct Client {
     robots: RobotServiceClient<Transport>,
     cells: CellServiceClient<Transport>,
     holders: HolderServiceClient<Transport>,
+    readings: ReadingServiceClient<Transport>,
+    tenants: TenantServiceClient<Transport>,
     #[allow(dead_code)]
     things: ThingServiceClient<Transport>,
 }
@@ -279,6 +284,8 @@ impl Built {
             robots: RobotServiceClient::new(transport.clone(), config.clone()),
             cells: CellServiceClient::new(transport.clone(), config.clone()),
             holders: HolderServiceClient::new(transport.clone(), config.clone()),
+            readings: ReadingServiceClient::new(transport.clone(), config.clone()),
+            tenants: TenantServiceClient::new(transport.clone(), config.clone()),
             things: ThingServiceClient::new(transport, config),
         }
     }
@@ -2929,4 +2936,801 @@ async fn a_rows_past_is_held_to_the_row() {
     }
     assert!(d.take().is_empty(), "a call held to no decision was asked about");
     drop(tx.finish(false).await);
+}
+
+// The write half (payday's relation_write_test.go): the Check a Patch, an
+// Apply or an Erase makes of the row it names carries the write beside the
+// read, and an Add and an AddMany are asked with the edges the new rows are
+// put under.
+
+/// An engine that refuses the reads of `reads` and, of every other action,
+/// the objects in `writes` -- or every one, when `every` is set.
+fn judging(d: &Engine, reads: &[[u8; 16]], writes: &[[u8; 16]], every: bool) {
+    let (reads, writes) = (reads.to_vec(), writes.to_vec());
+    d.refuse_with(move |_, v| {
+        if v.action.is_read() {
+            reads.contains(&v.object)
+        } else {
+            every || writes.contains(&v.object)
+        }
+    });
+}
+
+/// The request of `verb` -- a Patch, an Apply or an Erase -- of the row `r`
+/// names, writing `keeper`.
+fn writing(verb: &str, r: &Value) -> Value {
+    match verb {
+        "Patch" => json!({"ref":r,"dateUpdatedForce":true,"keeper":"written"}),
+        "Apply" => {
+            json!({"ref":r,"patch":{"delta":{"entries":[{"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"written"}}}]}}})
+        }
+        "Erase" => r.clone(),
+        _ => unreachable!("{verb}"),
+    }
+}
+const WRITES: [&str; 3] = ["Patch", "Apply", "Erase"];
+
+/// Fails unless the robot `id` is as it was made: not written, not erased.
+#[track_caller]
+fn unwritten(b: &Built, id: [u8; 16]) {
+    let row = b.under("app.Robot", "List", json!({}));
+    let got = row["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| id_of(&v["id"]) == id)
+        .unwrap_or_else(|| panic!("{} was erased", hex::encode(id)));
+    assert_ne!(got["keeper"], "written", "a write was made");
+}
+
+/// Every question `by` asked that asks about a write.
+fn writes_of(qs: Vec<Query>, by: &str) -> Vec<Query> {
+    qs.into_iter()
+        .filter(|q| q.by == by && q.items.iter().any(|v| !v.action.is_read()))
+        .collect()
+}
+
+/// The edge `field` of `v`.
+fn edge_of<'a>(v: &'a paydirt_store::relation::Item, field: &str) -> Option<&'a paydirt_store::relation::Link> {
+    v.edges.iter().find(|l| l.field == field)
+}
+
+/// The writes the store was handed among `ps`.
+fn written(ps: &[Packet]) -> Vec<String> {
+    calls_of(ps)
+        .into_iter()
+        .map(|(m, _)| m)
+        .filter(|m| matches!(m.as_str(), "Patch" | "Apply" | "Erase" | "Add" | "AddMany"))
+        .collect()
+}
+
+/// TestAWriteNeedsARead: a Patch, an Apply and an Erase of a row the caller
+/// may not read is refused as a read, whatever the engine says of the write:
+/// by key -- a row that is there, one behind the wall, one erased and one
+/// never made -- one answer and one Check; by a name, a refused row's is
+/// refused, and a walled row's, no row's and that of a row with no
+/// identifier answer as a name nobody has does with no Guard, on one Check
+/// each. With the engine failing or out of slots every one answers alike.
+/// Nothing is written.
+#[tokio::test]
+async fn a_write_needs_a_read() {
+    let b = build();
+    let cell = b.cell("bay");
+    let target = b.robot_in("refused-row", Some(cell));
+    let other = b.other();
+    let walled = b.sow(other, 1, "theirs-")[0];
+    let erased = b.robot_in("erased-row", Some(cell));
+    b.erase(erased);
+    let unnamed = b.plant("unnamed-row", Some(cell), v4_key());
+    let absent = paydirt::mint(ROBOT);
+    let keys = [key(target), key(walled), key(erased), key(absent)];
+    let names = [
+        slug(key(b.tenant), "refused-row"),
+        slug(key(other), "theirs-a"),
+        slug(key(b.tenant), "nobody"),
+        slug(key(b.tenant), "unnamed-row"),
+    ];
+    let none = b.serve(None);
+    for engine in ["answering", "failing", "out of slots"] {
+        for every in [true, false] {
+            let d = Engine::new();
+            judging(&d, &[target, walled, erased, absent], &[], every);
+            let mut o = Options::default();
+            let release = Arc::new(tokio::sync::Notify::new());
+            if engine == "failing" {
+                d.fail("down");
+            }
+            if engine == "out of slots" {
+                o.limit = 1;
+                o.timeout = Duration::from_secs(60);
+            }
+            let g = guard(&d, o);
+            if engine == "out of slots" {
+                let held = Arc::new(tokio::sync::Notify::new());
+                let (h, r) = (held.clone(), release.clone());
+                d.before(move |_| {
+                    let (h, r) = (h.clone(), r.clone());
+                    Box::pin(async move {
+                        h.notify_one();
+                        r.notified().await;
+                        Ok(())
+                    })
+                });
+                let frame: paydirt_store::Frame = serde_json::from_value(
+                    json!({"tenant":b.tenant.to_vec(),"actor":b.holder.to_vec(),"action":GET}),
+                )
+                .unwrap();
+                let holder = g.clone();
+                tokio::spawn(async move {
+                    let _ = holder
+                        .check(
+                            Some(&frame),
+                            GET,
+                            GET,
+                            &[paydirt_store::relation::Item::read("app.Robot", target)],
+                        )
+                        .await;
+                });
+                held.notified().await;
+                d.take();
+            }
+            let s = b.serve(Some(g));
+            for verb in WRITES {
+                for (by, refs) in [("by key", &keys), ("by name", &names)] {
+                    let name = format!("{engine}/every write refused={every}/{verb}/{by}");
+                    let (mut answers, mut checks) = (Vec::new(), Vec::new());
+                    for r in refs.iter() {
+                        answers.push(robots(&s, verb, writing(verb, r)).await);
+                        checks.push(d.take().len());
+                    }
+                    if engine != "out of slots" {
+                        assert!(checks.iter().all(|v| *v == checks[0]), "{name}: {checks:?}");
+                    }
+                    assert!(
+                        answers.iter().all(|a| a.message() != paydirt_store::relation::REFUSED),
+                        "{name}: a refused read was answered as a refused write: {answers:?}"
+                    );
+                    match (engine, by) {
+                        ("failing" | "out of slots", _) => {
+                            let code = if engine == "failing" { "Unavailable" } else { "ResourceExhausted" };
+                            assert_eq!(answers[0].code(), code, "{name}: {answers:?}");
+                            assert!(answers.iter().all(|a| *a == answers[0]), "{name}: {answers:?}");
+                        }
+                        (_, "by key") => {
+                            assert_eq!(checks[0], 1, "{name}: a write is not one Check");
+                            for a in &answers {
+                                unread(a);
+                            }
+                        }
+                        _ => {
+                            assert_eq!(checks[0], 1, "{name}: a write is not one Check");
+                            unread(&answers[0]);
+                            assert_eq!(answers[1], answers[2], "{name}: walled and none");
+                            assert_eq!(answers[3], answers[2], "{name}: no identifier and none");
+                            assert_eq!(
+                                robots(&none, verb, writing(verb, &refs[2])).await,
+                                answers[2],
+                                "{name}: a name of no row answers otherwise than with no Guard"
+                            );
+                        }
+                    }
+                }
+            }
+            release.notify_one();
+        }
+    }
+    for v in [target, unnamed] {
+        unwritten(&b, v);
+    }
+    let theirs = b.under_in(other, "app.Robot", "Get", json!({"ref":key(walled)}));
+    assert_ne!(theirs["keeper"], "written");
+}
+
+/// TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied: the read allowed
+/// and the write refused, in the one Check the call makes, is PermissionDenied
+/// in one fixed message before anything is written, by key and by name; a
+/// name of no row is never PermissionDenied; both allowed, the write is made
+/// on the same one Check.
+#[tokio::test]
+async fn a_write_the_caller_may_read_and_not_make_is_permission_denied() {
+    let b = build();
+    let cell = b.cell("bay");
+    let target = b.robot_in("target", Some(cell));
+    for verb in WRITES {
+        for (by, r) in [("by key", key(target)), ("by name", slug(key(b.tenant), "target"))] {
+            let d = Engine::new();
+            judging(&d, &[], &[target], false);
+            let c = b.guarded(&d, Options::default());
+            b.packets();
+            let a = robots(&c, verb, writing(verb, &r)).await;
+            assert_eq!(
+                (a.code(), a.message()),
+                ("PermissionDenied", paydirt_store::relation::REFUSED),
+                "{verb} {by}: {a:?}"
+            );
+            unwritten(&b, target);
+            assert!(written(&b.packets()).is_empty(), "{verb} {by}: a refused write reached the store");
+            let qs = d.take();
+            assert_eq!(qs.len(), 1, "{verb} {by}: a write is one Check");
+            let operation = format!("/app.RobotService/{verb}");
+            assert_eq!(qs[0].by, operation);
+            assert_eq!(qs[0].method, qs[0].by, "the outer method is the operation");
+            let items = &qs[0].items;
+            assert_eq!(items.len(), 2);
+            assert!(items[0].action.is_read());
+            let want = if verb == "Erase" { Action::erase() } else { Action::patch() };
+            assert_eq!(items[1].action, want);
+            for v in items {
+                assert_eq!((v.entity.as_str(), v.object), ("app.Robot", target));
+                assert!(!v.kind.is_empty());
+            }
+        }
+    }
+
+    // A name of no row the caller may read is asked about as the entity's
+    // identifier of no row, and what the engine says of its write is not used.
+    for verb in WRITES {
+        let d = Engine::new();
+        judging(&d, &[], &[], true);
+        let c = b.guarded(&d, Options::default());
+        let a = robots(&c, verb, writing(verb, &slug(key(b.tenant), "nobody"))).await;
+        assert_ne!(a.code(), "PermissionDenied", "{verb}: {a:?}");
+        let qs = d.take();
+        assert_eq!(qs.len(), 1);
+        assert_eq!(
+            qs[0].items[1].object,
+            paydirt_store::relation::none(ROBOT),
+            "{verb}: the write of no row was not asked, so this proved nothing"
+        );
+    }
+
+    for verb in WRITES {
+        let d = Engine::new();
+        let c = b.guarded(&d, Options::default());
+        let v = b.robot_in(&format!("allowed-{}", verb.to_lowercase()), Some(cell));
+        let a = robots(&c, verb, writing(verb, &key(v))).await;
+        assert_eq!(a.code(), "Ok", "{verb}: {a:?}");
+        let qs = d.take();
+        assert_eq!(qs.len(), 1);
+        assert_eq!(qs[0].items.len(), 2);
+        if verb == "Erase" {
+            assert!(!ids(&b.under("app.Robot", "List", json!({}))).contains(&v));
+        } else {
+            assert_eq!(b.robot(v)["keeper"], "written");
+        }
+    }
+}
+
+/// TestAnAddIsAskedWithTheEdgesItSets: an Add is one item, `{add, entity,
+/// object}`, the object the entity's identifier of no row when the server
+/// mints the key and the key when the caller supplies one, with every edge
+/// its request sets -- named by key, or by a name resolved to the key it
+/// named, and all zeroes for a name of an entity the Guard does not ask
+/// about. Refused, it is PermissionDenied and nothing is written; an AddMany
+/// is asked about every item in one Check, refused naming the first item
+/// refused, with nothing written.
+#[tokio::test]
+async fn an_add_is_asked_with_the_edges_it_sets() {
+    let b = build();
+    let cell = b.cell("bay");
+    let walled_off = b.cell("walled-off");
+    let thing = id_of(&b.under("shared.Thing", "Add", json!({"alias":"widget"}))["id"]);
+    let all = || Options {
+        entities: ["app.Robot", "app.Cell", "app.Tenant", "shared.Thing", "app.Reading"]
+            .map(String::from)
+            .to_vec(),
+        ..Default::default()
+    };
+    let robot = |alias: &str, cell: [u8; 16], tenant: Value| {
+        json!({"tenant":tenant,"cell":key(cell),"thing":key(thing),"alias":alias})
+    };
+    const ADD: &str = "/app.RobotService/Add";
+
+    // By name and by key.
+    let d = Engine::new();
+    let c = b.guarded(&d, all());
+    let a = ask!(c.robots, add, robot("made", cell, acme()));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let qs = writes_of(d.take(), ADD);
+    assert_eq!(qs.len(), 1, "an Add is one Check");
+    assert_eq!(qs[0].items.len(), 1);
+    let v = &qs[0].items[0];
+    assert_eq!((v.action.clone(), v.entity.as_str()), (Action::add(), "app.Robot"));
+    assert_eq!(v.object, paydirt_store::relation::none(ROBOT), "a minted key is asked about as no row");
+    assert!(v.cleared.is_empty(), "an Add clears nothing");
+    for (field, entity, object) in [
+        ("tenant", "app.Tenant", b.tenant),
+        ("cell", "app.Cell", cell),
+        ("thing", "shared.Thing", thing),
+    ] {
+        let l = edge_of(v, field).unwrap_or_else(|| panic!("{field} is not carried"));
+        assert_eq!((l.entity.as_str(), l.object), (entity, object), "{field}");
+        assert!(!l.kind.is_empty(), "{field}");
+    }
+
+    // A key the caller supplies.
+    let k = paydirt::mint(ROBOT);
+    let mut req = robot("supplied", cell, key(b.tenant));
+    req["id"] = json!(STANDARD.encode(k));
+    let got = ask!(c.robots, add, req);
+    assert_eq!(id_of(&got.value()["id"]), k);
+    let qs = writes_of(d.take(), ADD);
+    assert_eq!(qs.len(), 1);
+    assert_eq!(qs[0].items[0].object, k);
+
+    // A name of an entity not asked about is not resolved.
+    let d = Engine::new();
+    let c = b.guarded(
+        &d,
+        Options {
+            entities: vec!["app.Robot".into(), "app.Cell".into()],
+            ..Default::default()
+        },
+    );
+    let a = ask!(c.robots, add, robot("unresolved", cell, acme()));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let qs = writes_of(d.take(), ADD);
+    assert_eq!(qs.len(), 1);
+    let l = edge_of(&qs[0].items[0], "tenant").expect("tenant is not carried");
+    assert_eq!(l.object, [0; 16], "a name nothing resolved is carried as a key");
+
+    // A robot named by its slug.
+    let arm = b.robot_in("arm", Some(cell));
+    let d = Engine::new();
+    let c = b.guarded(&d, all());
+    let a = ask!(c.readings, add, json!({"robot":slug(key(b.tenant), "arm"),"celsius":21}));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let qs = writes_of(d.take(), "/app.ReadingService/Add");
+    assert_eq!(qs.len(), 1);
+    assert_eq!(edge_of(&qs[0].items[0], "robot").expect("robot is not carried").object, arm);
+
+    // The adapter refuses an Add put in the walled-off cell.
+    let under = |d: &Engine| {
+        d.refuse_with(move |_, v| {
+            v.action == Action::add() && edge_of(v, "cell").is_some_and(|l| l.object == walled_off)
+        });
+    };
+    let d = Engine::new();
+    under(&d);
+    let c = b.guarded(&d, all());
+    b.packets();
+    let a = ask!(c.robots, add, robot("refused", walled_off, key(b.tenant)));
+    assert_eq!(
+        (a.code(), a.message()),
+        ("PermissionDenied", paydirt_store::relation::REFUSED),
+        "{a:?}"
+    );
+    assert!(written(&b.packets()).is_empty(), "a refused Add reached the store");
+
+    // An AddMany.
+    let d = Engine::new();
+    under(&d);
+    let c = b.guarded(&d, all());
+    let many = |cells: &[[u8; 16]]| {
+        let items: Vec<_> = cells
+            .iter()
+            .zip(["many-a", "many-b", "many-c"])
+            .map(|(c, a)| robot(a, *c, key(b.tenant)))
+            .collect();
+        json!({ "items": items })
+    };
+    let a = ask!(c.robots, add_many, many(&[cell, walled_off, cell]));
+    assert_eq!(
+        (a.code(), a.message()),
+        (
+            "PermissionDenied",
+            format!("items[1]: {}", paydirt_store::relation::REFUSED).as_str()
+        ),
+        "{a:?}"
+    );
+    let stored = aliases(&b.under("app.Robot", "List", json!({})));
+    for alias in ["refused", "many-a", "many-b", "many-c"] {
+        assert!(!stored.iter().any(|v| v == alias), "{alias} was written");
+    }
+    let qs = writes_of(d.take(), "/app.RobotService/AddMany");
+    assert_eq!(qs.len(), 1, "an AddMany is one Check");
+    assert_eq!(qs[0].items.len(), 2, "two items under one parent are one question, and two parents two");
+
+    // Allowed, it writes every row on one Check again.
+    d.allow();
+    let a = ask!(c.robots, add_many, many(&[cell, walled_off]));
+    assert_eq!(a.value()["items"].as_array().unwrap().len(), 2);
+    assert_eq!(writes_of(d.take(), "/app.RobotService/AddMany").len(), 1);
+}
+
+/// An Apply entry setting the robot's cell to `cell`, and one removing it.
+fn set_cell(cell: [u8; 16]) -> Value {
+    json!({"path":{"segments":[{"field":{"name":"cell"}}]},"targets":{"selectors":[{"key":{"field":{"name":"id"}}}]},"assign":{"value":{"x":STANDARD.encode(cell)}}})
+}
+fn remove_cell() -> Value {
+    json!({"targets":{"selectors":[{"key":{"field":{"name":"cell"}}}]},"remove":{}})
+}
+
+/// TestAMovedEdgeIsAskedWithItsNewTarget: a Patch that moves an edge, and an
+/// Apply whose document does, carry the row the edge is moved to -- so an
+/// adapter can refuse a move under a parent the caller may not put things
+/// under, and the row stays where it was. A Patch that clears the edge sets
+/// none, and carries it as cleared.
+#[tokio::test]
+async fn a_moved_edge_is_asked_with_its_new_target() {
+    let b = build();
+    let from = b.cell("from");
+    let to = b.cell("to");
+    let closed = b.cell("closed");
+    let robot = b.robot_in("arm", Some(from));
+    let d = Engine::new();
+    d.refuse_with(move |_, v| {
+        v.action == Action::patch() && edge_of(v, "cell").is_some_and(|l| l.object == closed)
+    });
+    let c = b.guarded(&d, Options::default());
+    for verb in ["Patch", "Apply"] {
+        let moved = |cell: [u8; 16]| match verb {
+            "Patch" => json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(cell)}),
+            _ => json!({"ref":key(robot),"patch":{"delta":{"entries":[set_cell(cell)]}}}),
+        };
+        d.take();
+        let a = robots(&c, verb, moved(closed)).await;
+        assert_eq!(a.code(), "PermissionDenied", "{verb}: {a:?}");
+        assert_eq!(b.robot(robot)["cell"], key(from), "{verb}: a refused move moved the row");
+        d.take();
+
+        let a = robots(&c, verb, moved(to)).await;
+        assert_eq!(a.code(), "Ok", "{verb}: {a:?}");
+        assert_eq!(b.robot(robot)["cell"], key(to));
+        let qs = writes_of(d.take(), &format!("/app.RobotService/{verb}"));
+        assert_eq!(qs.len(), 1);
+        assert_eq!(qs[0].items[1].action, Action::patch());
+        let l = edge_of(&qs[0].items[1], "cell").expect("the edge moved is not carried");
+        assert_eq!(l.object, to);
+        assert!(qs[0].items[0].edges.is_empty(), "the read carries edges");
+        b.under("app.Robot", "Patch", json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(from)}));
+    }
+
+    // A Patch that clears it.
+    d.take();
+    let a = ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(closed),"cellNull":true}));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let qs = writes_of(d.take(), "/app.RobotService/Patch");
+    assert_eq!(qs.len(), 1);
+    assert!(qs[0].items[1].edges.is_empty());
+    assert_eq!(qs[0].items[1].cleared, ["cell"]);
+}
+
+/// TestAClearedEdgeIsCarriedAsCleared: a Patch that clears an edge by its
+/// `<edge>Null`, and an Apply whose document removes it, carry the edge's
+/// field in what they clear and no Link for it, in the order of the entity's
+/// edges; one that sets the edge carries the Link and clears nothing. A
+/// Patch that sets and clears an edge in one request is the clear, as it is
+/// written, and so is a document that sets and then removes it; one that
+/// removes and then sets is the set. The read beside the write, and an Add,
+/// clear nothing.
+#[tokio::test]
+async fn a_cleared_edge_is_carried_as_cleared() {
+    let b = build();
+    let from = b.cell("from");
+    let to = b.cell("to");
+    let robot = b.robot_in("arm", Some(from));
+    let thing = id_of(&b.under("shared.Thing", "Add", json!({"alias":"widget"}))["id"]);
+    let d = Engine::new();
+    let c = b.guarded(&d, Options::default());
+    let cell_of = || b.robot(robot)["cell"].clone();
+    let back = || {
+        b.under(
+            "app.Robot",
+            "Patch",
+            json!({"ref":key(robot),"dateUpdatedForce":true,"cell":key(from),"thing":key(thing)}),
+        );
+    };
+    let item = |verb: &str, qs: Vec<Query>| {
+        let qs = writes_of(qs, &format!("/app.RobotService/{verb}"));
+        assert_eq!(qs.len(), 1, "{verb}");
+        assert!(qs[0].items[0].cleared.is_empty(), "the read clears something");
+        qs[0].items[1].clone()
+    };
+    let patched = async |extra: Value| {
+        d.take();
+        let mut req = json!({"ref":key(robot),"dateUpdatedForce":true});
+        req.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let a = ask!(c.robots, patch, req);
+        assert_eq!(a.code(), "Ok", "{a:?}");
+        item("Patch", d.take())
+    };
+    let applied = async |entries: Vec<Value>| {
+        d.take();
+        let a = ask!(c.robots, apply, json!({"ref":key(robot),"patch":{"delta":{"entries":entries}}}));
+        assert_eq!(a.code(), "Ok", "{a:?}");
+        item("Apply", d.take())
+    };
+
+    back();
+    let v = patched(json!({"cellNull":true})).await;
+    assert_eq!(v.action, Action::patch());
+    assert_eq!(v.cleared, ["cell"], "a Patch by its Null");
+    assert!(v.edges.is_empty());
+    assert!(cell_of().is_null(), "the cell was not cleared");
+
+    back();
+    let v = patched(json!({"cellNull":true,"thingNull":true})).await;
+    // The entity's edges are in the order of the model, by field number:
+    // cell is 3, thing 30.
+    assert_eq!(v.cleared, ["cell", "thing"], "two cleared, in the order of the edges");
+
+    back();
+    let v = patched(json!({"cell":key(to)})).await;
+    assert!(v.cleared.is_empty());
+    assert_eq!(edge_of(&v, "cell").expect("a set edge is not carried").object, to);
+
+    back();
+    let v = patched(json!({"cell":key(to),"cellNull":true})).await;
+    assert_eq!(v.cleared, ["cell"], "set and cleared");
+    assert!(edge_of(&v, "cell").is_none(), "a cleared edge is carried as set");
+    assert!(cell_of().is_null(), "what was written is not what was asked about");
+
+    back();
+    let v = applied(vec![remove_cell()]).await;
+    assert_eq!(v.cleared, ["cell"], "an Apply that removes it");
+    assert!(v.edges.is_empty());
+    assert!(cell_of().is_null());
+
+    back();
+    let remove_thing = json!({"targets":{"selectors":[{"key":{"field":{"name":"thing"}}}]},"remove":{}});
+    let v = applied(vec![remove_thing, remove_cell()]).await;
+    assert_eq!(v.cleared, ["cell", "thing"], "an Apply's, in the order of the edges");
+
+    back();
+    let v = applied(vec![set_cell(to)]).await;
+    assert!(v.cleared.is_empty());
+    assert_eq!(edge_of(&v, "cell").unwrap().object, to);
+
+    back();
+    let v = applied(vec![set_cell(to), remove_cell()]).await;
+    assert_eq!(v.cleared, ["cell"], "set and then removed");
+    assert!(edge_of(&v, "cell").is_none());
+    assert!(cell_of().is_null());
+
+    back();
+    let v = applied(vec![remove_cell(), set_cell(to)]).await;
+    assert!(v.cleared.is_empty(), "removed and then set");
+    assert_eq!(edge_of(&v, "cell").unwrap().object, to);
+    assert_eq!(cell_of(), key(to));
+
+    d.take();
+    let a = ask!(c.robots, add, json!({"tenant":key(b.tenant),"alias":"loose"}));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let qs = writes_of(d.take(), "/app.RobotService/Add");
+    assert_eq!(qs.len(), 1);
+    assert!(qs[0].items[0].cleared.is_empty(), "an Add clears something");
+}
+
+/// TestAnRPCOfTheAppsWritesThroughWhatItAsks: `Move` writes through the
+/// generated Patch below it, so it is asked as a Patch is -- by the Patch,
+/// under the RPC dispatched -- and refused, nothing it began is kept: not
+/// the move, and not its event.
+#[tokio::test]
+async fn an_rpc_of_the_apps_writes_through_what_it_asks() {
+    let b = build();
+    let from = b.cell("from");
+    let to = b.cell("to");
+    let robot = b.robot_in("arm", Some(from));
+    let d = Engine::new();
+    judging(&d, &[], &[robot], false);
+    let c = b.guarded(&d, Options::default());
+    b.packets();
+    let a = ask!(c.robots, r#move, json!({"ref":key(robot),"to":key(to)}));
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+    assert_eq!(b.robot(robot)["cell"], key(from));
+    assert!(
+        !calls_of(&b.packets()).iter().any(|(m, _)| m.starts_with("$event")),
+        "the event of a refused move was written"
+    );
+    let qs = writes_of(d.take(), "/app.RobotService/Patch");
+    assert_eq!(qs.len(), 1);
+    assert_eq!(qs[0].method, "/app.RobotService/Move");
+    assert_eq!(edge_of(&qs[0].items[1], "cell").expect("the cell is not carried").object, to);
+}
+
+/// TestACheckerThatCannotAnswerFailsTheWrite: an error, a panic or an answer
+/// that never comes fails a write -- each kind -- and nothing is written.
+#[tokio::test]
+async fn a_checker_that_cannot_answer_fails_the_write() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    for (name, want) in [("an error", "Unavailable"), ("a panic", "Unavailable"), ("no answer", "DeadlineExceeded")] {
+        let d = Engine::new();
+        match name {
+            "an error" => {
+                d.fail("engine down");
+            }
+            "a panic" => {
+                d.panic();
+            }
+            _ => {
+                d.before(|_| Box::pin(std::future::pending()));
+            }
+        }
+        let c = b.guarded(
+            &d,
+            Options {
+                timeout: Duration::from_millis(20),
+                ..Default::default()
+            },
+        );
+        b.packets();
+        for verb in WRITES {
+            let a = robots(&c, verb, writing(verb, &key(robot))).await;
+            assert_eq!(a.code(), want, "{name}: {verb}: {a:?}");
+        }
+        let a = ask!(c.robots, add, json!({"tenant":key(b.tenant),"alias":"failed"}));
+        assert_eq!(a.code(), want, "{name}: Add: {a:?}");
+        let a = ask!(c.robots, add_many, json!({"items":[{"tenant":key(b.tenant),"alias":"failed"}]}));
+        assert_eq!(a.code(), want, "{name}: AddMany: {a:?}");
+        assert!(!a.message().starts_with("items["), "{name}: a failure is no item's");
+        unwritten(&b, robot);
+        assert!(!aliases(&b.under("app.Robot", "List", json!({}))).contains(&"failed".to_owned()));
+        assert!(written(&b.packets()).is_empty(), "{name}: a write reached the store");
+    }
+}
+
+/// TestWritesAreAskedInsideATransaction: a write in an RPC's transaction is
+/// asked as one outside it.
+#[tokio::test]
+async fn writes_are_asked_inside_a_transaction() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let d = Engine::new();
+    judging(&d, &[], &[robot, paydirt_store::relation::none(ROBOT)], false);
+    let db = b.database(b.store(), Some(guard(&d, Options::default())));
+    let (ctx, tx) = begun(&db).await;
+    let a = within(&db, &ctx, "app.Robot", "Patch", writing("Patch", &key(robot))).await;
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+    let a = within(&db, &ctx, "app.Robot", "Add", json!({"tenant":key(b.tenant),"alias":"inside"})).await;
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+    assert_eq!(writes_of(d.take(), "/app.RobotService/Patch").len(), 1);
+    tx.finish(true).await.unwrap();
+    unwritten(&b, robot);
+    assert!(!aliases(&b.under("app.Robot", "List", json!({}))).contains(&"inside".to_owned()));
+}
+
+/// TestAWriteNotAskedAboutIsNotAsked: a write whose outer method Skip says
+/// yes to, and a write of an entity the Guard does not select, are made
+/// however the engine would have answered, and nothing of the robot is
+/// asked.
+#[tokio::test]
+async fn a_write_not_asked_about_is_not_asked() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    for (name, o) in [
+        (
+            "skipped",
+            Options {
+                skip: Some(Arc::new(|m: &str| m.starts_with("/app.RobotService/"))),
+                ..Default::default()
+            },
+        ),
+        (
+            "not selected",
+            Options {
+                entities: vec!["app.Cell".into()],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let d = Engine::new();
+        d.refuse_all();
+        let c = b.guarded(&d, o);
+        let a = ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true,"alias":"arm"}));
+        assert_eq!(a.code(), "Ok", "{name}: {a:?}");
+        let a = ask!(c.robots, add, json!({"tenant":key(b.tenant),"alias":format!("made-{}", name.replace(' ', "-"))}));
+        assert_eq!(a.code(), "Ok", "{name}: {a:?}");
+        for q in d.take() {
+            for v in q.items {
+                assert_ne!(v.entity, "app.Robot", "{name}: {} was asked about", q.by);
+            }
+        }
+    }
+}
+
+/// TestTheHolderAndTheTenantAreAskedAsAnyEntity: payday's own Holder and
+/// Tenant are asked about their writes when selected, as the app's entities
+/// are.
+#[tokio::test]
+async fn the_holder_and_the_tenant_are_asked_as_any_entity() {
+    let b = build();
+    let d = Engine::new();
+    let (holder, tenant) = (b.holder, b.tenant);
+    d.refuse_with(move |_, v| {
+        !v.action.is_read()
+            && (v.object == holder || v.object == tenant || (v.entity == "app.Holder" && v.action == Action::add()))
+    });
+    let c = b.guarded(
+        &d,
+        Options {
+            entities: vec!["app.Holder".into(), "app.Tenant".into()],
+            ..Default::default()
+        },
+    );
+    let a = ask!(c.holders, patch, json!({"ref":key(holder),"dateUpdatedForce":true,"name":"renamed"}));
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+    let a = ask!(c.holders, add, json!({"tenant":key(tenant),"alias":"another"}));
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+    let qs = writes_of(d.take(), "/app.HolderService/Add");
+    assert_eq!(qs.len(), 1);
+    assert_eq!(edge_of(&qs[0].items[0], "tenant").expect("tenant is not carried").object, tenant);
+    let a = ask!(c.tenants, patch, json!({"ref":key(tenant),"dateUpdatedForce":true,"name":"renamed"}));
+    assert_eq!(a.code(), "PermissionDenied", "{a:?}");
+}
+
+/// A robot's key no other row of this process has: minted, its last six
+/// bytes the clock's and a count's.
+fn unique() -> [u8; 16] {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut v = paydirt::mint(ROBOT);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    v[10..16].copy_from_slice(&(t ^ (n << 40)).to_be_bytes()[2..]);
+    v
+}
+
+/// TestPermissionDeniedIsOnlyForARowTheCallerCanSee: an engine that says
+/// read-yes, write-no of a key is answered PermissionDenied only for a row
+/// the caller's Get would answer. Of a key the wall hides, of a row erased
+/// and of a key nobody has -- by key, and by a name of a walled row -- the
+/// same verdicts are answered exactly as with no Guard, on one Check, with
+/// nothing written and no refusal logged.
+#[tokio::test]
+async fn permission_denied_is_only_for_a_row_the_caller_can_see() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| paydirt::log::hear(|line| HEARD.lock().unwrap().push(line.to_owned())));
+    let b = build();
+    let cell = b.cell("bay");
+    // Keys no other test's rows have: the log is the process's.
+    let seen = b.plant("seen", Some(cell), unique());
+    let other = b.other();
+    let walled = unique();
+    b.rekey("pd_app__Robot", b.sow(other, 1, "theirs-")[0], walled);
+    let erased = b.plant("erased", Some(cell), unique());
+    b.erase(erased);
+    let absent = unique();
+    let none = b.serve(None);
+    let refusals = |v: [u8; 16]| {
+        let id = paydirt::format_id(&v).unwrap();
+        HEARD
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains("relation refused") && l.contains(id.as_str()))
+            .count()
+    };
+    for verb in WRITES {
+        let d = Engine::new();
+        judging(&d, &[], &[], true);
+        let c = b.guarded(&d, Options::default());
+        for (what, r) in [
+            ("a key behind the wall", key(walled)),
+            ("an erased row", key(erased)),
+            ("a key nobody has", key(absent)),
+            ("a name of a walled row", slug(key(other), "theirs-a")),
+        ] {
+            let got = robots(&c, verb, writing(verb, &r)).await;
+            assert_eq!(robots(&none, verb, writing(verb, &r)).await, got, "{verb}: {what}");
+            assert_ne!(got.code(), "PermissionDenied", "{verb}: {what}");
+            assert_eq!(d.take().len(), 1, "{verb}: {what}");
+        }
+        for v in [walled, erased, absent] {
+            assert_eq!(refusals(v), 0, "{verb}: a write was logged refused where a row was hidden");
+        }
+        let a = robots(&c, verb, writing(verb, &key(seen))).await;
+        assert_eq!(a.code(), "PermissionDenied", "{verb}: {a:?}");
+        assert_eq!(d.take().len(), 1);
+        assert!(refusals(seen) > 0, "{verb}: the refusal was not logged");
+    }
+    unwritten(&b, seen);
+    let theirs = b.under_in(other, "app.Robot", "Get", json!({"ref":key(walled)}));
+    assert_ne!(theirs["keeper"], "written");
 }
