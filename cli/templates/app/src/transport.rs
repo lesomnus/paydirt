@@ -323,6 +323,11 @@ struct SetsAsked {
 /// Lists and Gets a search reads its rows by.
 #[derive(Clone, Copy)]
 pub(crate) struct Within(pub &'static str);
+/// A read made in a transaction of its own whose answer nothing reads until
+/// the transaction is closed -- a stream's -- holds here what the relations
+/// are still to be asked of its answer, and asks it with the store free.
+#[derive(Clone, Default)]
+struct Later(Arc<std::sync::Mutex<Option<(Option<Frame>, paydirt_store::relation::Decided)>>>);
 /// The call a request was decided as before its transaction began, until the
 /// call is made.
 #[derive(Clone)]
@@ -590,11 +595,47 @@ impl Database {
             .get::<Frame>()
             .cloned()
             .ok_or_else(|| ConnectError::unauthenticated("recognized credential required"))?;
-        let (add, index, request) = match row {
+        let (add, index, mut request) = match row {
             paydirt::asset::gate::Row::Item { index, item } => (true, index, item),
             paydirt::asset::gate::Row::Ref(r) => (false, None, r),
         };
-        let packet = Packet::AssetTenant { frame, entity: entity.into(), add, index, request };
+        let mut frame = frame;
+        let mut verdict = None;
+        if let Some(guard) = &self.relations {
+            // The row it reads -- the one an Add's item names first on its
+            // way to the tenant, or the one a write writes -- is decided as
+            // that row's Get before it is read, for the frame the call is
+            // decided as, and read by the key it was decided as.
+            let reader = frame.clone();
+            frame = asked(ctx).ok_or_else(|| ConnectError::unauthenticated("recognized credential required"))?;
+            let (target, at) = if add {
+                let (json, target) =
+                    paydirt_store::asset_first_hop(model(), &TRAIL_POLICIES, entity).map_err(error)?;
+                (target, Some(json))
+            } else {
+                (entity.to_owned(), None)
+            };
+            let named = match &at {
+                Some(json) => request.get(json).cloned(),
+                None => Some(request.clone()),
+            };
+            let mut decided = paydirt_store::relation::Verdict::default();
+            if let Some(r) = named.filter(|v| !v.is_null()) {
+                let call = Call { entity: target, method: "Get".into(), request: serde_json::json!({ "ref": r }) };
+                let d = guard
+                    .decide(model(), Some(&frame), call, &self.peeking(reader))
+                    .await
+                    .map_err(error)?;
+                let r = d.call.request["ref"].clone();
+                match &at {
+                    Some(json) => request[json.as_str()] = r,
+                    None => request = r,
+                }
+                decided = d.verdict;
+            }
+            verdict = Some(decided);
+        }
+        let packet = Packet::AssetTenant { frame, entity: entity.into(), add, index, request, verdict };
         let found = {
             let _guard = self.lock.lock_arc().await;
             self.send(packet).await?
@@ -979,7 +1020,7 @@ impl Database {
         Ok(ctx)
     }
     pub async fn begin(&self, ctx: &mut RequestContext) -> Result<Option<Guard>, ConnectError> {
-        self.begin_operation(ctx, None).await
+        self.begin_operation(ctx, None, false).await
     }
     pub async fn begin_request<I: Serialize>(
         &self,
@@ -1007,8 +1048,13 @@ impl Database {
         if decides && let Some(call) = &origin {
             self.decide_first(ctx, call.clone()).await?;
         }
-        let origin = origin.filter(|_| self.capture_origin || matches!(method, "Add" | "AddMany"));
-        self.begin_operation(ctx, origin).await
+        // Where a Guard is installed, an Add is begun with its origin, which
+        // checks its input, only once it was decided; otherwise its input is
+        // checked by the Add itself, after the Guard decided it.
+        let origin = origin
+            .filter(|_| self.capture_origin || matches!(method, "Add" | "AddMany"))
+            .filter(|_| decides || self.relations.is_none() || !matches!(method, "Add" | "AddMany"));
+        self.begin_operation(ctx, origin, decides).await
     }
     /// The call a request makes of the store, decided before its transaction
     /// begins: its names read in short reads of their own, and the engine
@@ -1019,15 +1065,20 @@ impl Database {
         let (Some(guard), Some(reader)) = (&self.relations, ctx.extensions().get::<Frame>().cloned()) else {
             return Ok(());
         };
-        let db = self.clone();
-        let peek = move |call: Call| -> futures_util::future::BoxFuture<'static, Result<Value, Fault>> {
-            let (db, frame) = (db.clone(), reader.clone());
-            Box::pin(async move { db.peek(frame, call).await })
-        };
+        let peek = self.peeking(reader);
         let frame = asked(ctx);
         let decided = guard.decide(model(), frame.as_ref(), call.clone(), &peek).await.map_err(error)?;
         ctx.extensions_mut().insert(Predecided(Arc::new(std::sync::Mutex::new(Some((call, decided))))));
         Ok(())
+    }
+    /// How a call is decided before its transaction: each read the Guard
+    /// makes in a transaction of its own as `reader` sees the store.
+    fn peeking(&self, reader: Frame) -> impl Fn(Call) -> futures_util::future::BoxFuture<'static, Result<Value, Fault>> + Sync + use<> {
+        let db = self.clone();
+        move |call: Call| -> futures_util::future::BoxFuture<'static, Result<Value, Fault>> {
+            let (db, frame) = (db.clone(), reader.clone());
+            Box::pin(async move { db.peek(frame, call).await })
+        }
     }
     /// `call` answered in a transaction of its own as `frame` sees the store,
     /// and rolled back: a read of what a call names, made before the call's
@@ -1056,6 +1107,7 @@ impl Database {
         &self,
         ctx: &mut RequestContext,
         origin: Option<Call>,
+        decided: bool,
     ) -> Result<Option<Guard>, ConnectError> {
         if ctx.extensions().get::<Session>().is_some(){return Ok(None);}
         let Some(frame) = ctx.extensions().get::<Frame>().cloned() else {
@@ -1074,6 +1126,7 @@ impl Database {
                 id: id.clone(),
                 frame,
                 origin,
+                decided,
             },
             None => Packet::Begin {
                 id: id.clone(),
@@ -1242,6 +1295,19 @@ impl Database {
                 verdict: decided.verdict.clone(),
             })
             .await?;
+        // A read whose answer nothing reads inside its transaction has what
+        // it carried asked about once the transaction is closed ([Later]).
+        if let Some(later) = ctx.extensions().get::<Later>() {
+            let mut l = later.0.lock().unwrap();
+            if l.is_none() {
+                *l = Some((frame.cloned(), decided));
+                return Ok(out);
+            }
+        }
+        // Asked with the store held: the answer is handed to what is above
+        // the sink in the call's transaction -- the app's own layers -- so
+        // what it carried is asked about first. The Guard's timeout bounds
+        // how long, and with no slot free it is refused at once.
         guard
             .answered(frame, &decided, &mut out)
             .await
@@ -1367,9 +1433,18 @@ impl Database {
             .begin(&mut ctx)
             .await?
             .ok_or_else(|| ConnectError::unauthenticated("watch requires a caller"))?;
-        let response = self.rpc(&ctx, entity, op, request).await;
+        let later = Later::default();
+        ctx.extensions_mut().insert(later.clone());
+        let response = self.rpc::<Value, Value>(&ctx, entity, op, request).await;
         guard.finish(response.is_ok()).await?;
-        response
+        let mut response = response?;
+        let asked = later.0.lock().unwrap().take();
+        if let (Some(g), Some((frame, decided))) = (&self.relations, asked) {
+            g.answered(frame.as_ref(), &decided, &mut response)
+                .await
+                .map_err(error)?;
+        }
+        Ok(response)
     }
 
     pub async fn listen<I: Serialize, O: DeserializeOwned + Send + 'static>(
@@ -1496,9 +1571,20 @@ impl Database {
         let reply = self.send_fault(packet);
         Box::pin(async move { reply.await.map_err(error) })
     }
+    /// Where a Guard is installed, a packet is sent only as the Guard decides
+    /// it, or of a kind that touches nothing it decides
+    /// ([paydirt_store::relation::sendable]).
+    fn send_fault(&self, packet: Packet) -> Pending {
+        if self.relations.is_some()
+            && let Err(f) = paydirt_store::relation::sendable(&packet)
+        {
+            return Box::pin(async move { Err(f) });
+        }
+        self.post(packet)
+    }
     // Enqueue synchronously. A dropped RPC always queues its rollback before the lock passes to the next call.
     #[cfg(not(target_arch = "wasm32"))]
-    fn send_fault(&self, packet: Packet) -> Pending {
+    fn post(&self, packet: Packet) -> Pending {
         let (tx, rx) = futures_channel::oneshot::channel();
         let _ = self.queue.send((packet, tx));
         Box::pin(async move {
@@ -1507,7 +1593,7 @@ impl Database {
         })
     }
     #[cfg(target_arch = "wasm32")]
-    fn send_fault(&self, packet: Packet) -> Pending {
+    fn post(&self, packet: Packet) -> Pending {
         use wasm_bindgen::prelude::*;
         #[wasm_bindgen]
         extern "C" {

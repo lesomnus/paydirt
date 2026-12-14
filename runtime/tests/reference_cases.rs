@@ -2016,6 +2016,7 @@ fn bulk_requests_validate_before_core_and_write_every_named_stamped_item_once() 
                 id: "bulk".into(),
                 frame,
                 origin: call,
+                decided: false,
             })
         };
         let exec = |db: &mut Store, call: Call| {

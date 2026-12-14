@@ -609,3 +609,94 @@ async fn a_call_the_relations_hold_no_decision_of_is_refused() {
     assert_eq!(sent.load(Ordering::SeqCst), 0);
     assert!(f.asked.lock().unwrap().is_empty());
 }
+
+/// Every kind of packet the store takes is one the Guard decides or one
+/// listed with why it touches nothing the relations decide -- once, on one
+/// list -- read off the enum's own declaration: a kind added to the store is
+/// refused where a Guard is installed until it is put on one.
+#[test]
+fn every_kind_of_packet_is_one_the_relations_say_what_they_do_with() {
+    let source = include_str!("../session.rs");
+    let body = source
+        .split("pub enum Packet {")
+        .nth(1)
+        .and_then(|v| v.split("\n}\n").next())
+        .unwrap();
+    let declared: std::collections::BTreeSet<String> = body
+        .lines()
+        .filter(|l| l.starts_with("    ") && !l.starts_with("     "))
+        .map(str::trim)
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|l| {
+            l.split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert!(
+        declared.contains("Decided") && declared.contains("Observe") && declared.len() > 15,
+        "{declared:?}"
+    );
+    let mut said = std::collections::BTreeSet::new();
+    for (kind, why) in GUARDED_PACKETS.iter().chain(UNGUARDED_PACKETS) {
+        assert!(!why.is_empty(), "{kind} says nothing of why");
+        assert!(said.insert(kind.to_string()), "{kind} is listed twice");
+    }
+    assert_eq!(declared, said, "the lists and the enum differ");
+}
+
+/// Where a Guard is installed, a packet the Guard decides is sent only as it
+/// decides it: a call that is not one of its own reads, a read of a row a
+/// file is claimed for with no verdict, and an Add's input checked before
+/// the Add was decided are not sent. A kind listed as touching nothing the
+/// relations decide is.
+#[test]
+fn a_packet_is_sent_only_as_the_guard_decides_it() {
+    use crate::{Call, Packet};
+    let call = |method: &str| Call {
+        entity: "app.Robot".into(),
+        method: method.into(),
+        request: serde_json::json!({}),
+    };
+    let refused = |p: Packet| {
+        let e = sendable(&p).expect_err(p.kind());
+        assert_eq!((e.code.as_str(), e.message.as_str()), ("internal", NOT_SENT));
+    };
+    for m in ["Get", "Add", "$check_add", "$entitlement", "$resource_visible"] {
+        refused(Packet::Call { id: "t".into(), call: call(m) });
+        refused(Packet::AccountCall { id: "t".into(), call: call(m), reads: Default::default() });
+    }
+    for m in GUARDS_OWN_READS {
+        sendable(&Packet::Call { id: "t".into(), call: call(m) }).unwrap();
+    }
+    let asset = |verdict| Packet::AssetTenant {
+        frame: frame(),
+        entity: "app.Robot".into(),
+        add: true,
+        index: None,
+        request: serde_json::json!({}),
+        verdict,
+    };
+    refused(asset(None));
+    sendable(&asset(Some(Verdict::default()))).unwrap();
+    let begin = |method: &str, decided| Packet::BeginOrigin {
+        id: "t".into(),
+        frame: frame(),
+        origin: call(method),
+        decided,
+    };
+    refused(begin("Add", false));
+    refused(begin("AddMany", false));
+    sendable(&begin("Add", true)).unwrap();
+    sendable(&begin("Patch", false)).unwrap();
+    sendable(&Packet::Decided {
+        id: "t".into(),
+        call: call("Get"),
+        reads: None,
+        verdict: Verdict::default(),
+    })
+    .unwrap();
+    sendable(&Packet::Begin { id: "t".into(), frame: frame() }).unwrap();
+    sendable(&Packet::TenantByAlias { alias: "acme".into() }).unwrap();
+}

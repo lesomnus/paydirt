@@ -1,6 +1,7 @@
 //! Transactional entity storage for generated Payday applications.
 mod account;
 pub use account::{AccountReads, ReadFilter};
+pub use tenancy::asset_first_hop;
 pub mod access;
 pub mod admission;
 mod apply;
@@ -503,7 +504,19 @@ impl Store {
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         self.recover()?;
-        let result = self.transaction_once(scope, frame, f);
+        let result = self.transaction_once(scope, frame, None, f);
+        self.note(result)
+    }
+    /// [Store::transaction], every read of it met with what the relations
+    /// `decided`: a verdict marked invalid reaches no row.
+    pub(crate) fn transaction_decided<T>(
+        &mut self,
+        scope: &Scope,
+        decided: Option<&relation::Verdict>,
+        f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.recover()?;
+        let result = self.transaction_once(scope, None, decided, f);
         self.note(result)
     }
     /// Opens the connection again if it was found lost, when no request
@@ -528,6 +541,7 @@ impl Store {
         &mut self,
         scope: &Scope,
         frame: Option<&Frame>,
+        decided: Option<&relation::Verdict>,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         if self.session.is_some() {
@@ -539,6 +553,13 @@ impl Store {
         let mut written = access::Subjects::new();
         let mut searched = Vec::new();
         let result = self.db.transaction(|db| {
+            let mut undecided;
+            let db: &mut dyn Driver = if decided.is_some_and(|d| d.invalid) {
+                undecided = driver::Undecided(db);
+                &mut undecided
+            } else {
+                db
+            };
             let mut seen = seen::Seen::default();
             let mut tx = Transaction {
                 scope_rules: self.scope_rules.as_deref().unwrap_or_default(),
@@ -561,7 +582,7 @@ impl Store {
                 frame,
                 failed: None,
                 reason: None,
-                decided: None,
+                decided,
             };
             let result = f(&mut tx);
             if let Some(err) = tx.failed {

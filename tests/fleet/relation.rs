@@ -5134,3 +5134,286 @@ async fn a_request_dropped_while_its_names_are_read_leaves_nothing_open() {
     );
     assert!(b.robot(named)["keeper"].as_str().unwrap_or_default().is_empty());
 }
+
+/// An Add names its parent to the engine before anything reads it, wherever
+/// it is made: called through the server, it is refused before its
+/// transaction is begun; made inside an RPC's transaction -- an Add, an
+/// AddMany, or the check of their input -- it is refused before the store is
+/// handed anything of it. A parent never made and a parent the caller may
+/// not read are answered alike, as payday's gate answers both of a Get it
+/// was refused: PermissionDenied. Nothing reached the store, so the
+/// transaction goes on.
+#[tokio::test]
+async fn an_add_is_decided_before_anything_reads_its_parent() {
+    let b = build();
+    let refused = b.cell("refused");
+    let never = paydirt::mint(10);
+    let d = Engine::new();
+    d.refuse_with(|_, v| v.entity == "app.Cell" && v.action.is_read());
+    let db = b.database(b.store(), Some(guard(&d, Options::default())));
+    let c = b.serve_db(db.clone());
+    let tenant = key(b.tenant);
+    let add = move |cell: [u8; 16]| json!({"tenant":tenant.clone(),"cell":key(cell),"alias":"armed"});
+    let asked = |d: &Engine| -> Vec<[u8; 16]> {
+        d.take()
+            .into_iter()
+            .flat_map(|q| q.items)
+            .filter(|v| v.entity == "app.Cell" && v.action.is_read())
+            .map(|v| v.object)
+            .collect()
+    };
+    b.packets();
+    let mut many = Vec::new();
+    for cell in [refused, never] {
+        unread(&ask!(c.robots, add, add(cell)));
+        many.push(ask!(c.robots, add_many, json!({"items":[add(cell)]})));
+        assert_eq!(asked(&d), [cell, cell], "the parent was not asked about");
+    }
+    assert_eq!(many[0].code(), "PermissionDenied", "{many:?}");
+    assert_eq!(many[0], many[1]);
+    let ps = b.packets();
+    assert!(
+        !ps.iter().any(|p| matches!(
+            p,
+            Packet::Begin { .. } | Packet::BeginOrigin { .. } | Packet::Call { .. } | Packet::Decided { .. }
+        )),
+        "the store was handed something of a refused Add: {ps:?}"
+    );
+
+    let (ctx, tx) = begun(&db).await;
+    b.packets();
+    for cell in [refused, never] {
+        for method in ["Add", "$check_add"] {
+            unread(&within(&db, &ctx, "app.Robot", method, add(cell)).await);
+        }
+        let mut many = Vec::new();
+        for m in ["AddMany", "$check_add_many"] {
+            many.push(within(&db, &ctx, "app.Robot", m, json!({"items":[add(cell)]})).await);
+        }
+        assert_eq!(many[0].code(), "PermissionDenied", "{many:?}");
+        assert_eq!(many[0], many[1]);
+        assert_eq!(asked(&d), [cell; 4], "the parent was not asked about");
+    }
+    let ps = b.packets();
+    assert!(calls_of(&ps).is_empty(), "{:?}", calls_of(&ps));
+    let made = within(&db, &ctx, "app.Robot", "Add", json!({"tenant":key(b.tenant),"alias":"after"})).await;
+    assert_eq!(made.code(), "Ok", "{made:?}");
+    tx.finish(true).await.unwrap();
+    assert_eq!(b.robot(id_of(&made.value()["id"]))["alias"], "after");
+}
+
+/// The row a file is claimed for is read only once the relations let the
+/// caller read it: the tenant an Add names, and the row a Patch writes, are
+/// asked about as their Get before anything is read of them, and a refusal
+/// is the Get's. A tenant never made is answered as one refused. Allowed,
+/// the read is sent with what was decided of it.
+#[tokio::test]
+async fn a_file_is_claimed_only_for_a_row_the_relations_let_the_caller_read() {
+    use paydirt::asset::{self, flob};
+    let b = build();
+    let robot = b.robot_in("arm", None);
+    let options = || Options {
+        entities: vec!["app.Robot".into(), "app.Cell".into(), "app.Tenant".into()],
+        ..Default::default()
+    };
+    let files = || Some(asset::Config::default().on(Arc::new(flob::MemStores::new())).unwrap());
+    let manual = json!({"ref":{"digest":flob::Digest::from_bytes(b"manual").into_string()}});
+    let tenant_get = "/app.TenantService/Get";
+    let d = Engine::new();
+    d.refuse_with(move |q, v| {
+        v.action.is_read() && ((v.entity == "app.Tenant" && q.by == tenant_get) || v.object == robot)
+    });
+    let c = b.serve_db(b.database(b.store(), Some(guard(&d, options()))).with_assets(files()));
+    b.packets();
+    for tenant in [b.tenant, paydirt::mint(1)] {
+        unread(&ask!(c.robots, add, json!({"tenant":key(tenant),"alias":"filed","manual":manual})));
+        let first = d.take().into_iter().next().expect("nothing was asked");
+        assert_eq!((first.method.as_str(), first.by.as_str()), ("/app.RobotService/Add", tenant_get));
+        assert_eq!(first.items[0].object, tenant);
+    }
+    unread(&ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true,"manual":manual})));
+    let first = d.take().into_iter().next().expect("nothing was asked");
+    assert_eq!((first.method.as_str(), first.by.as_str()), ("/app.RobotService/Patch", GET));
+    let ps = b.packets();
+    assert!(
+        !ps.iter().any(|p| matches!(p, Packet::AssetTenant { .. })),
+        "a row was read for a claim before it was decided: {ps:?}"
+    );
+
+    let d = Engine::new();
+    let c = b.serve_db(b.database(b.store(), Some(guard(&d, options()))).with_assets(files()));
+    // Nothing was uploaded as it, so the claim itself fails: the read of the
+    // tenant is what is looked at.
+    let _ = ask!(c.robots, add, json!({"tenant":key(b.tenant),"alias":"filed","manual":manual}));
+    let sent: Vec<_> = b
+        .packets()
+        .into_iter()
+        .filter_map(|p| match p {
+            Packet::AssetTenant { verdict, request, .. } => Some((verdict, request)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0.is_some(), "the read was sent undecided");
+    assert_eq!(sent[0].1["tenant"], key(b.tenant));
+}
+
+/// Where a Guard is installed, every packet the store is handed is one the
+/// relations say may be: through Gets, Lists, Adds, writes, a Watch and an
+/// RPC's transaction, each is sent as [paydirt_store::relation::sendable]
+/// says, and the calls among them are the Guard's own reads or calls it
+/// decided.
+#[tokio::test]
+async fn with_a_guard_every_packet_is_one_the_relations_say_may_be_sent() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let d = Engine::new();
+    let db = b.database(b.store(), Some(guard(&d, Options::default())));
+    let c = b.serve_db(db.clone());
+    b.packets();
+    assert_eq!(ask!(c.robots, get, json!({"ref":key(robot)})).code(), "Ok");
+    assert_eq!(ask!(c.robots, get, json!({"ref":slug(key(b.tenant), "arm")})).code(), "Ok");
+    assert_eq!(ask!(c.robots, list, json!({"filters":[{"ref":key(robot)}]})).code(), "Ok");
+    let made = ask!(c.robots, add, json!({"tenant":key(b.tenant),"cell":key(cell),"alias":"made"}));
+    assert_eq!(made.code(), "Ok", "{made:?}");
+    let patched = ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":"k"}));
+    assert_eq!(patched.code(), "Ok", "{patched:?}");
+    assert_eq!(first(&c, json!({"filters":[{"ref":key(robot)}]})).await.code(), "Ok");
+    let (ctx, tx) = begun(&db).await;
+    let checked = within(&db, &ctx, "app.Robot", "$check_add", json!({"tenant":key(b.tenant),"cell":key(cell),"alias":"checked"})).await;
+    assert_eq!(checked.code(), "Ok", "{checked:?}");
+    tx.finish(true).await.unwrap();
+    let ps = b.packets();
+    let mut kinds = std::collections::BTreeSet::new();
+    for p in &ps {
+        paydirt_store::relation::sendable(p).unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
+        kinds.insert(p.kind());
+    }
+    for k in ["Begin", "BeginOrigin", "Decided", "Call", "Finish"] {
+        assert!(kinds.contains(k), "no {k} was sent, so this proved nothing of it: {kinds:?}");
+    }
+}
+
+/// What a stream's read carried is asked about once its transaction is
+/// closed: while the engine holds the question a Watch's poll asks of the
+/// row it re-read, another caller's call is answered, and the Watch is sent
+/// the row once the engine answers.
+#[tokio::test]
+async fn what_a_stream_read_is_asked_about_with_the_store_free() {
+    let b = build();
+    let watched = b.robot_in("watched", None);
+    let free = b.robot_in("free", None);
+    let d = Engine::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (a, r) = (armed.clone(), release.clone());
+    d.before(move |q| {
+        let hold = a.load(Ordering::SeqCst) && q.method == WATCH;
+        let r = r.clone();
+        Box::pin(async move {
+            if hold {
+                r.notified().await;
+            }
+            Ok(())
+        })
+    });
+    let db = b.database(
+        b.store(),
+        Some(guard(&d, Options { timeout: Duration::from_secs(60), ..Default::default() })),
+    );
+    let (watcher, other) = (b.serve_db(db.clone()), b.serve_db(db));
+    let mut s = watcher
+        .robots
+        .watch(serde_json::from_value(json!({"filters":[{"ref":key(watched)}]})).unwrap())
+        .await
+        .unwrap();
+    macro_rules! said {
+        ($s:expr) => {{
+            let v = tokio::time::timeout(Duration::from_secs(10), $s.message())
+                .await
+                .expect("the watch said nothing")
+                .unwrap()
+                .unwrap();
+            serde_json::to_value(v.to_owned_message()).unwrap()
+        }};
+    }
+    let _ = said!(s);
+    armed.store(true, Ordering::SeqCst);
+    let asked = d.queries().len();
+    let patched = ask!(other.robots, patch, json!({"ref":key(watched),"dateUpdatedForce":true,"keeper":"moved"}));
+    assert_eq!(patched.code(), "Ok", "{patched:?}");
+    // A stream is read as its caller reads it, here for longer than the
+    // other caller below is waited for.
+    let next = tokio::spawn(async move {
+        let v = tokio::time::timeout(Duration::from_secs(60), s.message())
+            .await
+            .expect("the watch said nothing")
+            .unwrap()
+            .unwrap();
+        serde_json::to_value(v.to_owned_message()).unwrap()
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !d.queries()[asked..].iter().any(|q| q.method == WATCH) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the poll was never asked about");
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        ask!(other.robots, get, json!({"ref":key(free)}))
+    })
+    .await
+    .expect("another caller waited on what a stream's read was asked");
+    assert_eq!(got.value()["alias"], "free");
+    release.notify_one();
+    let res = next.await.unwrap();
+    assert_eq!(res["items"][0]["value"]["keeper"], "moved", "{res}");
+}
+
+/// What a call's read carried is asked about before its answer is handed to
+/// the app's layers above the sink, in the call's transaction, with the
+/// store held: the Guard's timeout bounds how long. An engine that holds the
+/// question holds another caller no longer than that, and the call it was
+/// asked for fails as a Check that was not answered in time does.
+#[tokio::test]
+async fn a_carried_rows_question_holds_the_store_no_longer_than_the_guards_timeout() {
+    let b = build();
+    let cell = b.cell("bay");
+    let carrying = b.robot_in("carrying", Some(cell));
+    let free = b.robot_in("free", None);
+    let d = Engine::new();
+    d.before(move |q| {
+        let hold = q.items.iter().any(|v| v.object == cell);
+        Box::pin(async move {
+            if hold {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        })
+    });
+    let bound = Duration::from_millis(500);
+    let db = b.database(b.store(), Some(guard(&d, Options { timeout: bound, ..Default::default() })));
+    let (first, second) = (b.serve_db(db.clone()), b.serve_db(db));
+    let select = json!({"alias":true,"cell":{"alias":true}});
+    let waiting = tokio::spawn(async move {
+        ask!(first.robots, get, json!({"ref":key(carrying),"select":select}))
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !d.queries().iter().any(|q| q.items.iter().any(|v| v.object == cell)) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the carried row was never asked about");
+    let started = std::time::Instant::now();
+    let other = tokio::time::timeout(Duration::from_secs(10), async {
+        ask!(second.robots, get, json!({"ref":key(free)}))
+    })
+    .await
+    .expect("a second caller waited past the bound");
+    assert_eq!(other.value()["alias"], "free");
+    assert!(started.elapsed() < bound * 4, "held {:?}", started.elapsed());
+    let held = waiting.await.unwrap();
+    assert_eq!(held.code(), "DeadlineExceeded", "{held:?}");
+}

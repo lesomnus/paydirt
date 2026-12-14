@@ -35,6 +35,7 @@
 mod bound;
 mod call;
 mod names;
+mod packets;
 mod resolve;
 #[cfg(feature = "relations-spicedb")]
 pub mod spicedb;
@@ -43,6 +44,7 @@ mod verdict;
 pub use bound::Sleep;
 pub use call::{DECIDED, Decided, OPENED, Reach, UNDECIDED, UNHELD_CALLS};
 pub use names::{Edge, Name, Names};
+pub use packets::{GUARDED_PACKETS, GUARDS_OWN_READS, NOT_SENT, UNGUARDED_PACKETS, sendable};
 pub use verdict::Verdict;
 
 use crate::{Fault, Frame, Result};

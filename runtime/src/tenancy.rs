@@ -151,24 +151,7 @@ impl Transaction<'_> {
                 let row = self.lookup(e, request, false)?;
                 return self.object_tenant(e, &row);
             }
-            let p = &self
-                .policies
-                .get(&e.name)
-                .ok_or_else(|| Fault::internal("entity has no scope declaration"))?
-                .entity;
-            let path = match p["tenanted"]["via"].as_str() {
-                Some(path) if p.get("tenant").is_none() => path.to_owned(),
-                _ if p.get("tenant").is_some() || p.get("global").is_some() => {
-                    return Err(Fault::internal("this row is put up in no tenant's files"));
-                }
-                _ => e
-                    .fields
-                    .iter()
-                    .find(|f| f.number == 2 && !f.target.is_empty())
-                    .ok_or_else(|| Fault::internal("entity has no tenant path"))?
-                    .name
-                    .clone(),
-            };
+            let path = asset_path(self.model, self.policies, &e.name)?;
             let (hop, rest) = path.split_once('.').unwrap_or((&path, ""));
             let field = e.field(hop).map_err(Fault::internal)?;
             let target = self.model.entity(&field.target).map_err(Fault::internal)?;
@@ -375,4 +358,47 @@ impl Transaction<'_> {
         }
         Ok(serde_json::json!({"refs": refs, "next": null}))
     }
+}
+
+/// The path from a row of `entity` an Add puts up to its tenant, along which
+/// [Packet::AssetTenant](crate::Packet::AssetTenant) reads the tenant a file it
+/// sets is claimed for: its first hop is the row it reads first.
+fn asset_path(model: &paydirt_model::Model, policies: &crate::Policies, entity: &str) -> Result<String> {
+    let e = model.entity(entity).map_err(Fault::invalid)?;
+    let p = &policies
+        .get(entity)
+        .ok_or_else(|| Fault::internal("entity has no scope declaration"))?
+        .entity;
+    Ok(match p["tenanted"]["via"].as_str() {
+        Some(path) if p.get("tenant").is_none() => path.to_owned(),
+        _ if p.get("tenant").is_some() || p.get("global").is_some() => {
+            return Err(Fault::internal("this row is put up in no tenant's files"));
+        }
+        _ => e
+            .fields
+            .iter()
+            .find(|f| f.number == 2 && !f.target.is_empty())
+            .ok_or_else(|| Fault::internal("entity has no tenant path"))?
+            .name
+            .clone(),
+    })
+}
+
+/// The row an Add of `entity` reads first to find the tenant a file it sets
+/// is claimed for: the field of the item that names it, in JSON, and its
+/// entity. The relations decide that read as the row's Get before it is
+/// made.
+pub fn asset_first_hop(
+    model: &paydirt_model::Model,
+    policies: &crate::Policies,
+    entity: &str,
+) -> Result<(String, String)> {
+    let path = asset_path(model, policies, entity)?;
+    let hop = path.split('.').next().unwrap_or_default();
+    let field = model
+        .entity(entity)
+        .map_err(Fault::invalid)?
+        .field(hop)
+        .map_err(Fault::internal)?;
+    Ok((field.json.clone(), field.target.clone()))
 }
