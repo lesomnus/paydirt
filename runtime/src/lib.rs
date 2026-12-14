@@ -303,6 +303,10 @@ impl Default for Inputs {
 /// A host hook can narrow an entity's existing visibility with typed equality predicates.
 pub type ScopeRule =
     std::sync::Arc<dyn Fn(&str, Option<&Frame>) -> Result<Vec<(String, Value)>> + Send + Sync>;
+/// The most items one AddMany adds.
+pub const MOST_ITEMS: usize = 1000;
+/// The most filters one List or Watch is given.
+pub const MOST_FILTERS: usize = 32;
 /// What is shown every packet a store is handed, before it is handled.
 pub type Tap = std::sync::Arc<dyn Fn(&Packet) + Send + Sync>;
 pub struct Store {

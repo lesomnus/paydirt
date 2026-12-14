@@ -39,7 +39,7 @@ mod resolve;
 mod verdict;
 
 pub use bound::Sleep;
-pub use call::{Decided, OPENED, Reach};
+pub use call::{DECIDED, Decided, OPENED, Reach, UNDECIDED, UNHELD_CALLS};
 pub use names::{Edge, Name, Names};
 pub use verdict::Verdict;
 
@@ -254,6 +254,12 @@ const DEFAULT_LIMIT: usize = 32;
 pub const UNREAD: &str = "relations: this caller may not read this";
 /// What a write the relations refuse is answered with, every row alike.
 pub const REFUSED: &str = "relations: this caller may not make this write";
+/// What a call of a kind the relations hold no decision of is answered with,
+/// where a Guard decides its entity.
+pub const UNHELD: &str = "relations: the relations decide no call of this kind";
+/// What a call the store was to refuse by validation is answered with when
+/// it reaches a row instead.
+pub const UNDECIDED_ROW: &str = "relations: this call was not decided";
 
 /// What generated paths ask through. Cheap to clone; may be called
 /// concurrently.

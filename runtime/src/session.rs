@@ -485,6 +485,14 @@ impl Store {
                 sets: session.frame.sets.clone(),
             }
         };
+        let driver = self.db.driver()?;
+        let mut undecided;
+        let db: &mut dyn crate::driver::Driver = if decided.as_ref().is_some_and(|d| d.invalid) {
+            undecided = crate::driver::Undecided(driver);
+            &mut undecided
+        } else {
+            driver
+        };
         let mut tx = Transaction {
             scope_rules: self.scope_rules.as_deref().unwrap_or_default(),
             pending_access: Some(&mut session.written),
@@ -499,7 +507,7 @@ impl Store {
             topic_policy: self.topic_policy.as_deref(),
             inputs: &self.inputs,
             namer: &*self.namer,
-            db: self.db.driver()?,
+            db,
             policies: &self.policies,
             model: &self.model,
             scope: &scope,

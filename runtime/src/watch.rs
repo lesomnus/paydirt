@@ -56,8 +56,13 @@ impl Transaction<'_> {
     pub(crate) fn watch_start(&mut self, e: &Entity, req: &Value) -> Result<Value> {
         let fs = req["filters"]
             .as_array()
-            .filter(|fs| !fs.is_empty() && fs.len() <= 32)
-            .ok_or_else(|| Fault::invalid("watch requires between one and 32 filters"))?;
+            .filter(|fs| !fs.is_empty() && fs.len() <= crate::MOST_FILTERS)
+            .ok_or_else(|| {
+                Fault::invalid(format!(
+                    "watch requires between one and {} filters",
+                    crate::MOST_FILTERS
+                ))
+            })?;
         let rev = self.watch_clock()?;
         let key = e.key().map_err(Fault::internal)?;
         let mut ids = Vec::new();
@@ -104,7 +109,7 @@ impl Transaction<'_> {
         let d = self.db.dialect();
         let ids = req["ids"]
             .as_array()
-            .filter(|v| !v.is_empty() && v.len() <= 32)
+            .filter(|v| !v.is_empty() && v.len() <= crate::MOST_FILTERS)
             .ok_or_else(|| Fault::invalid("invalid watch keys"))?;
         let params = ids
             .iter()

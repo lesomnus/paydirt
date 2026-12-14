@@ -472,6 +472,12 @@ impl Transaction<'_> {
             conflict.push_str(" DO NOTHING");
         }
         let retry_alias = !conflict.is_empty();
+        // An edge whose reference could name no row is refused before any
+        // row is read, as for a Patch.
+        for (i, v) in items.iter().enumerate() {
+            self.check_edges(e, v, |_| true)
+                .map_err(|err| Self::item_error(err, i, many))?;
+        }
         let mut rows = items
             .iter()
             .enumerate()
@@ -669,6 +675,19 @@ impl Transaction<'_> {
         }
         Ok((id, params))
     }
+    /// Refuses an edge of `req`, of the fields `which` holds, whose reference
+    /// could name no row ([check_reference]).
+    fn check_edges(&self, e: &Entity, req: &Value, which: impl Fn(&Field) -> bool) -> Result<()> {
+        for f in e.fields.iter().filter(|f| {
+            !f.target.is_empty() && f.is_column() && !f.erased && f.name != e.key && which(f)
+        }) {
+            if let Some(v) = req.get(&f.json).filter(|v| !v.is_null()) {
+                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
+                self.check_reference(target, v, "")?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn patch(&mut self, e: &Entity, req: &Value, method: &str) -> Result<Value> {
         self.check_membership_input(e, req)?;
         let mut req = req.clone();
@@ -691,14 +710,7 @@ impl Transaction<'_> {
         // An edge whose reference could name no row is refused before the row
         // is looked for too, as the gate's read of the edge refuses it first:
         // whatever row the request names, it is answered for this.
-        for f in e.fields.iter().filter(|f| {
-            !f.target.is_empty() && f.is_column() && !f.immutable && !f.erased && f.name != e.key
-        }) {
-            if let Some(v) = req.get(&f.json).filter(|v| !v.is_null()) {
-                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
-                self.check_reference(target, v, "")?;
-            }
-        }
+        self.check_edges(e, req, |f| !f.immutable)?;
         // Read under the row's lock: `FOR UPDATE` on PostgreSQL, and on SQLite
         // the write transaction, which is begun IMMEDIATE and so is the only
         // one. The version this write stamps is decided from what this read
@@ -892,8 +904,11 @@ impl Transaction<'_> {
                 let items = req["items"]
                     .as_array()
                     .ok_or_else(|| Fault::invalid("expected items"))?;
-                if items.len() > 1000 {
-                    return Err(Fault::invalid("batch size exceeds 1000"));
+                if items.len() > crate::MOST_ITEMS {
+                    return Err(Fault::invalid(format!(
+                        "batch size exceeds {}",
+                        crate::MOST_ITEMS
+                    )));
                 }
                 let rows = self.insert_items(e, items, true)?;
                 Ok(json!({"items":rows}))

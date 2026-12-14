@@ -20,6 +20,12 @@ pub struct Verdict {
     /// match of it; none at all matches nothing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub only: BTreeMap<String, BTreeSet<String>>,
+    /// The call was sent undecided, for the store to refuse by validation
+    /// before it reads or writes a row: a reference in it names nothing, or
+    /// it is past the most items or filters a call may have. A call so
+    /// marked that reaches a row fails instead of answering.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invalid: bool,
 }
 
 impl Verdict {

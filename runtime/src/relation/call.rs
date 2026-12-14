@@ -29,6 +29,66 @@ use paydirt_model::{Entity, Model};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
+/// The store's calls a Guard decides: payday's verbs, a Watch's start and
+/// poll, and of a row's past what has a verb to be asked as -- a read of its
+/// state as its Get, an event written of it as its Patch.
+pub const DECIDED: &[&str] = &[
+    "Get",
+    "List",
+    "Patch",
+    "Apply",
+    "Erase",
+    "Add",
+    "AddMany",
+    "$watch_start",
+    "$watch_poll",
+    "$state",
+    "$event",
+];
+
+/// The store's calls that are sent as they are, each with why: none reads or
+/// writes a row of its entity for the caller. Every other call -- the rest of
+/// a row's past, the resource stream's visibility and search's narrowing --
+/// is refused, [super::UNHELD], where a Guard decides its entity.
+pub const UNDECIDED: &[(&str, &str)] = &[
+    (
+        "$relation_names",
+        "the Guard's own reads of names, under the wall alone",
+    ),
+    (
+        "$entitlement",
+        "a deployment's allowance of a key, which is no row of the entity",
+    ),
+    (
+        "$session_holder",
+        "the caller's own holder, read to know who calls before any call",
+    ),
+    (
+        "$check_add",
+        "an Add's input checked before its transaction; the Add is decided",
+    ),
+    (
+        "$check_add_many",
+        "an AddMany's input checked before its transaction; the AddMany is decided",
+    ),
+];
+
+/// The store's calls the relations hold no decision of, refused
+/// ([super::UNHELD]) where a Guard decides their entity: the rest of a row's
+/// past, the resource stream's visibility of a row and search's narrowing.
+pub const UNHELD_CALLS: &[&str] = &[
+    "$begin_event",
+    "$event_facts",
+    "$event_children",
+    "$statements",
+    "$correct_fact",
+    "$correct_event",
+    "$redact_reason",
+    "$expire_past",
+    "$resource_visible",
+    "$search_narrowing",
+];
+
 /// How the request side reaches the store within the call's transaction: a
 /// call sent as it is, answered as the store answers it.
 pub type Reach<'a> = &'a (dyn Fn(Call) -> BoxFuture<'static, Result<Value>> + Sync);
@@ -145,6 +205,17 @@ impl Guard {
             }
         }
         let e = model.entity(&call.entity).map_err(Fault::invalid)?;
+        if !DECIDED.contains(&call.method.as_str()) {
+            if UNDECIDED.iter().any(|(m, _)| *m == call.method) || !self.decides(&method, &e.name) {
+                return Ok(Decided {
+                    call,
+                    verdict: d.verdict,
+                    after: After::Nothing,
+                    method,
+                });
+            }
+            return Err(Fault::unsupported(super::UNHELD));
+        }
         let after = match call.method.as_str() {
             "Get" => {
                 d.own_ref(e, &mut call.request, "ref", Refusal::Deny, Write::default())
@@ -225,10 +296,39 @@ impl Guard {
                 After::Nothing
             }
             "AddMany" => {
-                if let Some(items) = call.request["items"].as_array_mut()
-                    && items.len() <= 1000
-                {
-                    d.adds(e, items, true).await?;
+                match call.request["items"].as_array_mut() {
+                    Some(items) if items.len() <= crate::MOST_ITEMS => {
+                        d.adds(e, items, true).await?
+                    }
+                    // Refused by the store, before any row is written.
+                    _ => d.nothing = true,
+                }
+                After::Nothing
+            }
+            "$state" => {
+                // A read of a row's past, asked as the read of the row.
+                d.by = format!("/{}Service/Get", e.name);
+                d.own_ref(e, &mut call.request, "ref", Refusal::Deny, Write::default())
+                    .await?;
+                After::Nothing
+            }
+            "$event" => {
+                // An event written of a row, asked as a write of the row: the
+                // subject is the row it was written after.
+                if self.decides(&method, &e.name) {
+                    d.by = format!("/{}Service/Patch", e.name);
+                    let Some(subject) = call.request["after"]["id"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                    else {
+                        return Err(Fault::unsupported(super::UNHELD));
+                    };
+                    let w = Write {
+                        action: Some(Action::patch()),
+                        ..Default::default()
+                    };
+                    let mut refs = [json!({ "id": subject })];
+                    d.own(e, &mut refs, "", Refusal::Deny, w).await?;
                 }
                 After::Nothing
             }
@@ -276,8 +376,9 @@ impl Guard {
                 pages: false,
                 hidden: BTreeSet::new(),
             },
-            _ => After::Nothing,
+            _ => unreachable!("{} is decided", call.method),
         };
+        d.verdict.invalid = d.nothing;
         Ok(Decided {
             call,
             verdict: d.verdict,
@@ -514,7 +615,10 @@ impl Guard {
 }
 
 /// The key the template marks a Watch's snapshot call with once its rows were
-/// asked about when it was opened.
+/// asked about when it was opened. A caller cannot set it: the request the
+/// store is handed is serialized from the RPC's typed message, which has no
+/// field of this name, and the template sets it only after it asked the
+/// opening call itself.
 pub const OPENED: &str = "$relationsOpened";
 
 /// The key a reference holds, as the answer and the request write one.
@@ -991,7 +1095,9 @@ impl Deciding<'_> {
             }
             return Ok(());
         };
-        if fs.len() > 32 {
+        if fs.len() > crate::MOST_FILTERS {
+            // Refused by the store, before any row is read.
+            self.nothing = true;
             return Ok(());
         }
         let mut open = fs.is_empty();
@@ -1068,6 +1174,11 @@ impl Deciding<'_> {
         let Some(fs) = req["filters"].as_array_mut() else {
             return Ok(());
         };
+        if fs.len() > crate::MOST_FILTERS {
+            // Refused by the store, before any row is read.
+            self.nothing = true;
+            return Ok(());
+        }
         for (i, f) in fs.iter_mut().enumerate() {
             let Some(r) = f.get_mut("ref") else { continue };
             if self.names_nothing(e, r) {
