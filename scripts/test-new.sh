@@ -151,9 +151,16 @@ cargo build --quiet
 target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
 if PAYDIRT_LISTEN=127.0.0.1:0 timeout 20 "$target/debug/sample-app" 2>../unserved; then exit 1; fi
 grep -q 'gate: app.Gauge.sheet is a file the gate claims as a write sets it, and it was given no store to claim in' ../unserved
-python3 -c 'import json,pathlib;p=pathlib.Path("app.json");c=json.loads(p.read_text());c["assets"]={"database":True};p.write_text(json.dumps(c))'
+grep -q 'assets.database: true' ../unserved
+# The files kept in the app's own database: the server makes their tables and serves until stopped;
+# a directory as well is refused.
+python3 -c 'import json,pathlib;p=pathlib.Path("app.json");c=json.loads(p.read_text());c["assets"]={"database":True,"dir":"assets"};p.write_text(json.dumps(c))'
 if PAYDIRT_LISTEN=127.0.0.1:0 timeout 20 "$target/debug/sample-app" 2>../unserved; then exit 1; fi
-grep -q 'assets.database: this server keeps no files' ../unserved
+grep -q 'assets.dir and assets.database' ../unserved
+python3 -c 'import json,pathlib;p=pathlib.Path("app.json");c=json.loads(p.read_text());c["assets"]={"database":True};p.write_text(json.dumps(c))'
+served=0
+PAYDIRT_LISTEN=127.0.0.1:0 timeout 5 "$target/debug/sample-app" 2>../unserved || served=$?
+test "$served" = 124 || { cat ../unserved; exit 1; }
 cd ..
 if "$bin" new '../outside'; then exit 1; fi
 test ! -e outside
