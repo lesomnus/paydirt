@@ -1914,13 +1914,13 @@ async fn relations_are_asked_inside_a_transaction() {
     assert_eq!(b.robot(vs[1])["keeper"], "after");
 }
 
-/// TestAReferenceThatNamesNothingLeavesATransactionUsable, as the store holds
-/// it: inside an RPC's transaction, a request refused for a reference that
-/// names nothing -- an edge's, a filter's, or the slug's tenant of the call's
-/// own row -- is refused as with no Guard, and leaves the transaction as with
-/// no Guard: the store refused it, so the transaction ends with that refusal.
+/// TestAReferenceThatNamesNothingLeavesATransactionUsable: inside an RPC's
+/// transaction, a request refused for a reference that names nothing -- an
+/// edge's, a filter's, or the slug's tenant of the call's own row -- is
+/// InvalidArgument and runs nothing in it, and the transaction goes on and
+/// commits, with a Guard as with none.
 #[tokio::test]
-async fn a_reference_that_names_nothing_leaves_a_transaction_as_with_no_guard() {
+async fn a_reference_that_names_nothing_leaves_a_transaction_usable() {
     let b = build();
     let cell = b.cell("bay");
     let robot = b.robot_in("arm", Some(cell));
@@ -1976,40 +1976,39 @@ async fn a_reference_that_names_nothing_leaves_a_transaction_as_with_no_guard() 
         entities: vec!["app.Robot".into(), "app.Cell".into(), "app.Tenant".into()],
         ..Default::default()
     };
-    for (what, entity, method, req) in refused {
-        let mut ends = Vec::new();
-        for guarded in [false, true] {
-            let keeper = format!("{what}-{guarded}");
-            let db = b.database(
-                b.store(),
-                guarded.then(|| guard(&Engine::new(), entities())),
-            );
-            let (ctx, tx) = begun(&db).await;
-            let answered = within(&db, &ctx, entity, method, req.clone()).await;
+    for guarded in [false, true] {
+        let keeper = format!("usable-{guarded}");
+        let db = b.database(
+            b.store(),
+            guarded.then(|| guard(&Engine::new(), entities())),
+        );
+        let (ctx, tx) = begun(&db).await;
+        let mut answers = Vec::new();
+        for (what, entity, method, req) in &refused {
+            answers.push((*what, within(&db, &ctx, entity, method, req.clone()).await));
+        }
+        let after = within(
+            &db,
+            &ctx,
+            "app.Robot",
+            "Patch",
+            json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":keeper}),
+        )
+        .await;
+        assert_eq!(
+            after.code(),
+            "Ok",
+            "guard={guarded}: the transaction is not usable after the refusals: {after:?}"
+        );
+        tx.finish(true).await.unwrap();
+        assert_eq!(b.robot(robot)["keeper"], json!(keeper), "guard={guarded}");
+        for (what, answered) in answers {
             assert_eq!(
                 answered.code(),
                 "InvalidArgument",
                 "{what}: guard={guarded}: {answered:?}"
             );
-            let after = within(
-                &db,
-                &ctx,
-                "app.Robot",
-                "Patch",
-                json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":keeper}),
-            )
-            .await;
-            let finished = tx
-                .finish(true)
-                .await
-                .map_err(|e| format!("{:?}: {}", e.code, e.message.unwrap_or_default()));
-            let kept = b.robot(robot)["keeper"] == json!(keeper);
-            ends.push((answered, after, finished, kept));
         }
-        assert_eq!(
-            ends[1], ends[0],
-            "{what}: a Guard left the transaction otherwise"
-        );
     }
 }
 

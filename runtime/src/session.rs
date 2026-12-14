@@ -495,6 +495,7 @@ impl Store {
                         scope: &Scope::Internal,
                         frame: None,
                         failed: None,
+                        ends: None,
                         reason: None,
                         decided: None,
                     };
@@ -590,6 +591,14 @@ impl Store {
             }
         };
         let driver = self.db.driver()?;
+        // Each call runs under a savepoint of its own: one the store refuses
+        // is undone alone, and the request's transaction goes on.
+        driver.batch(&format!("SAVEPOINT {CALL}"))?;
+        let before = Before {
+            written: session.written.clone(),
+            changes: session.changes.len(),
+            searched: session.searched.len(),
+        };
         let mut undecided;
         let db: &mut dyn crate::driver::Driver = if decided.as_ref().is_some_and(|d| d.invalid) {
             undecided = crate::driver::Undecided(driver);
@@ -617,14 +626,17 @@ impl Store {
             scope: &scope,
             frame: Some(&session.frame),
             failed: None,
+            ends: None,
             reason: session.reason.clone(),
             decided: decided.as_ref(),
         };
         let result = if matches!(call.method.as_str(), "$check_add" | "$check_add_many")
             && !session.frame.tenant.is_empty()
         {
-            let e = tx.model.entity(&call.entity).map_err(Fault::invalid)?;
-            tx.check_add_input(e, &call.request, call.method == "$check_add_many")
+            match tx.model.entity(&call.entity).map_err(Fault::invalid) {
+                Ok(e) => tx.check_add_input(e, &call.request, call.method == "$check_add_many"),
+                Err(err) => Err(err),
+            }
         } else if session.frame.tenant.is_empty() && !session.frame.is_nobody() {
             let declared = self.policies.get(&call.entity).is_some_and(|p| {
                 p.entity["own"] == "OWN_HOLDER"
@@ -684,6 +696,7 @@ impl Store {
                     scope: &Scope::Internal,
                     frame: tx.frame,
                     failed: None,
+                    ends: None,
                     reason: tx.reason.clone(),
                     decided: tx.decided,
                 };
@@ -719,7 +732,99 @@ impl Store {
                 }
             }
         }
-        session.failed = result.as_ref().err().cloned().or(tx.failed);
+        let held = tx.failed.take();
+        let admission = tx.ends.take();
+        drop(tx);
+        // What ends the request's transaction, rather than refusing this one
+        // call: a fault that is no refusal, from the call or met inside it,
+        // or a refusal that ends it all the same (an admission policy's).
+        let ending = result
+            .as_ref()
+            .err()
+            .into_iter()
+            .chain(held.as_ref())
+            .find(|f| !refuses_one_call(f))
+            .cloned();
+        let ends = admission
+            .or(ending)
+            .or_else(|| result.as_ref().ok().and(held));
+        let db = match self.db.driver() {
+            Ok(db) => db,
+            Err(err) => {
+                session.failed = Some(err.clone());
+                return Err(err);
+            }
+        };
+        if ends.is_some() {
+            // Left as it is: the request's transaction is rolled back whole
+            // when it finishes.
+            session.failed = ends;
+            return result;
+        }
+        if result.is_err() {
+            // Refused: the call leaves nothing -- no row, no line of the
+            // trail or the outbox, no tick of the watch clock, no search
+            // line, no record of access -- and the rows read in it are read
+            // again.
+            let undone = db
+                .batch(&format!("ROLLBACK TO SAVEPOINT {CALL}"))
+                .and_then(|_| db.batch(&format!("RELEASE SAVEPOINT {CALL}")));
+            if let Err(err) = undone {
+                session.failed = Some(err.clone());
+                return Err(err);
+            }
+            session.written = before.written;
+            session.changes.truncate(before.changes);
+            session.searched.truncate(before.searched);
+            session.seen.clear();
+            return result;
+        }
+        if let Err(err) = db.batch(&format!("RELEASE SAVEPOINT {CALL}")) {
+            session.failed = Some(err.clone());
+            return Err(err);
+        }
         result
     }
+}
+
+/// The savepoint each call of a request's transaction runs under.
+const CALL: &str = "paydirt_call";
+
+/// What a request's session held before a call, put back when the store
+/// refuses the call.
+struct Before {
+    written: crate::access::Subjects,
+    changes: usize,
+    searched: usize,
+}
+
+/// Whether `f` refuses the one call it answers -- the store answered it from
+/// what it was asked or what it read, the way payday's sink refuses a call
+/// inside a transaction it joined -- so that the call is undone alone and
+/// the request's transaction goes on. Anything else ends that transaction:
+/// a store that failed or could not be reached (`internal`, `unavailable`,
+/// `unknown`, `data_loss`), a write that raced another transaction
+/// (`aborted`, a serialization failure), a call out of time
+/// (`deadline_exceeded`, `canceled`), and a call the relations sent to be
+/// refused by validation that reached a row ([crate::relation::Verdict]'s
+/// `invalid`, `internal`).
+///
+/// A key or a name already taken (`already_exists`) is a refusal here on
+/// SQLite and PostgreSQL alike: the savepoint takes the unique violation's
+/// abort on PostgreSQL with it, so an app's Add followed by a Get answers the
+/// same on either. payday's PostgreSQL sink ends the transaction it joined
+/// at a constraint violation instead.
+fn refuses_one_call(f: &Fault) -> bool {
+    matches!(
+        f.code.as_str(),
+        "invalid_argument"
+            | "not_found"
+            | "already_exists"
+            | "permission_denied"
+            | "failed_precondition"
+            | "out_of_range"
+            | "unauthenticated"
+            | "unimplemented"
+            | "resource_exhausted"
+    )
 }
