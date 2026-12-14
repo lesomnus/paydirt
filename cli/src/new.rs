@@ -36,6 +36,10 @@ const TEMPLATE: &[(&str, &str)] = &[
         include_str!("../templates/app/src/operator_search.rs"),
     ),
     (
+        "src/operator_files.rs",
+        include_str!("../templates/app/src/operator_files.rs"),
+    ),
+    (
         "src/grants.rs",
         include_str!("../templates/app/src/grants.rs"),
     ),

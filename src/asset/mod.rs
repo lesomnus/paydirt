@@ -16,6 +16,9 @@ pub mod bridge;
 #[cfg(test)]
 mod bridge_tests;
 mod claim;
+/// The files of a server from Rust: payday's `assetclient`.
+#[cfg(all(feature = "asset-client", not(target_arch = "wasm32")))]
+pub mod client;
 mod config;
 mod error;
 pub mod gate;
