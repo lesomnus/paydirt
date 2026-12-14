@@ -1271,3 +1271,51 @@ async fn a_file_is_named_by_alias_or_as_the_callers_own() {
     let (status, _, body) = send(&h, "GET", &format!("/assets/@acme/{digest}"), &[], nothing()).await;
     assert_eq!(status, 401, "{body}");
 }
+
+/// A represented call claims a file as it writes a row: where both of its
+/// parties see the row's tenant (payday's `docs/guide/representing.md`). A
+/// credential naming a person of `acme` and a caller of `other` writes no
+/// row in `acme`, so claims nothing there; the same person with a caller of
+/// `acme` writes the row and claims the file.
+#[tokio::test]
+async fn a_represented_call_claims_where_both_parties_see() {
+    let b = build();
+    let (device, person) = (paydirt_test::id(2, 310), paydirt_test::id(2, 311));
+    let pair = |caller_tenant: [u8; 16]| {
+        json!({"tenant":hex::encode(b.tenant),"actor":hex::encode(person),"caller":hex::encode(device),"caller_tenant":hex::encode(caller_tenant)})
+    };
+    let db = Database::from_store(
+        b.store(),
+        &json!({"member":hex::encode(b.tenant),"away":pair(b.other),"home":pair(b.tenant)}).to_string(),
+    )
+    .unwrap()
+    .allow_general_writes(true)
+    .with_assets(Some(b.assets.clone()));
+    let (served, h) = fleet::serve(db, "assets".into());
+    let h = h.expect("files are served");
+    let (transport, config) = paydirt_test::client(served);
+    let robots = |token: &str| {
+        RobotServiceClient::new(
+            transport.clone(),
+            config.clone().with_default_header("authorization", http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap()),
+        )
+    };
+    let a = b.uploaded_for(b.other, "a represented call's manual").await;
+    let url = b.url(b.tenant, &a);
+    let err = robots("away")
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-away","manual":a})))
+        .await
+        .err()
+        .expect("a row in a tenant the caller does not see");
+    assert_eq!(err.code, ErrorCode::NotFound, "{err}");
+    let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
+    assert_eq!(status, 404, "claimed by a write that was refused: {body}");
+    let v = row(robots("home")
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-home","manual":a})))
+        .await
+        .unwrap()
+        .into_owned());
+    assert_eq!(v["manual"]["ref"]["url"], url);
+    let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+}

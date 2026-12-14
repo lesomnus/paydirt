@@ -469,7 +469,7 @@ search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	verified	connect/sqlite	
 search_test.go	785	TestSearchFailsWithItsEngine	verified	connect/sqlite	tests/fleet/search.rs#L340	-	
 search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	tracked			134	
 search_test.go	859	TestSearchWithNoFrameFindsNothing	tracked	connect/sqlite	tests/fleet/search.rs#L1128	133	with relations needs #133; with none, held on both paths
-search_test.go	897	TestSearchAsARepresentedCaller	tracked	connect/sqlite	tests/fleet/search.rs#L1671	134	the delegated half is held on both paths; the represented half is not ported
+search_test.go	897	TestSearchAsARepresentedCaller	verified	connect/sqlite	tests/fleet/search.rs#L1874	-	the represented half on both paths, by a credential naming both parties and by a presence; the delegated half is tests/fleet/search.rs#L1671
 search_test.go	970	TestSearchAsAnAccount	verified	connect/sqlite	tests/fleet/search.rs#L1714	-	
 search_test.go	1030	TestSearchAsksAboutEverySearchableType	tracked			134	
 search_unread_test.go	101	TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere	tracked	connect/sqlite	tests/fleet/search.rs#L1383	133	a row the relations refuse needs #133; rows the scope hides, stale entries and another tenant's row are held

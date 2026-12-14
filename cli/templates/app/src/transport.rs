@@ -659,7 +659,7 @@ impl Database {
                 "method outside credential grant",
             ));
         }
-        let principal = self.represented(&mut ctx, principal, &action, direct)?;
+        let (principal, bound) = self.represented(&mut ctx, principal, &action, direct)?;
         if direct && principal.frame.caller.is_some() {
             return Err(ConnectError::permission_denied(
                 "direct credential required",
@@ -735,9 +735,36 @@ impl Database {
             }
             ctx.extensions_mut().insert(PolicyRevision(revision));
         }
-        if !frame.tenant.is_empty() && let Some(policy)=&self.tenant_policy && let Some(owners)=policy(&frame,&action)?{
-            if owners.iter().any(|id|!paydirt::has_domain(id,1)){return Err(ConnectError::internal("tenant policy returned an invalid identifier"));}
-            frame.tenants=Some(owners.into_iter().map(|id|id.to_vec()).collect());
+        if !frame.tenant.is_empty()
+            && (self.tenant_policy.is_some() || bound.caller.is_some() || bound.grant.is_some())
+        {
+            // What a party may see: the tenant policy's answer for it, or,
+            // where it gives none, the tenants the party holds.
+            let holds = |f: &Frame| -> Result<Vec<Vec<u8>>, ConnectError> {
+                if let Some(policy) = &self.tenant_policy
+                    && let Some(owners) = policy(f, &action)?
+                {
+                    if owners.iter().any(|id| !paydirt::has_domain(id, 1)) {
+                        return Err(ConnectError::internal(
+                            "tenant policy returned an invalid identifier",
+                        ));
+                    }
+                    return Ok(owners.into_iter().map(|id| id.to_vec()).collect());
+                }
+                Ok(f.tenants.clone().unwrap_or_else(|| vec![f.tenant.clone()]))
+            };
+            // A represented call that is not delegated sees what both of its
+            // parties see, each asked; the credential's grant last, since it
+            // can only take away.
+            let mut tenants = holds(&frame)?;
+            if let Some(caller) = &bound.caller {
+                let theirs = holds(caller)?;
+                tenants.retain(|t| theirs.contains(t));
+            }
+            if let Some(granted) = &bound.grant {
+                tenants.retain(|t| granted.contains(t));
+            }
+            frame.tenants = Some(tenants);
         }
         frame.action = action;
         if let Some(trace) = ctx

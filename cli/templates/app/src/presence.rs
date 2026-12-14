@@ -73,6 +73,13 @@ pub struct Person {
     pub covers: Option<Vec<String>>,
 }
 pub type Verify = dyn Fn(Claim<'_>) -> Result<Person, ConnectError> + Send + Sync;
+/// What bounds a call's tenants besides what the actor holds: the
+/// credential's grant (`None`: any), and the caller of a represented call
+/// that is not delegated, which is asked as a party as the actor is.
+pub(super) struct Bound {
+    pub grant: Option<Vec<Vec<u8>>>,
+    pub caller: Option<Frame>,
+}
 #[derive(Clone)]
 struct Request(Value);
 fn header<'a>(ctx: &'a RequestContext, key: &str) -> Result<Option<&'a str>, ConnectError> {
@@ -114,7 +121,7 @@ impl Database {
         device: Principal,
         method: &str,
         direct: bool,
-    ) -> Result<Principal, ConnectError> {
+    ) -> Result<(Principal, Bound), ConnectError> {
         let mut auth = Authentication {
             method: "credential".into(),
             at: None,
@@ -137,7 +144,24 @@ impl Database {
                 caller: None,
                 recorded: None,
             });
-            return Ok(device);
+            // A credential that is itself a represented principal names its
+            // caller and the caller's tenant: that party is asked as well.
+            let caller = device.frame.caller.as_ref().map(|actor| Frame {
+                actor: Some(actor.clone()),
+                tenant: device.frame.caller_tenant.clone().unwrap_or_default(),
+                row: device.frame.caller_row.clone(),
+                tenants: None,
+                sets: None,
+                account: None,
+                caller: None,
+                caller_tenant: None,
+                caller_row: None,
+                presence: None,
+                counterpart: None,
+                ..device.frame.clone()
+            });
+            let grant = self.grant(ctx, &device.frame);
+            return Ok((device, Bound { grant, caller }));
         }
         let subject = subject
             .and_then(paydirt::parse_id)
@@ -200,28 +224,18 @@ impl Database {
         }
         who.lease.check()?;
         let mut frame = who.frame;
+        // The tenants are met in `authorize`, once the tenant policy has
+        // answered for each party asked; here each party's frame is kept.
+        let grant = self.grant(ctx, &device.frame);
+        let mut caller = None;
         if who.delegated {
             // The credential's grant, and not what the agent holds: from the
             // provider that verified it, or a static token's own lists.
             #[allow(unused_mut)]
-            let (mut tenants, mut sets) = (device.frame.tenants.clone(), device.frame.sets.clone());
+            let mut sets = device.frame.sets.clone();
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(e) = self.evidence(ctx) {
-                (tenants, sets) = (e.tenants.clone(), e.sets.clone());
-            }
-            if let Some(tenants) = tenants {
-                if !tenants.contains(&frame.tenant) {
-                    return Err(denied());
-                }
-                frame.tenants = Some(
-                    frame
-                        .tenants
-                        .take()
-                        .unwrap_or_else(|| vec![frame.tenant.clone()])
-                        .into_iter()
-                        .filter(|t| tenants.contains(t))
-                        .collect(),
-                );
+                sets = e.sets.clone();
             }
             if let Some(granted) = sets {
                 frame.sets = Some(match frame.sets.take() {
@@ -230,23 +244,7 @@ impl Database {
                 });
             }
         } else {
-            let tenants = device
-                .frame
-                .tenants
-                .as_deref()
-                .unwrap_or(std::slice::from_ref(&device.frame.tenant));
-            if !tenants.contains(&frame.tenant) {
-                return Err(denied());
-            }
-            frame.tenants = Some(
-                frame
-                    .tenants
-                    .take()
-                    .unwrap_or_else(|| vec![frame.tenant.clone()])
-                    .into_iter()
-                    .filter(|t| tenants.contains(t))
-                    .collect(),
-            );
+            caller = Some(device.frame.clone());
             if let Some(device_sets) = device.frame.sets {
                 frame.sets = Some(
                     frame
@@ -271,11 +269,24 @@ impl Database {
             caller: Some(auth),
             recorded,
         });
-        Ok(Principal {
-            name: who.name,
-            frame,
-            methods: who.methods,
-        })
+        Ok((
+            Principal {
+                name: who.name,
+                frame,
+                methods: who.methods,
+            },
+            Bound { grant, caller },
+        ))
+    }
+    /// The tenants the credential was made for (`None`: any): what the
+    /// provider that verified it says, or a static token's own list.
+    fn grant(&self, ctx: &RequestContext, credential: &Frame) -> Option<Vec<Vec<u8>>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(e) = self.evidence(ctx) {
+            return e.tenants.clone();
+        }
+        let _ = ctx;
+        credential.tenants.clone()
     }
     pub fn enforce_presence<T: Send + 'static>(
         ctx: &RequestContext,
