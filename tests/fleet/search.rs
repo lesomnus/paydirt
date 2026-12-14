@@ -11,7 +11,6 @@ use fleet::{
         payday::{SearchRequest, SearchResponse},
         shared::Thing,
     },
-    router,
     services::{
         app::{RobotServiceClient, TenantServiceClient},
         payday::ResourceServiceClient,
