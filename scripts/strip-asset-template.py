@@ -37,8 +37,12 @@ MAIN_SWAPS = [
     transport""", """    router,
     transport"""),
     ("""    let (routes, files) = serve(db.clone(), config.service_name.clone());
+    // The app's own routes, which serve a request as a call of an RPC through
+    // the same router the calls are served with (`paydirt_server::webcall`).
+    let routes = std::sync::Arc::new(routes);
+    let door = paydirt_server::webcall::Door::new(routes.clone());
+    let mut http = routes::http(&db, &door);
     // The files rows refer to, at `assets.path`, through the gate the calls go through.
-    let mut http = routes::http(&db);
     if let Some(files) = files {
         http = http.merge(__CRATE__::storage::asset_routes(files));
     }
@@ -106,6 +110,12 @@ crate = s.split("::storage::check_assets(assets.as_deref())?;\n")[0].rsplit("\n"
 strip(app / "src/main.rs", MAIN + [crate + "::storage::check_assets(assets.as_deref())?;\n"],
       swaps=[(n.replace("__CRATE__", crate.strip()), o) for n, o in MAIN_SWAPS])
 strip(app / "src/lib.rs", [], swaps=LIB_SWAPS)
+# The routes as an app made before had them: no door (paydirt_server::webcall).
+(app / "src/routes.rs").write_text("""//! Application-owned HTTP routes on the primary and optional browser listeners.
+pub fn http(_db: &CRATE::transport::Database) -> paydirt_server::axum::Router {
+    paydirt_server::axum::Router::new()
+}
+""".replace("CRATE", crate.strip()))
 for f in ("src/transport.rs", "src/main.rs", "src/lib.rs"):
     if "asset" in (app / f).read_text() or "fn serve(" in (app / f).read_text():
         sys.exit(f"{f}: still names an asset")

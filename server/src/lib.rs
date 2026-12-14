@@ -226,9 +226,10 @@ impl Host {
         addr: SocketAddr,
         spec: Serving,
         service_name: &str,
-        router: connectrpc::Router,
+        router: impl Into<Arc<connectrpc::Router>>,
         app: Router,
     ) -> Result<Self> {
+        let router = router.into();
         let primary = spec.tls.map(tls).transpose()?;
         let web = spec
             .web
@@ -268,7 +269,7 @@ impl Host {
             .methods()
             .map(|m| m.trim_start_matches('/').to_owned())
             .collect();
-        let mut service = ConnectRpcService::new(router);
+        let mut service = ConnectRpcService::from_arc(router);
         if let Some(ms) = spec.deadline_ms {
             if ms == 0 {
                 return Err("deadline_ms must be positive".into());
@@ -500,3 +501,4 @@ impl Limiter {
 
 pub mod assets;
 pub mod authentication;
+pub mod webcall;

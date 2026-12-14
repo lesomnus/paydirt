@@ -47,10 +47,15 @@ copyfile(repo / "tests/fleet/failures.rs", app / "tests/failures.rs")
 copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
+# A route of the app's own served as an RPC through the chain (payday's portrait).
+copyfile(repo / "tests/fleet/portrait.rs", app / "src/portrait.rs")
+# Its tests send requests to the routes in process.
+with (app / "Cargo.toml").open("a") as manifest:
+    manifest.write('\n[dev-dependencies]\ntower = {version="0.5",features=["util"]}\n')
 lib = app / "src/lib.rs"
 source = lib.read_text()
 copyfile(repo / "tests/fleet/interceptors.rs", app / "src/interceptors.rs")
-source = "mod interceptors;\nmod readings;\nmod robot;\n" + source.replace("struct App(String);", "struct App(String, storage::Next);")
+source = "mod interceptors;\npub mod portrait;\nmod readings;\nmod robot;\n" + source.replace("struct App(String);", "struct App(String, storage::Next);")
 source = source.replace("impl storage::Layers for App {", """impl storage::Layers for App {
         fn interceptors(&self) -> storage::intercept::Layer {
             interceptors::layers()
