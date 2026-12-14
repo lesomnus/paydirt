@@ -1086,13 +1086,16 @@ dependencies = [
 [[package]]
 name = "flob"
 version = "0.1.0"
-source = "git+https://github.com/lesomnus/flob.rs?rev=2486ed8311b3bd847037543925541d4df169d6ae#2486ed8311b3bd847037543925541d4df169d6ae"
+source = "git+https://github.com/lesomnus/flob.rs?rev=971f2e2afc5829a999ec743f00cc14bd9e554546#971f2e2afc5829a999ec743f00cc14bd9e554546"
 dependencies = [
  "blocking",
  "bytes",
+ "diesel",
+ "event-listener",
  "futures-channel",
  "futures-core",
  "futures-io",
+ "getrandom 0.2.17",
  "httpdate",
  "js-sys",
  "reqwest",
@@ -3609,7 +3612,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

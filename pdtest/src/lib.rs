@@ -63,6 +63,30 @@ impl Fixture {
             .batch_execute(sql)
             .expect("the fixture's statement");
     }
+
+    /// Where the fixture's database is: what the store opens, and what an
+    /// app that connects to the same database is given.
+    pub fn url(&self) -> String {
+        let path = self.dir.path().join("app.sqlite3");
+        path.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// How many rows `table` of the fixture's database holds, read behind
+    /// the store's back, and `None` when there is no such table.
+    pub fn count(&self, table: &str) -> Option<i64> {
+        use diesel::{Connection, QueryableByName, RunQueryDsl, sql_types::BigInt};
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        let mut db =
+            diesel::SqliteConnection::establish(&self.url()).expect("the fixture's database");
+        diesel::sql_query(format!("SELECT count(*) AS n FROM {table}"))
+            .get_result::<Count>(&mut db)
+            .ok()
+            .map(|c| c.n)
+    }
 }
 pub fn client(router: Router) -> (ServiceTransport<ConnectRpcService>, ClientConfig) {
     (

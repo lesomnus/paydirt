@@ -295,8 +295,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let engine = paydirt::search::named_engine(&config.search.engine, config.search.options.clone()).await?;
     let search = engine.is_some();
     // The files rows refer to: a schema with one does not serve without a
-    // store to claim it in, which `assets.dir` names.
-    let assets = config.assets.store()?;
+    // store to claim it in, which `assets.dir` names, or the app's database
+    // with `assets.database: true` -- its tables made here, as the app's
+    // are as it opens the database, and connected to as the app's are.
+    let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
     __APP_CRATE__::storage::check_assets(assets.as_deref())?;
     let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?

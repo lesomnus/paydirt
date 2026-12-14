@@ -18,6 +18,9 @@ search-opensearch = ["dep:reqwest", "dep:tokio"]
 # flob's S3 store, which an app hands in (`Database::with_assets`). Its TLS is
 # rustls on ring, beside the server's aws-lc-rs: each names its provider.
 assets-s3 = ["flob/s3"]
+# The files kept in the app's own database (`asset::Config::store_in`):
+# flob's SQL tables, on SQLite and PostgreSQL through diesel. Native only.
+assets-sql = ["flob/sql-sqlite", "flob/sql-postgres"]
 # The files of a server from Rust (`asset::client`, payday's `assetclient`):
 # what an operator's command line uploads a file it names with.
 asset-client = ["dep:reqwest", "reqwest/stream", "dep:tokio", "tokio/fs", "tokio/io-util"]
@@ -37,7 +40,7 @@ serde = {version="1",features=["derive"]}
 # The files rows refer to (`asset`): payday's flob, in memory and in a
 # directory, and on S3 with `assets-s3`; the Connect error a refusal is
 # answered with.
-flob = { git = "https://github.com/lesomnus/flob.rs", rev = "2486ed8311b3bd847037543925541d4df169d6ae", default-features = false, features = ["mem", "fs"] }
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "971f2e2afc5829a999ec743f00cc14bd9e554546", default-features = false, features = ["mem", "fs"] }
 connectrpc = { version = "=0.8.2", default-features = false }
 # The file handler's core, of no server (`asset::handler`).
 http = "1"
@@ -56,7 +59,7 @@ reqwest = { version = "0.13", optional = true, default-features = false, feature
 send_wrapper = { version = "0.6", features = ["futures"] }
 # A kept sandbox's files, in the origin's private file system
 # (`asset::sandbox`), and the worker's timer it waits on a held one with.
-flob = { git = "https://github.com/lesomnus/flob.rs", rev = "2486ed8311b3bd847037543925541d4df169d6ae", default-features = false, features = ["mem", "opfs"] }
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "971f2e2afc5829a999ec743f00cc14bd9e554546", default-features = false, features = ["mem", "opfs"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

@@ -49,6 +49,8 @@ mod value;
 mod watch;
 pub use driver::Connection;
 use driver::Driver;
+#[cfg(feature = "assets-sql")]
+pub use driver::files_connector;
 pub use notify::TopicGrants;
 use paydirt_model::Model;
 use serde::{Deserialize, Serialize};
