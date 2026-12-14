@@ -52,6 +52,54 @@ pub fn mount(
     }
     ResourceServiceExt::register(Arc::new(Resources { db, public, search }), router)
 }
+/// The method the relations are told the stream's reads are made under.
+const WATCH: &str = "/payday.ResourceService/Watch";
+/// Whether the relations let the subscriber of `ctx` read `image`, a row of
+/// `ty`, as its Get would. An entity they do not decide is not asked about.
+/// An image whose key is no identifier of its entity's, and any image of a
+/// stream with nobody to ask about, is not sent, without asking.
+async fn related(
+    db: &Database,
+    ctx: &RequestContext,
+    ty: &str,
+    image: &serde_json::Value,
+) -> Result<bool, ConnectError> {
+    let Some(g) = db.relations() else {
+        return Ok(true);
+    };
+    if !g.decides(WATCH, ty) {
+        return Ok(true);
+    }
+    let frame = ctx.extensions().get::<paydirt_store::Frame>();
+    if frame.is_none_or(|f| f.actor.is_none() && f.caller.is_none()) {
+        return Ok(false);
+    }
+    let Some(id) = image["id"]
+        .as_str()
+        .and_then(|v| STANDARD.decode(v).ok())
+        .and_then(|k| g.identifies(ty, &k))
+    else {
+        return Ok(false);
+    };
+    let by = format!("/{ty}Service/Get");
+    let item = paydirt_store::relation::Item::read(ty, id);
+    let allowed = g
+        .streamed(frame, WATCH, &by, std::slice::from_ref(&item))
+        .await
+        .map_err(|f| match error(f).code {
+            ErrorCode::Unavailable => ConnectError::unavailable(
+                "watch resource authorization is unavailable; subscribe again",
+            ),
+            ErrorCode::DeadlineExceeded => ConnectError::deadline_exceeded(
+                "watch resource authorization did not answer in time; subscribe again",
+            ),
+            ErrorCode::ResourceExhausted => ConnectError::resource_exhausted(
+                "watch resource authorization is busy; subscribe again later",
+            ),
+            _ => ConnectError::internal("watch resource authorization failed"),
+        })?;
+    Ok(allowed[0])
+}
 struct Resources {
     db: Database,
     public: &'static [&'static str],
@@ -111,6 +159,11 @@ impl ResourceService for Resources {
                         let visible:Result<bool,_>=db.rpc(&read,ty,"$resource_visible",image).await;
                         guard.finish(visible.is_ok()).await?;
                         if !visible?{allowed=false;break}
+                        // The relations are asked of an image the wall let
+                        // through once its transaction is closed, on the
+                        // stream's own slots: a refused one is not sent, and
+                        // an engine that cannot answer ends the subscription.
+                        if !related(&db,&ctx,ty,image).await?{allowed=false;break}
                     }
                     if !allowed{continue}
                     #[cfg(all(feature="resource-cel",not(target_arch="wasm32")))]

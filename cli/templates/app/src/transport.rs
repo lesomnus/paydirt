@@ -390,6 +390,10 @@ impl Database {
         self.relations = Some(guard);
         self
     }
+    /// The Guard installed, if any.
+    pub fn relations(&self) -> Option<&paydirt_store::relation::Guard> {
+        self.relations.as_ref()
+    }
     pub fn with_assets(mut self, store: Option<Arc<paydirt::asset::Store>>) -> Self {
         self.assets = store;
         self
