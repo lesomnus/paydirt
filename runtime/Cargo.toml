@@ -13,6 +13,9 @@ postgres = ["diesel/postgres"]
 # its own (`relation::Options::sleep`).
 relations = ["dep:tokio"]
 sqlite = ["diesel/sqlite"]
+# The files kept in the app's database connect as the app does
+# (`files_connector`). Native only.
+assets-sql = ["paydirt/assets-sql"]
 
 [dependencies]
 buffa-reflect={version="0.9.2",default-features=false,features=["serde"]}

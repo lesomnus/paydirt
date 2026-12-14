@@ -25,8 +25,10 @@ MAIN = [
     assets: paydirt::asset::Config,
 """,
     """    // The files rows refer to: a schema with one does not serve without a
-    // store to claim it in, which `assets.dir` names.
-    let assets = config.assets.store()?;
+    // store to claim it in, which `assets.dir` names, or the app's database
+    // with `assets.database: true` -- its tables made here, as the app's
+    // are as it opens the database, and connected to as the app's are.
+    let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
 """,
     """        .with_assets(assets)
 """,
