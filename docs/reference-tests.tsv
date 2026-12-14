@@ -354,67 +354,67 @@ relation_names_test.go	79	TestASubjectIsTypedByItsIdentifier	verified	unit	runti
 relation_names_test.go	96	TestARobotsEdgesAreItsFields	verified	unit	runtime/tests/reference_cases/relation.rs#L92	-	
 relation_names_test.go	112	TestTheRelationNamesSayWhatHoldsARowAndWhoCalls	verified	unit	runtime/tests/reference_cases/relation.rs#L109	-	
 relation_names_test.go	160	TestARenamedEntityKeepsItsEarlierType	verified	unit	runtime/tests/reference_cases/relation.rs#L131	-	
-relation_read_test.go	169	TestAGuardThatAllowsEverythingChangesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L2657	-	
-relation_read_test.go	304	TestARefusedGetIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L353	-	
-relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	verified	connect/sqlite	tests/fleet/relation.rs#L375	-	
+relation_read_test.go	169	TestAGuardThatAllowsEverythingChangesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L2659	-	
+relation_read_test.go	304	TestARefusedGetIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L355	-	
+relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	verified	connect/sqlite	tests/fleet/relation.rs#L377	-	
 relation_read_test.go	408	TestARefusedChildOfAListEdgeIsLeftOut	verified	unit	runtime/src/relation/tests.rs#L451	-	
-relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	verified	connect/sqlite	tests/fleet/relation.rs#L433	-	nothing read is held as no call of the store; the Go scope's read count is not ported
+relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	verified	connect/sqlite	tests/fleet/relation.rs#L435	-	nothing read is held as no call of the store; the Go scope's read count is not ported
 relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	tracked			133	the name is resolved in the call's transaction; resolving it before the engine is asked, outside, is #133's last part
-relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	verified	connect/sqlite	tests/fleet/relation.rs#L525	-	
-relation_read_test.go	653	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L610	-	
-relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2146	-	
-relation_read_test.go	749	TestABoundedListIsOneCheck	verified	connect/sqlite	tests/fleet/relation.rs#L653	-	
-relation_read_test.go	801	TestAnOpenListIsNarrowedByWhatTheListerSays	verified	connect/sqlite	tests/fleet/relation.rs#L693	-	
-relation_read_test.go	865	TestAWatchIsAskedThroughItsGetAndItsList	verified	connect/sqlite	tests/fleet/relation.rs#L795	-	
-relation_read_test.go	964	TestAWriteNamingARefusedRowIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L878	-	
-relation_read_test.go	1020	TestAnAddIsNotAskedAboutTheRowItMade	verified	connect/sqlite	tests/fleet/relation.rs#L930	-	
-relation_read_test.go	1045	TestACheckerThatCannotAnswerFailsTheRead	verified	connect/sqlite	tests/fleet/relation.rs#L1013	-	
-relation_read_test.go	1080	TestARelationCostsWhatItSays	verified	connect/sqlite	tests/fleet/relation.rs#L1132	-	the sink-alone count of a Patch whose edge names nothing has no counterpart: the store is reached through the gate alone
-relation_read_test.go	1171	TestASkipIsByTheOuterMethod	verified	connect/sqlite	tests/fleet/relation.rs#L1263	-	
-relation_read_test.go	1209	TestRelationsAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L1875	-	the caller's transaction is an RPC's request transaction
+relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	verified	connect/sqlite	tests/fleet/relation.rs#L527	-	
+relation_read_test.go	653	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L612	-	
+relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2148	-	
+relation_read_test.go	749	TestABoundedListIsOneCheck	verified	connect/sqlite	tests/fleet/relation.rs#L655	-	
+relation_read_test.go	801	TestAnOpenListIsNarrowedByWhatTheListerSays	verified	connect/sqlite	tests/fleet/relation.rs#L695	-	
+relation_read_test.go	865	TestAWatchIsAskedThroughItsGetAndItsList	verified	connect/sqlite	tests/fleet/relation.rs#L797	-	
+relation_read_test.go	964	TestAWriteNamingARefusedRowIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L880	-	
+relation_read_test.go	1020	TestAnAddIsNotAskedAboutTheRowItMade	verified	connect/sqlite	tests/fleet/relation.rs#L932	-	
+relation_read_test.go	1045	TestACheckerThatCannotAnswerFailsTheRead	verified	connect/sqlite	tests/fleet/relation.rs#L1015	-	
+relation_read_test.go	1080	TestARelationCostsWhatItSays	verified	connect/sqlite	tests/fleet/relation.rs#L1134	-	the sink-alone count of a Patch whose edge names nothing has no counterpart: the store is reached through the gate alone
+relation_read_test.go	1171	TestASkipIsByTheOuterMethod	verified	connect/sqlite	tests/fleet/relation.rs#L1265	-	
+relation_read_test.go	1209	TestRelationsAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L1877	-	the caller's transaction is an RPC's request transaction
 relation_read_test.go	1243	TestNoPatternSelectsARecordingEntity	verified	unit	runtime/tests/reference_cases/relation.rs#L144	-	
-relation_read_test.go	1277	TestANameCostsTheSameWhetherOrNotItNamesARow	verified	connect/sqlite	tests/fleet/relation.rs#L2190	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time; the recorder stack is Go's
-relation_read_test.go	1423	TestANameIsResolvedOnce	verified	connect/sqlite	tests/fleet/relation.rs#L2305	-	held as the store being handed the key the name was decided as; renaming between the reads needs a Go scope hook
-relation_read_test.go	1450	TestAKeyThatIsNoIdentifierIsNotShown	verified	connect/sqlite	tests/fleet/relation.rs#L2342	-	
-relation_read_test.go	1515	TestNoRowHoldsTheIdentifierOfNoRow	verified	connect/sqlite	tests/fleet/relation.rs#L2397	-	
-relation_read_test.go	1608	TestNotFoundByKeyNeverTellsOfARowTheCallerMayNotRead	verified	connect/sqlite	tests/fleet/relation.rs#L2455	-	
-relation_read_test.go	1675	TestARefusalByNameIsOnlyInTheCallersTenant	verified	connect/sqlite	tests/fleet/relation.rs#L2533	-	
-relation_read_test.go	1706	TestARefusalCarriesNothingOfTheRow	verified	connect/sqlite	tests/fleet/relation.rs#L2564	-	a Guard has no logger of its own: held on the process log
-relation_read_test.go	1745	TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough	verified	connect/sqlite	tests/fleet/relation.rs#L2602	-	
-relation_read_test.go	1791	TestAGuardThatAllowsEverythingAnswersAsNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1404	-	
-relation_read_test.go	1934	TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1540	-	held as answers, the call the store is handed and what the engine is asked; statement shapes and the sink-alone and recorder stacks are Go's
-relation_read_test.go	2247	TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1748	-	statements are held as the call the store is handed; the sink-alone and recorder stacks are Go's
-relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	tracked	connect/sqlite	tests/fleet/relation.rs#L1917	133	held as with no Guard; a call the store refuses fails the request transaction here, where payday's goes on; decided with #133's last part
-relation_read_test.go	2432	TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine	verified	connect/sqlite	tests/fleet/relation.rs#L2016	-	held through the gate; the sink-alone answer has no counterpart
-relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	verified	connect/sqlite	tests/fleet/relation.rs#L2062	-	held through the gate; the sink-alone answer has no counterpart
-relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified	connect/sqlite	tests/fleet/relation.rs#L2079	-	
+relation_read_test.go	1277	TestANameCostsTheSameWhetherOrNotItNamesARow	verified	connect/sqlite	tests/fleet/relation.rs#L2192	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time; the recorder stack is Go's
+relation_read_test.go	1423	TestANameIsResolvedOnce	verified	connect/sqlite	tests/fleet/relation.rs#L2307	-	held as the store being handed the key the name was decided as; renaming between the reads needs a Go scope hook
+relation_read_test.go	1450	TestAKeyThatIsNoIdentifierIsNotShown	verified	connect/sqlite	tests/fleet/relation.rs#L2344	-	
+relation_read_test.go	1515	TestNoRowHoldsTheIdentifierOfNoRow	verified	connect/sqlite	tests/fleet/relation.rs#L2399	-	
+relation_read_test.go	1608	TestNotFoundByKeyNeverTellsOfARowTheCallerMayNotRead	verified	connect/sqlite	tests/fleet/relation.rs#L2457	-	
+relation_read_test.go	1675	TestARefusalByNameIsOnlyInTheCallersTenant	verified	connect/sqlite	tests/fleet/relation.rs#L2535	-	
+relation_read_test.go	1706	TestARefusalCarriesNothingOfTheRow	verified	connect/sqlite	tests/fleet/relation.rs#L2566	-	a Guard has no logger of its own: held on the process log
+relation_read_test.go	1745	TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough	verified	connect/sqlite	tests/fleet/relation.rs#L2604	-	
+relation_read_test.go	1791	TestAGuardThatAllowsEverythingAnswersAsNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1406	-	
+relation_read_test.go	1934	TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1542	-	held as answers, the call the store is handed and what the engine is asked; statement shapes and the sink-alone and recorder stacks are Go's
+relation_read_test.go	2247	TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1750	-	statements are held as the call the store is handed; the sink-alone and recorder stacks are Go's
+relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	tracked	connect/sqlite	tests/fleet/relation.rs#L1919	133	held as with no Guard; a call the store refuses fails the request transaction here, where payday's goes on; decided with #133's last part
+relation_read_test.go	2432	TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine	verified	connect/sqlite	tests/fleet/relation.rs#L2018	-	held through the gate; the sink-alone answer has no counterpart
+relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	verified	connect/sqlite	tests/fleet/relation.rs#L2064	-	held through the gate; the sink-alone answer has no counterpart
+relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified	connect/sqlite	tests/fleet/relation.rs#L2081	-	
 relation_records_test.go	290	TestARefusedRobotsRecordsAreNotHiddenByTheRelations	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	392	TestTheRecordReadsAreAnAuditorsRole	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_records_test.go	456	TestAHistoryIsAnsweredToWhoeverMayReadItsSubject	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3075	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
-relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3194	-	nothing recorded is held as no write reaching the store
-relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3272	-	
-relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3414	-	
-relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	verified	connect/sqlite	tests/fleet/relation.rs#L3467	-	the entity's edges are in the order of the model, by field number; Go's name table holds them in the order they are declared
-relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	verified	connect/sqlite	tests/fleet/relation.rs#L3569	-	the event kept is held as no event call reaching the store
-relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	verified	connect/sqlite	tests/fleet/relation.rs#L3594	-	
-relation_write_test.go	764	TestWritesAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L3637	-	the caller's transaction is an RPC's request transaction
-relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	verified	connect/sqlite	tests/fleet/relation.rs#L3660	-	
-relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	verified	connect/sqlite	tests/fleet/relation.rs#L3699	-	
+relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	verified	connect/sqlite	tests/fleet/relation.rs#L3940	-	the app's stream records an update's previous image, so the allowed Robot's update is two Checks
+relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	verified	connect/sqlite	tests/fleet/relation.rs#L3979	-	
+relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	verified	connect/sqlite	tests/fleet/relation.rs#L4010	-	
+relation_resource_test.go	289	TestAResourceWatchAsksNothingItNeedNot	verified	connect/sqlite	tests/fleet/relation.rs#L4047	-	
+relation_resource_test.go	356	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	deferred			133	a set provider that answers field 3's sets from the engine is #133's next part
+relation_resource_test.go	390	TestAFilterIsNeverMatchedAgainstARefusedImage	verified	connect/sqlite	tests/fleet/relation.rs#L4087	-	Paydirt's resource filter has no expression that fails on an image; the refused image is one the filter matches, and is not sent
+relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L4138	-	
+relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4190	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
+relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4215	-	
+relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3940	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
+relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	a stream to a caller with no credential needs a public read of a decided entity, which no fleet app serves yet
+relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4258	-	
+relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3077	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
+relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3196	-	nothing recorded is held as no write reaching the store
+relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3274	-	
+relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3416	-	
+relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	verified	connect/sqlite	tests/fleet/relation.rs#L3469	-	the entity's edges are in the order of the model, by field number; Go's name table holds them in the order they are declared
+relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	verified	connect/sqlite	tests/fleet/relation.rs#L3571	-	the event kept is held as no event call reaching the store
+relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	verified	connect/sqlite	tests/fleet/relation.rs#L3596	-	
+relation_write_test.go	764	TestWritesAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L3639	-	the caller's transaction is an RPC's request transaction
+relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	verified	connect/sqlite	tests/fleet/relation.rs#L3662	-	
+relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	verified	connect/sqlite	tests/fleet/relation.rs#L3701	-	
 relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
-relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3746	-	
+relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3748	-	
 relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
 relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	not-applicable			-	pins the Go generator: a request field and a name-table edge agree by name; Paydirt reads both from one model
 relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)

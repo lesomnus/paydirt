@@ -14,8 +14,10 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use connectrpc::{ConnectError, client::ClientConfig};
 use fleet::{
+    proto::payday::WatchRequest,
     router,
     services::{
+        payday::ResourceServiceClient,
         app::{
             CellServiceClient, HolderServiceClient, ReadingServiceClient, RobotServiceClient,
             TenantServiceClient,
@@ -3792,4 +3794,481 @@ async fn permission_denied_is_only_for_a_row_the_caller_can_see() {
     unwritten(&b, seen);
     let theirs = b.under_in(other, "app.Robot", "Get", json!({"ref":key(walled)}));
     assert_ne!(theirs["keeper"], "written");
+}
+
+// The resource stream (payday's relation_resource_test.go): each image the
+// wall lets through is asked about, by its identifier, as a read of it by
+// its entity's Get, once the image's transaction is closed and on the
+// stream's own slots. A refused image is what an image the wall hides is to
+// the subscriber -- not sent -- and an engine that cannot answer ends the
+// subscription rather than skip an event.
+
+/// A server whose writes are the resource stream's events: `writer` writes
+/// with no Guard, and `resources` subscribes to a Database with `guard`.
+struct Streams {
+    writer: Client,
+    guarded: Client,
+    resources: ResourceServiceClient<Transport>,
+}
+fn streams(b: &Built, guard: Option<Guard>) -> Streams {
+    streams_beside(b, guard, None).0
+}
+/// [streams], and a writer of the tenant `other` when one is given.
+fn streams_beside(b: &Built, guard: Option<Guard>, other: Option<[u8; 16]>) -> (Streams, Option<Client>) {
+    let store = fleet::resource::record(b.store()).unwrap();
+    let mut principals =
+        json!({"member":{"tenant":hex::encode(b.tenant),"actor":hex::encode(b.holder)}});
+    if let Some(t) = other {
+        let holder = id_of(&b.under_in(t, "app.Holder", "Add", json!({"tenant":key(t),"alias":"outsider"}))["id"]);
+        principals["outsider"] = json!({"tenant":hex::encode(t),"actor":hex::encode(holder)});
+    }
+    let base = Database::from_store(store, &principals.to_string())
+        .unwrap()
+        .allow_general_writes(true);
+    let outsider = other.map(|_| {
+        let (transport, config) = paydirt_test::client(router(base.clone(), "relation".into()));
+        let config: ClientConfig =
+            config.with_default_header("authorization", http::HeaderValue::from_static("Bearer outsider"));
+        Client {
+            robots: RobotServiceClient::new(transport.clone(), config.clone()),
+            cells: CellServiceClient::new(transport.clone(), config.clone()),
+            holders: HolderServiceClient::new(transport.clone(), config.clone()),
+            readings: ReadingServiceClient::new(transport.clone(), config.clone()),
+            tenants: TenantServiceClient::new(transport.clone(), config.clone()),
+            things: ThingServiceClient::new(transport, config),
+        }
+    });
+    let guarded = match guard {
+        Some(g) => base.clone().with_relations(g),
+        None => base.clone(),
+    };
+    let (transport, config) = paydirt_test::client(router(guarded.clone(), "relation".into()));
+    let config: ClientConfig =
+        config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member"));
+    (
+        Streams {
+            writer: b.serve_db(base),
+            guarded: b.serve_db(guarded),
+            resources: ResourceServiceClient::new(transport, config),
+        },
+        outsider,
+    )
+}
+/// What a subscription is sent, in order: each event as JSON, and then what
+/// ended it.
+type Subscription = tokio::sync::mpsc::UnboundedReceiver<Result<Value, ConnectError>>;
+
+/// A subscription to every resource of `s` that `filter` matches, open once
+/// it answers.
+async fn subscribe(s: &Streams, filter: &str) -> Subscription {
+    let req: WatchRequest = serde_json::from_value(json!({ "filter": filter })).unwrap();
+    let mut stream = s.resources.watch(req).await.expect("the watch was not opened");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let v = match stream.message().await {
+                Ok(Some(v)) => Ok(serde_json::to_value(v.to_owned_message()).unwrap()),
+                Ok(None) => Err(ConnectError::internal("the stream ended with nothing said")),
+                Err(e) => Err(e),
+            };
+            let end = v.is_err();
+            if tx.send(v).is_err() || end {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// The next thing `w` is sent within `within`, if anything.
+async fn sent(w: &mut Subscription, within: Duration) -> Option<Result<Value, ConnectError>> {
+    tokio::time::timeout(within, w.recv()).await.ok().flatten()
+}
+/// The Robot an event's image, an `Any`, holds, as JSON.
+fn robot_of(any: &Value) -> Value {
+    use buffa::Message as _;
+    let bytes = STANDARD.decode(any["value"].as_str().unwrap_or_default()).unwrap();
+    let robot = fleet::proto::app::Robot::decode_from_slice(&bytes).expect("not a Robot");
+    serde_json::to_value(robot).unwrap()
+}
+
+/// The next event `w` is sent: its image's identifier, alias and kind.
+async fn next_image(w: &mut Subscription) -> ([u8; 16], String, String) {
+    let v = sent(w, Duration::from_secs(5))
+        .await
+        .expect("no event was sent")
+        .expect("the watch ended");
+    let image = &robot_of(if v["value"].is_object() { &v["value"] } else { &v["previous"] });
+    (
+        id_of(&image["id"]),
+        image["alias"].as_str().unwrap_or_default().to_owned(),
+        v["kind"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+/// Fails unless `w` is sent nothing for a while.
+async fn silent(w: &mut Subscription) {
+    if let Some(v) = sent(w, Duration::from_millis(300)).await {
+        panic!("sent {v:?}");
+    }
+}
+
+/// A robot of the tenant with the key `id`, added, renamed and erased: a
+/// create, an update and an erase.
+async fn lived(c: &Client, id: [u8; 16], tenant: [u8; 16], alias: &str) {
+    let v = ask!(c.robots, add, json!({"id":STANDARD.encode(id),"tenant":key(tenant),"alias":alias}));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+    let v = ask!(c.robots, patch, json!({"ref":key(id),"alias":format!("{alias}-renamed"),"dateUpdated":v.value()["dateUpdated"]}));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+    let v = ask!(c.robots, erase, key(id));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+}
+async fn added(c: &Client, id: [u8; 16], alias: &str, tenant: [u8; 16]) {
+    let v = ask!(c.robots, add, json!({"id":STANDARD.encode(id),"tenant":key(tenant),"alias":alias}));
+    assert_eq!(v.code(), "Ok", "{v:?}");
+}
+const RESOURCE_WATCH: &str = "/payday.ResourceService/Watch";
+
+/// TestAResourceWatchSendsNoEventOfARefusedObject: the create, the update and
+/// the erase of a Robot the engine refuses are not sent, and those of one it
+/// allows are, in order. Each image the wall let through is asked about once,
+/// as a read of its object by the Robot's Get under the stream's method, by
+/// its identifier and with no row; an update's previous image first, and its
+/// value not once the previous was refused. An image the wall hides --
+/// another tenant's Robot -- is not asked about, and is as silent as the
+/// refused one.
+#[tokio::test]
+async fn a_resource_watch_sends_no_event_of_a_refused_object() {
+    let b = build();
+    let other = b.other();
+    let (hidden, walled, shown) = (paydirt::mint(ROBOT), paydirt::mint(ROBOT), paydirt::mint(ROBOT));
+    let d = Engine::new();
+    d.refuse(&[hidden]);
+    let (s, outsider) = streams_beside(&b, Some(guard(&d, Options::default())), Some(other));
+    let mut w = subscribe(&s, "").await;
+    // The refused and the walled first: had either been sent, it would be
+    // the first event the stream says anything about.
+    lived(&s.writer, hidden, b.tenant, "hidden").await;
+    lived(&outsider.unwrap(), walled, other, "walled").await;
+    lived(&s.writer, shown, b.tenant, "shown").await;
+    for kind in ["CHANGE_KIND_CREATED", "CHANGE_KIND_UPDATED", "CHANGE_KIND_DELETED"] {
+        let (id, _, k) = next_image(&mut w).await;
+        assert_eq!((id, k.as_str()), (shown, kind));
+    }
+    silent(&mut w).await;
+    let asked = d.take();
+    // The refused Robot's create, its update's previous image and its
+    // erase; the allowed one's create, both images of its update, and its
+    // erase.
+    let objects: Vec<_> = asked.iter().map(|q| q.items[0].object).collect();
+    assert_eq!(objects, [hidden, hidden, hidden, shown, shown, shown, shown]);
+    for q in asked {
+        assert_eq!((q.method.as_str(), q.by.as_str()), (RESOURCE_WATCH, GET));
+        assert_eq!(q.items.len(), 1);
+        let v = &q.items[0];
+        assert!(v.action.is_read() && v.entity == "app.Robot" && !v.kind.is_empty());
+        assert!(v.edges.is_empty(), "a read is asked about by identifier, and sets nothing");
+        assert_eq!(q.frame.actor.as_deref(), Some(&b.holder[..]));
+    }
+}
+
+/// TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable: an update
+/// carries two images of one object, and each is asked about -- previous
+/// first. A refusal of either keeps the event; the value is not asked about
+/// once the previous was refused.
+#[tokio::test]
+async fn an_update_with_its_previous_image_is_sent_only_if_both_are_readable() {
+    let b = build();
+    let id = paydirt::mint(ROBOT);
+    let d = Engine::new();
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = n.clone();
+    // The first ask refused is the first update's previous image; the
+    // third, the second update's value.
+    d.refuse_with(move |_, _| matches!(counted.fetch_add(1, Ordering::SeqCst) + 1, 1 | 3));
+    let s = streams(&b, Some(guard(&d, Options::default())));
+    added(&s.writer, id, "first", b.tenant).await;
+    let mut w = subscribe(&s, "").await;
+    for alias in ["second", "third", "fourth"] {
+        let v = b.robot(id);
+        let a = ask!(s.writer.robots, patch, json!({"ref":key(id),"alias":alias,"dateUpdated":v["dateUpdated"]}));
+        assert_eq!(a.code(), "Ok", "{a:?}");
+    }
+    let v = sent(&mut w, Duration::from_secs(5)).await.expect("nothing was sent").unwrap();
+    assert!(v["previous"].is_object(), "{v}");
+    assert_eq!(robot_of(&v["value"])["alias"], "fourth");
+    silent(&mut w).await;
+    let asked = d.take();
+    assert_eq!(asked.len(), 5, "one for the first update, two for each other");
+    assert!(asked.iter().all(|q| q.items.len() == 1 && q.items[0].object == id));
+}
+
+/// TestAnEngineThatCannotAnswerEndsTheSubscription: an error, a panic, and no
+/// answer in time end the subscription -- Unavailable, Unavailable,
+/// DeadlineExceeded, in the stream's words and not the engine's -- and the
+/// event it could not answer for is not sent.
+#[tokio::test]
+async fn an_engine_that_cannot_answer_ends_the_subscription() {
+    for (name, want) in [("an error", "Unavailable"), ("a panic", "Unavailable"), ("no answer", "DeadlineExceeded")] {
+        let b = build();
+        let d = Engine::new();
+        match name {
+            "an error" => {
+                d.fail("engine down");
+            }
+            "a panic" => {
+                d.panic();
+            }
+            _ => {
+                d.before(|_| Box::pin(std::future::pending()));
+            }
+        }
+        let s = streams(
+            &b,
+            Some(guard(&d, Options { timeout: Duration::from_millis(20), ..Default::default() })),
+        );
+        let mut w = subscribe(&s, "").await;
+        added(&s.writer, paydirt::mint(ROBOT), "unanswered", b.tenant).await;
+        let e = sent(&mut w, Duration::from_secs(5))
+            .await
+            .expect("the subscription went on")
+            .expect_err("the event it could not answer for was sent");
+        assert_eq!(format!("{:?}", e.code), want, "{name}: {e:?}");
+        let m = e.message.unwrap_or_default();
+        assert!(m.contains("watch resource authorization") && !m.contains("engine down"), "{name}: {m}");
+    }
+}
+
+/// TestAResourceWatchAsksNothingItNeedNot: an entity the Guard does not
+/// select is not asked about, nor is a stream its Skip says yes to -- by the
+/// stream's method -- and a Guard made and not installed is never asked.
+/// Each sends what the stream with no Guard would. A skip of the Robot's Get
+/// skips that RPC, and not the reads a stream makes by it.
+#[tokio::test]
+async fn a_resource_watch_asks_nothing_it_need_not() {
+    for (name, entities, skip, installed, asked) in [
+        ("not selected", vec!["app.Cell"], None, true, false),
+        ("skipped", vec![], Some(RESOURCE_WATCH), true, false),
+        ("not installed", vec![], None, false, false),
+        ("skipping another method", vec![], Some(GET), true, true),
+    ] {
+        let b = build();
+        let (hidden, shown) = (paydirt::mint(ROBOT), paydirt::mint(ROBOT));
+        let d = Engine::new();
+        d.refuse(&[hidden]);
+        let o = Options {
+            entities: entities.into_iter().map(String::from).collect(),
+            skip: skip.map(|m: &'static str| -> paydirt_store::relation::Skip { Arc::new(move |v: &str| v == m) }),
+            ..Default::default()
+        };
+        let g = guard(&d, o);
+        let s = streams(&b, installed.then_some(g));
+        let mut w = subscribe(&s, "").await;
+        added(&s.writer, hidden, "hidden", b.tenant).await;
+        added(&s.writer, shown, "shown", b.tenant).await;
+        if asked {
+            assert_eq!(next_image(&mut w).await.0, shown, "{name}");
+            let qs = d.take();
+            assert_eq!(qs.len(), 2, "{name}");
+            assert_eq!((qs[0].method.as_str(), qs[0].by.as_str()), (RESOURCE_WATCH, GET), "{name}");
+            continue;
+        }
+        assert_eq!(next_image(&mut w).await.0, hidden, "{name}");
+        assert_eq!(next_image(&mut w).await.0, shown, "{name}");
+        assert!(d.take().is_empty(), "{name}");
+    }
+}
+
+/// TestAFilterIsNeverMatchedAgainstARefusedImage: a filter is matched against
+/// an image after the engine was asked, so it has nothing to say about one
+/// the engine refused: one the refused Robot's image matches does not send
+/// it, the event after it arrives, and the engine is asked once an image, as
+/// with no filter.
+#[tokio::test]
+async fn a_filter_is_never_matched_against_a_refused_image() {
+    let b = build();
+    let (hidden, shown) = (paydirt::mint(ROBOT), paydirt::mint(ROBOT));
+    let d = Engine::new();
+    d.refuse(&[hidden]);
+    let s = streams(&b, Some(guard(&d, Options::default())));
+    // A filter the refused Robot's image matches.
+    let filter = r#"event.value.alias == "hidden" || event.value.alias == "shown""#;
+    let mut w = subscribe(&s, filter).await;
+    added(&s.writer, hidden, "hidden", b.tenant).await;
+    added(&s.writer, shown, "shown", b.tenant).await;
+    assert_eq!(next_image(&mut w).await.0, shown);
+    silent(&mut w).await;
+    assert_eq!(d.take().len(), 2);
+}
+
+/// A Checker that holds every question of the resource stream's until it is
+/// let go, and answers every other at once.
+#[derive(Default)]
+struct Holding {
+    held: std::sync::atomic::AtomicUsize,
+    go: tokio::sync::Notify,
+    gone: AtomicBool,
+}
+impl Checker for Holding {
+    fn check<'a>(&'a self, q: &'a Query) -> BoxFuture<'a, Result<Vec<bool>, Failed>> {
+        Box::pin(async move {
+            if q.method == RESOURCE_WATCH {
+                self.held.fetch_add(1, Ordering::SeqCst);
+                while !self.gone.load(Ordering::SeqCst) {
+                    let notified = self.go.notified();
+                    if self.gone.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    notified.await;
+                }
+            }
+            Ok(vec![true; q.items.len()])
+        })
+    }
+    fn lister(&self) -> Option<&dyn Lister> {
+        None
+    }
+}
+
+/// TestOneWriteSeenByManySubscribersStarvesNothing: every subscription is
+/// handed a change at the same moment and each asks about it. The stream's
+/// checks have slots of their own and wait for one: with every slot held and
+/// more subscribers than slots waiting at once, none is ended, a Get beside
+/// them is answered, and each is sent the change once the engine answers.
+#[tokio::test]
+async fn one_write_seen_by_many_subscribers_starves_nothing() {
+    const LIMIT: usize = 32;
+    const SUBSCRIBERS: usize = 40;
+    let b = build();
+    let engine = Arc::new(Holding::default());
+    let g = transport::relations(
+        engine.clone(),
+        Options {
+            entities: vec!["app.Robot".into(), "app.Cell".into()],
+            limit: LIMIT,
+            timeout: Duration::from_secs(60),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let s = streams(&b, Some(g));
+    let mut subs = Vec::new();
+    for _ in 0..SUBSCRIBERS {
+        subs.push(subscribe(&s, "").await);
+    }
+    let id = paydirt::mint(ROBOT);
+    added(&s.writer, id, "seen", b.tenant).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while engine.held.load(Ordering::SeqCst) < LIMIT {
+        assert!(std::time::Instant::now() < deadline, "every slot was not held");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // More subscribers than slots wait at once, and none has ended.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(engine.held.load(Ordering::SeqCst), LIMIT, "a stream's check went past its slots");
+    for (i, w) in subs.iter_mut().enumerate() {
+        if let Some(v) = sent(w, Duration::from_millis(1)).await {
+            panic!("subscription {i} was told something while it waited: {v:?}");
+        }
+    }
+    // Every slot of the stream's is taken; a call's are not.
+    let a = ask!(s.guarded.robots, get, json!({"ref":key(id)}));
+    assert_eq!(a.code(), "Ok", "a read refused because subscribers were being asked: {a:?}");
+    engine.gone.store(true, Ordering::SeqCst);
+    engine.go.notify_waiters();
+    for w in subs.iter_mut() {
+        assert_eq!(next_image(w).await.0, id);
+    }
+    assert_eq!(engine.held.load(Ordering::SeqCst), SUBSCRIBERS);
+}
+
+/// TestAStreamThatCannotGetASlotEnds, as Paydirt's slots are held: an engine
+/// that never answers keeps a stream's one slot until the check's timeout,
+/// and the subscription ends with it, DeadlineExceeded; a check abandoned
+/// at its timeout gives its slot back, so a later subscription is not left
+/// open sending nothing either -- its check is answered or ends it.
+#[tokio::test]
+async fn a_stream_that_cannot_get_a_slot_ends() {
+    let b = build();
+    let d = Engine::new();
+    d.before(|_| Box::pin(std::future::pending()));
+    let s = streams(
+        &b,
+        Some(guard(&d, Options { limit: 1, timeout: Duration::from_millis(200), ..Default::default() })),
+    );
+    let mut first = subscribe(&s, "").await;
+    added(&s.writer, paydirt::mint(ROBOT), "first", b.tenant).await;
+    let e = sent(&mut first, Duration::from_secs(5)).await.expect("the subscription went on").unwrap_err();
+    assert_eq!(format!("{:?}", e.code), "DeadlineExceeded", "{e:?}");
+    let mut later = subscribe(&s, "").await;
+    let start = std::time::Instant::now();
+    added(&s.writer, paydirt::mint(ROBOT), "later", b.tenant).await;
+    let e = sent(&mut later, Duration::from_secs(5)).await.expect("the subscription went on").unwrap_err();
+    assert!(start.elapsed() >= Duration::from_millis(200), "ended without waiting");
+    assert_eq!(format!("{:?}", e.code), "DeadlineExceeded", "{e:?}");
+}
+
+/// TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne: a stream
+/// whose checks wait stops reading its broker, and one that falls far enough
+/// behind is ended by the broker's own rule -- ResourceExhausted, "fell
+/// behind" -- and not by a refusal of the Guard's.
+#[tokio::test]
+async fn a_stream_that_falls_behind_while_its_checks_wait_is_ended_as_any_slow_one() {
+    let b = build();
+    let d = Engine::new();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (e, r) = (entered.clone(), release.clone());
+    let once = Arc::new(AtomicBool::new(false));
+    d.before(move |_| {
+        let (e, r, once) = (e.clone(), r.clone(), once.clone());
+        Box::pin(async move {
+            if !once.swap(true, Ordering::SeqCst) {
+                e.notify_one();
+                r.notified().await;
+            }
+            Ok(())
+        })
+    });
+    let s = streams(&b, Some(guard(&d, Options { timeout: Duration::from_secs(60), ..Default::default() })));
+    let mut w = subscribe(&s, "").await;
+    added(&s.writer, paydirt::mint(ROBOT), "first", b.tenant).await;
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the first image was not asked about");
+    for i in 0..=paydirt::watch::BACKLOG {
+        added(&s.writer, paydirt::mint(ROBOT), &format!("more-{i}"), b.tenant).await;
+    }
+    release.notify_one();
+    loop {
+        match sent(&mut w, Duration::from_secs(10)).await.expect("the subscription went on") {
+            Ok(_) => continue,
+            Err(e) => {
+                assert_eq!(format!("{:?}", e.code), "ResourceExhausted", "{e:?}");
+                assert!(e.message.unwrap_or_default().contains("fell behind"));
+                break;
+            }
+        }
+    }
+}
+
+/// TestAnImageWithNoIdentifierIsNotSent: a row whose key is no identifier of
+/// its entity's -- a Cell's, held by a Robot -- cannot be named to the
+/// engine, and its image is not sent, without asking.
+#[tokio::test]
+async fn an_image_with_no_identifier_is_not_sent() {
+    let b = build();
+    let d = Engine::new();
+    let s = streams(&b, Some(guard(&d, Options::default())));
+    let stray = b.plant("stray", None, paydirt::mint(10));
+    let mut w = subscribe(&s, "").await;
+    let v = b.robot(stray);
+    let a = ask!(s.writer.robots, patch, json!({"ref":key(stray),"alias":"strayed","dateUpdated":v["dateUpdated"]}));
+    assert_eq!(a.code(), "Ok", "{a:?}");
+    let shown = paydirt::mint(ROBOT);
+    added(&s.writer, shown, "shown", b.tenant).await;
+    assert_eq!(next_image(&mut w).await.0, shown);
+    silent(&mut w).await;
+    let asked = d.take();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].items[0].object, shown);
 }
