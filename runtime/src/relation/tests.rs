@@ -442,3 +442,60 @@ fn an_identifier_is_of_its_entity() {
     f.message = format!("items[1]: {}", f.message);
     assert!(!Guard::is_unread(&f));
 }
+
+/// TestARefusedChildOfAListEdgeIsLeftOut: of a field that carries a list of
+/// rows, a child the relations refuse is left out of the list, the rest kept
+/// in order, in one Check; a child that is only its key is still a child, and
+/// asked about.
+#[tokio::test]
+async fn a_refused_child_of_a_list_edge_is_left_out() {
+    let model = r#"{"version":1,"entities":[
+ {"name":"app.Robot","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"alias","json":"alias","number":2,"kind":"string"}]},
+ {"name":"app.Crew","key":"id","indexes":[],"fields":[{"name":"id","json":"id","number":1,"kind":"bytes"},{"name":"robots","json":"robots","number":2,"kind":"message","target":"app.Robot","repeated":true}]}
+]}"#;
+    let policies = r#"{"app.Robot":{"entity":{"domain":7}},"app.Crew":{"entity":{"domain":12}}}"#;
+    use base64::Engine as _;
+    let enc = |v: &Id| base64::engine::general_purpose::STANDARD.encode(v);
+    let vs = [id(7, 1), id(7, 2), id(7, 3)];
+    let refused = vs[1];
+    let f = Fake::new(move |q| Ok(q.items.iter().map(|v| v.object != refused).collect()));
+    let g = Guard::new(
+        f.clone(),
+        Options {
+            entities: vec!["app.Robot".into()],
+            sleep: Some(sleep()),
+            ..Default::default()
+        },
+        Names::from_storage(model, policies).unwrap(),
+    )
+    .unwrap();
+    let robot = |v: Id, alias: &str| serde_json::json!({"id": enc(&v), "alias": alias});
+    let mut crew = serde_json::json!({"id": enc(&id(12, 1)), "robots": [robot(vs[0], "a"), robot(vs[1], "b"), robot(vs[2], "c")]});
+    g.carried(
+        Some(&frame()),
+        "/app.CrewService/Get",
+        "/app.CrewService/Get",
+        vec![("app.Crew", &mut crew)],
+    )
+    .await
+    .unwrap();
+    let kept: Vec<_> = crew["robots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["alias"].clone())
+        .collect();
+    assert_eq!(kept, ["a", "c"]);
+    assert_eq!(f.asked.lock().unwrap().len(), 1);
+
+    let mut only = serde_json::json!({"id": enc(&id(12, 1)), "robots": [{"id": enc(&vs[1])}]});
+    g.carried(
+        Some(&frame()),
+        "/app.CrewService/Get",
+        "/app.CrewService/Get",
+        vec![("app.Crew", &mut only)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(only["robots"], serde_json::json!([]));
+}

@@ -33,10 +33,15 @@
 //! task of its own (a gRPC call already sent) answers into nothing once
 //! dropped, as payday's abandoned goroutine does.
 mod bound;
+mod call;
 mod names;
+mod resolve;
+mod verdict;
 
 pub use bound::Sleep;
+pub use call::{Decided, OPENED, Reach};
 pub use names::{Edge, Name, Names};
+pub use verdict::Verdict;
 
 use crate::{Fault, Frame, Result};
 use bound::Bound;

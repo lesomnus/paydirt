@@ -41,6 +41,11 @@ pub struct Frame {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterpart: Option<Vec<u8>>,
     pub action: String,
+    /// The call is a person's, made by a device acting for them: asked as the
+    /// person alone (payday's `Frame.Delegated`). A represented call that is
+    /// not delegated is asked as both parties, `caller` beside `actor`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delegated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -101,6 +106,15 @@ pub enum Packet {
         id: String,
         call: Call,
     },
+    /// A call the relations decided: [Packet::Call], or [Packet::AccountCall]
+    /// with `reads`, whose every read meets `verdict` as a predicate.
+    Decided {
+        id: String,
+        call: Call,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reads: Option<crate::AccountReads>,
+        verdict: crate::relation::Verdict,
+    },
     Concerning {
         id: String,
         tenant: Option<Vec<u8>>,
@@ -152,6 +166,9 @@ impl Store {
     /// Only a session opened on this connection can issue operations or finish it.
     /// Handles `packet`, and says of a fault the RPC it was met in.
     pub fn handle(&mut self, packet: Packet) -> Result<Value> {
+        if let Some(tap) = &self.tap {
+            tap(&packet);
+        }
         let method = match &packet {
             Packet::Begin { frame, .. } | Packet::BeginOrigin { frame, .. } => {
                 Some(frame.action.clone())
@@ -242,7 +259,7 @@ impl Store {
                     request: serde_json::json!({"tenant":crate::value::encoded(&tenant),"actor":crate::value::encoded(&actor)}),
                 };
                 match session {
-                    Some(id) => self.session_call(id, call, None),
+                    Some(id) => self.session_call(id, call, None, None),
                     None => self.call(&Scope::Tenant(tenant), call),
                 }
             }
@@ -296,7 +313,7 @@ impl Store {
                         .into(),
                         request: origin.request.clone(),
                     };
-                    if let Err(err) = self.session_call(id.clone(), preflight, None) {
+                    if let Err(err) = self.session_call(id.clone(), preflight, None, None) {
                         self.handle(Packet::Finish { id, commit: false })?;
                         return Err(err);
                     }
@@ -337,8 +354,16 @@ impl Store {
                 });
                 Ok(Value::Null)
             }
-            Packet::Call { id, call } => self.session_call(id, call, None),
-            Packet::AccountCall { id, call, reads } => self.session_call(id, call, Some(reads)),
+            Packet::Call { id, call } => self.session_call(id, call, None, None),
+            Packet::AccountCall { id, call, reads } => {
+                self.session_call(id, call, Some(reads), None)
+            }
+            Packet::Decided {
+                id,
+                call,
+                reads,
+                verdict,
+            } => self.session_call(id, call, reads, Some(verdict)),
             Packet::Finish { id, commit } => {
                 if !self.session.as_ref().is_some_and(|s| s.id == id) {
                     return Err(Fault::denied("unknown request transaction"));
@@ -369,6 +394,7 @@ impl Store {
                         frame: None,
                         failed: None,
                         reason: None,
+                        decided: None,
                     };
                     let result = tx
                         .flush_written(&session.frame, std::mem::take(&mut session.written))
@@ -419,6 +445,7 @@ impl Store {
         id: String,
         call: Call,
         reads: Option<crate::AccountReads>,
+        decided: Option<crate::relation::Verdict>,
     ) -> Result<Value> {
         let session = self
             .session
@@ -479,6 +506,7 @@ impl Store {
             frame: Some(&session.frame),
             failed: None,
             reason: session.reason.clone(),
+            decided: decided.as_ref(),
         };
         let result = if matches!(call.method.as_str(), "$check_add" | "$check_add_many")
             && !session.frame.tenant.is_empty()
@@ -545,11 +573,12 @@ impl Store {
                     frame: tx.frame,
                     failed: None,
                     reason: tx.reason.clone(),
+                    decided: tx.decided,
                 };
                 reader
                     .memberships(session.frame.account.as_ref().unwrap(), None, "", false)
                     .map(|rows| serde_json::json!({"items":rows}))
-            } else if matches!(call.method.as_str(), "Get" | "List") {
+            } else if matches!(call.method.as_str(), "Get" | "List" | "$relation_names") {
                 tx.call(call)
             } else {
                 Err(Fault::denied(

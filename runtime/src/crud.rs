@@ -109,6 +109,9 @@ impl Transaction<'_> {
                 }
             }
         }
+        if let Some(decided) = self.decided {
+            parts.extend(self.decided_clause(decided, e, q, alias)?);
+        }
         if let Scope::Account { id, reads } = self.scope {
             parts.extend(reads.clauses(e, id, q, self.db.dialect())?);
             return Ok(parts);
@@ -136,6 +139,41 @@ impl Transaction<'_> {
             return Ok(parts);
         };
         parts.extend(self.tenant_clause(e, ids, q, alias)?);
+        Ok(parts)
+    }
+    /// What the relations decided of `e` for this call, as clauses on its
+    /// key: not the keys refused, and, where the call is narrowed to some
+    /// rows, only those.
+    fn decided_clause(
+        &self,
+        decided: &crate::relation::Verdict,
+        e: &Entity,
+        q: &mut Query,
+        alias: &str,
+    ) -> Result<Vec<String>> {
+        let (out, only) = decided.of(&e.name);
+        if out.is_empty() && only.is_none() {
+            return Ok(Vec::new());
+        }
+        let c = format!(
+            "{alias}.{}",
+            quote(&e.key().map_err(Fault::invalid)?.column())
+        );
+        let mut parts = Vec::new();
+        let keys = |q: &mut Query, ks: Vec<Vec<u8>>| {
+            ks.into_iter()
+                .map(|k| q.param(Bind::Bytes(k), self.db.dialect()))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        if !out.is_empty() {
+            parts.push(format!("{c} NOT IN ({})", keys(q, out)));
+        }
+        match only {
+            Some(ks) if ks.is_empty() => parts.push("1=0".into()),
+            Some(ks) => parts.push(format!("{c} IN ({})", keys(q, ks))),
+            None => {}
+        }
         Ok(parts)
     }
     /// The column a caller's sets narrow `e` by: its set at field 3, or its
@@ -220,83 +258,11 @@ impl Transaction<'_> {
         e: &'a Entity,
         key: &'a Value,
     ) -> Result<Vec<(&'a Field, &'a Value)>> {
-        let o = key
-            .as_object()
-            .filter(|o| o.len() == 1)
-            .ok_or_else(|| Fault::invalid("expected exactly one row reference"))?;
-        let (name, v) = o.iter().next().unwrap();
-        if let Some(f) = e
-            .fields
-            .iter()
-            .find(|f| f.json == *name && (f.name == e.key || f.unique))
-        {
-            return Ok(vec![(f, v)]);
-        }
-        let idx = e
-            .indexes
-            .iter()
-            .find(|i| {
-                i.unique
-                    && !i.hidden
-                    && (i.name == *name || heck::AsLowerCamelCase(&i.name).to_string() == *name)
-            })
-            .ok_or_else(|| Fault::invalid("unknown reference key"))?;
-        let mut fields = Vec::new();
-        for n in &idx.fields {
-            let f = e.field(n).map_err(Fault::invalid)?;
-            let part = if idx.fields.len() == 1 {
-                v
-            } else {
-                v.get(&f.json)
-                    .ok_or_else(|| Fault::invalid("incomplete composite key"))?
-            };
-            fields.push((f, part))
-        }
-        Ok(fields)
+        key_parts(e, key)
     }
-    /// Refuses, before any scope is asked or any row is read, a reference that
-    /// could name no row whatever the database holds: no key, a key `e` does
-    /// not have, or a value that is not one, at the reference itself or at
-    /// any row its name goes through. The refusal is InvalidArgument at the
-    /// field path of the value, `at` being where the reference is in the
-    /// request.
+    /// See [check_reference].
     pub(crate) fn check_reference(&self, e: &Entity, key: &Value, at: &str) -> Result<()> {
-        let join = |a: &str, b: &str| {
-            if a.is_empty() {
-                b.to_owned()
-            } else {
-                format!("{a}.{b}")
-            }
-        };
-        let parts = self
-            .key_parts(e, key)
-            .map_err(|f| Fault::field(at, &f.message))?;
-        // key_parts has found the one key the reference is by.
-        let name = key.as_object().and_then(|o| o.keys().next()).unwrap();
-        let base = join(at, name);
-        for (f, v) in parts {
-            let path = if *name == f.json {
-                base.clone()
-            } else {
-                join(&base, &f.json)
-            };
-            let checked = if is_alias(f) {
-                v.as_str()
-                    .ok_or_else(|| Fault::invalid("expected alias"))
-                    .and_then(crate::naming::parse)
-                    .map(drop)
-            } else if !f.target.is_empty() {
-                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
-                self.check_reference(target, v, &path)
-            } else {
-                value::bind(f, v).map(drop)
-            };
-            checked.map_err(|err| match err.field {
-                Some(_) => err,
-                None => Fault::field(&path, &err.message),
-            })?;
-        }
-        Ok(())
+        check_reference(self.model, e, key, at)
     }
     pub(crate) fn lookup(&mut self, e: &Entity, key: &Value, lock: bool) -> Result<Value> {
         self.lookup_at(e, key, lock, "")
@@ -434,8 +400,13 @@ impl Transaction<'_> {
                 && let Some(reference) = row.get(&f.json)
             {
                 let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
-                let nested = self.lookup(target, reference, false)?;
-                row[&f.json] = self.image(target, nested, &select[&f.json])?;
+                match self.lookup(target, reference, false) {
+                    Ok(nested) => row[&f.json] = self.image(target, nested, &select[&f.json])?,
+                    // A target the wall hides is answered as the reference the
+                    // row holds, its key alone, as payday's server answers it.
+                    Err(err) if err.code == "not_found" => {}
+                    Err(err) => return Err(err),
+                }
             }
         }
         Ok(row)
@@ -680,7 +651,8 @@ impl Transaction<'_> {
             };
             if f.name == e.key {
                 if let Some(domain) = self.domain(e)
-                    && !paydirt::has_domain(&value::bytes(&v)?, domain)
+                    && (!paydirt::has_domain(&value::bytes(&v)?, domain)
+                        || crate::domain::names_no_row(&value::bytes(&v)?))
                 {
                     crate::domain::Domains::from_policies(self.policies)?
                         .check_id(&value::bytes(&v)?, domain)?;
@@ -714,6 +686,17 @@ impl Transaction<'_> {
             let force = req[format!("{}Force", f.json)].as_bool().unwrap_or(false);
             if force == req.get(&f.json).is_some() {
                 return Err(Fault::invalid("provide one version or force"));
+            }
+        }
+        // An edge whose reference could name no row is refused before the row
+        // is looked for too, as the gate's read of the edge refuses it first:
+        // whatever row the request names, it is answered for this.
+        for f in e.fields.iter().filter(|f| {
+            !f.target.is_empty() && f.is_column() && !f.immutable && !f.erased && f.name != e.key
+        }) {
+            if let Some(v) = req.get(&f.json).filter(|v| !v.is_null()) {
+                let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
+                self.check_reference(target, v, "")?;
             }
         }
         // Read under the row's lock: `FOR UPDATE` on PostgreSQL, and on SQLite
@@ -891,6 +874,7 @@ impl Transaction<'_> {
                 Ok(Value::Null)
             }
             "$resource_visible" => self.visible_resource(e, req),
+            "$relation_names" => self.relation_names(req),
             "$search_narrowing" => self.search_narrowing(e),
             "$expire_past" => self.expire_history(req),
             "$begin_event" => self.begin_event(e, req),
@@ -943,6 +927,89 @@ impl Transaction<'_> {
         }
     }
 }
+pub(crate) fn key_parts<'a>(e: &'a Entity, key: &'a Value) -> Result<Vec<(&'a Field, &'a Value)>> {
+    let o = key
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .ok_or_else(|| Fault::invalid("expected exactly one row reference"))?;
+    let (name, v) = o.iter().next().unwrap();
+    if let Some(f) = e
+        .fields
+        .iter()
+        .find(|f| f.json == *name && (f.name == e.key || f.unique))
+    {
+        return Ok(vec![(f, v)]);
+    }
+    let idx = e
+        .indexes
+        .iter()
+        .find(|i| {
+            i.unique
+                && !i.hidden
+                && (i.name == *name || heck::AsLowerCamelCase(&i.name).to_string() == *name)
+        })
+        .ok_or_else(|| Fault::invalid("unknown reference key"))?;
+    let mut fields = Vec::new();
+    for n in &idx.fields {
+        let f = e.field(n).map_err(Fault::invalid)?;
+        let part = if idx.fields.len() == 1 {
+            v
+        } else {
+            v.get(&f.json)
+                .ok_or_else(|| Fault::invalid("incomplete composite key"))?
+        };
+        fields.push((f, part))
+    }
+    Ok(fields)
+}
+/// Refuses, before any scope is asked or any row is read, a reference that
+/// could name no row whatever the database holds: no key, a key `e` does
+/// not have, or a value that is not one, at the reference itself or at
+/// any row its name goes through. The refusal is InvalidArgument at the
+/// field path of the value, `at` being where the reference is in the
+/// request.
+pub(crate) fn check_reference(
+    model: &paydirt_model::Model,
+    e: &Entity,
+    key: &Value,
+    at: &str,
+) -> Result<()> {
+    let join = |a: &str, b: &str| {
+        if a.is_empty() {
+            b.to_owned()
+        } else {
+            format!("{a}.{b}")
+        }
+    };
+    let parts = key_parts(e, key).map_err(|f| Fault::field(at, &f.message))?;
+    // key_parts has found the one key the reference is by.
+    let name = key.as_object().and_then(|o| o.keys().next()).unwrap();
+    let base = join(at, name);
+    for (f, v) in parts {
+        let path = if *name == f.json {
+            base.clone()
+        } else {
+            join(&base, &f.json)
+        };
+        let checked = if is_alias(f) {
+            v.as_str()
+                .ok_or_else(|| Fault::invalid("expected alias"))
+                .and_then(crate::naming::parse)
+                .map(drop)
+        } else if !f.target.is_empty() {
+            let target = model.entity(&f.target).map_err(Fault::invalid)?;
+            check_reference(model, target, v, &path)
+        } else {
+            value::bind(f, v).map(drop)
+        };
+        checked.map_err(|err| match err.field {
+            Some(_) => err,
+            None => Fault::field(&path, &err.message),
+        })?;
+    }
+    Ok(())
+}
+
 impl Bind {
     fn as_text(&self) -> Option<&str> {
         if let Self::Text(v) = self {
