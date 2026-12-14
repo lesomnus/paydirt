@@ -52,9 +52,10 @@ copyfile(repo / "tests/fleet/spicedb.zed", app / "tests/spicedb.zed")
 # The SpiceDB adapter, which the spicedb and coverage cases install as an app does.
 cargo = app / "Cargo.toml"
 source = cargo.read_text()
-needle = 'features=["postgres","sqlite","workers","relations"]'
-assert source.count(needle) == 1
-cargo.write_text(source.replace(needle, 'features=["postgres","sqlite","workers","relations","relations-spicedb"]'))
+needle = re.compile(r'(features=\["postgres","sqlite","workers","relations"[^\]]*)\]')
+source, n = needle.subn(r'\1,"relations-spicedb"]', source)
+assert n == 1
+cargo.write_text(source)
 copyfile(repo / "tests/fleet/opensearch.rs", app / "tests/opensearch.rs")
 copyfile(repo / "tests/fleet/robot.rs", app / "src/robot.rs")
 lib = app / "src/lib.rs"
