@@ -185,7 +185,7 @@ meter_test.go	306	TestTheAppReadsItsMetersOnASchedule	verified	unit	runtime/test
 move_test.go	22	TestMove	verified	connect/sqlite+postgres;drpc/opfs	web/generated-move.js#L21	-	
 move_test.go	104	TestMoveIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 named_test.go	104	TestANameThroughARowTheCallerCannotSeeIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L113	-	
-named_test.go	205	TestAFilterOrAWatchByANameThroughAnotherTenantIsANameOfNoRow	verified	connect/sqlite	tests/fleet/contract.rs#L241	-	TokenScope is not ported: Paydirt has no token scope (scope_test.go:62)
+named_test.go	205	TestAFilterOrAWatchByANameThroughAnotherTenantIsANameOfNoRow	verified	connect/sqlite	tests/fleet/contract.rs#L241	-	TokenScope, one of the RPCs payday's case asks, is not asked here: it reads the robot it is given through the same held read as Seal, which is (tests/fleet/robot.rs#L234); a token's scope itself is scope_test.go:62
 named_test.go	259	TestAWalledSinkWithNoGateAnswersANameThroughAnotherTenantAsNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L271	-	the store is the walled sink, and the served stack calls the same store, so the gate half is the same answer
 named_test.go	315	TestAStepThatNamesNothingIsRefusedAsTheServerRefusesIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L338	-	the code and the field path, before a scope is asked; the Go server's words are not ported
 named_test.go	377	TestTheGateAsksTheRelationsNothingAboutAStep	verified	connect/sqlite	tests/fleet/relation.rs#L5444	-	the no-gate side is the same RPC made in a transaction of its own; the step's Get is held off for the alike names as well as the hidden ones
