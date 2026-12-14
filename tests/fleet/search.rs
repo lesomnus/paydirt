@@ -1862,3 +1862,40 @@ async fn an_index_made_again_shows_nothing_unreadable() {
     }
     k.engine.honest();
 }
+
+/// payday's TestSearchAsARepresentedCaller, its represented half, on both
+/// paths: a call made by a device on behalf of a person, and not by a
+/// delegation, is searched as that call's List reads -- what both parties
+/// see. The device of the person's own tenant lists and finds the person's
+/// robot; a device of another tenant lists and finds nothing, whether the
+/// credential names both parties or the device names the person by a
+/// presence its verifier lets in.
+#[tokio::test]
+async fn search_as_a_represented_caller_finds_what_both_parties_see() {
+    let k = kept();
+    let other = k.other();
+    k.robot("rp-mine", "");
+    k.robot_in(other, "rp-theirs", "");
+    k.drain().await;
+    let (device, person) = (paydirt_test::id(2, 304), paydirt_test::id(2, 303));
+    let pair = |caller_tenant: [u8; 16]| {
+        json!({"pair":{"tenant":hex::encode(k.tenant),"actor":hex::encode(person),"caller":hex::encode(device),"caller_tenant":hex::encode(caller_tenant)}})
+    };
+    fn asked(reference: &str, _: &str) -> Option<(bool, Option<Vec<String>>)> {
+        (reference == "asked").then_some((false, None))
+    }
+    for engine in [false, true] {
+        let fresh = || engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
+        for (who, s, want) in [
+            ("the device of the person's tenant", k.serve_as(k.database_of(k.store(), fresh(), pair(k.tenant)), &[("authorization", "Bearer pair")]), vec!["rp-mine"]),
+            ("a device of another tenant", k.serve_as(k.database_of(k.store(), fresh(), pair(other)), &[("authorization", "Bearer pair")]), vec![]),
+            ("a device of another tenant, by a presence", k.serve_as(represented(&k, engine, asked), &presence("asked")), vec![]),
+        ] {
+            let listed = s.robots.list(serde_json::from_value(json!({})).unwrap()).await.unwrap().into_owned();
+            let listed: Vec<_> = listed.items.iter().map(|r| r.alias.clone()).collect();
+            assert_eq!(listed, want, "{engine} {who}: what the List answers");
+            let res = search(&s, json!({"query":"rp","types":["app.Robot"]})).await.unwrap();
+            assert_eq!(names(&res), want, "{engine} {who}: what the search finds");
+        }
+    }
+}

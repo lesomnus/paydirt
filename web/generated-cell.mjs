@@ -3,6 +3,7 @@ import {accessCases} from "./generated-access.mjs";
 import {reasonCases} from "./generated-reason.mjs";
 import {resourceCases} from "./generated-resource.js";
 import {searchCases,searchTable} from "./generated-search.mjs";
+import {representedCases} from "./generated-represented.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawn,execFileSync } from "node:child_process";
@@ -58,6 +59,8 @@ try {
     principals[searcher.token]=searcher.id.toString("hex");
     const actor=Buffer.from(primary.id);actor[9]=2;
     principals.represented={tenant:primary.id.toString("hex"),actor:actor.toString("hex"),caller:actor.toString("hex"),caller_tenant:primary.id.toString("hex")};
+    // The same person, represented by a caller of the other tenant: what both see is no tenant.
+    principals["represented-away"]={tenant:primary.id.toString("hex"),actor:actor.toString("hex"),caller:actor.toString("hex"),caller_tenant:other.id.toString("hex")};
     const allowedSet=Buffer.from(primary.id);allowedSet[9]=10;
     principals.both={tenant:primary.id.toString("hex"),tenants:clients.map(p=>p.id.toString("hex"))};
     principals.grouped={tenant:primary.id.toString("hex"),sets:[allowedSet.toString("hex")],methods:["/app.*/*"]};
@@ -152,6 +155,7 @@ try {
         report.past=await pastScenario({robot:typed,cell,event:owned("Event"),fact:owned("Fact")},primary.id,own);
         if(reference){assert.deepEqual(report,reference);console.log(engine,"matches the Go reference for List and Watch",report);}
         await exerciseMove(robots,cell,own,foreign,opts("represented"),opts("reader"),primary.id,other.id);
+        await representedCases({registry,robots:typed,resources,own,home:opts("represented"),away:opts("represented-away"),tenant:primary.id});
         await exerciseTenancy(services,createConnectTransport({baseUrl,useBinaryFormat:true}),primary,other,allowedSet);
         await operatorScenario(app,process.env.CELL_PROJECT,{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},primary);
         await contractCases({app,workspace:process.env.CELL_PROJECT,env:{...env,PAYDIRT_URL:baseUrl,PAYDIRT_TOKEN:primary.token},baseUrl,robots:typed,holders:holder,own,primary});
