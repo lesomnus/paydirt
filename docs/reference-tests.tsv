@@ -384,7 +384,7 @@ relation_read_test.go	1745	TestAnRPCOfTheAppsReadsAsTheGetItReadsThrough	verifie
 relation_read_test.go	1791	TestAGuardThatAllowsEverythingAnswersAsNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1397	-	
 relation_read_test.go	1934	TestAnEdgeThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1533	-	held as answers, the call the store is handed and what the engine is asked; statement shapes and the sink-alone and recorder stacks are Go's
 relation_read_test.go	2247	TestAReferenceThatNamesNothingIsRefusedAsWithNoGuard	verified	connect/sqlite	tests/fleet/relation.rs#L1741	-	statements are held as the call the store is handed; the sink-alone and recorder stacks are Go's
-relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	tracked	connect/sqlite	tests/fleet/relation.rs#L1910	133	held as with no Guard; a call the store refuses fails the request transaction here, where payday's goes on
+relation_read_test.go	2329	TestAReferenceThatNamesNothingLeavesATransactionUsable	tracked	connect/sqlite	tests/fleet/relation.rs#L1910	133	held as with no Guard; a call the store refuses fails the request transaction here, where payday's goes on; decided with #133's last part
 relation_read_test.go	2432	TestAWriteWhoseEdgeNamesNothingIsStillAskedOfTheEngine	verified	connect/sqlite	tests/fleet/relation.rs#L2009	-	held through the gate; the sink-alone answer has no counterpart
 relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	verified	connect/sqlite	tests/fleet/relation.rs#L2055	-	held through the gate; the sink-alone answer has no counterpart
 relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified	connect/sqlite	tests/fleet/relation.rs#L2072	-	

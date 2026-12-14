@@ -2764,3 +2764,169 @@ async fn a_guard_that_allows_everything_changes_nothing() {
     assert!(unused.take().is_empty());
     assert!(unused.take_listings().is_empty());
 }
+
+/// The verdicts of the decided calls of `ps`.
+fn verdicts(ps: &[Packet]) -> Vec<paydirt_store::relation::Verdict> {
+    ps.iter()
+        .filter_map(|p| match p {
+            Packet::Decided { verdict, .. } => Some(verdict.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A write the relations refuse of a row the caller may read -- a Patch, an
+/// Apply, an Erase -- and an Add or an AddMany they refuse, are
+/// PermissionDenied in a write's words, and nothing is written.
+#[tokio::test]
+async fn a_write_the_relations_refuse_is_refused_in_a_writes_words() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let d = Engine::new();
+    d.refuse_with(|_, v| !v.action.is_read());
+    let c = b.guarded(&d, Options::default());
+    let refused = |what: &str, a: Answer| {
+        assert_eq!(a.code(), "PermissionDenied", "{what}: {a:?}");
+        assert!(a.message().ends_with(paydirt_store::relation::REFUSED), "{what}: {a:?}");
+    };
+    refused("a Patch", ask!(c.robots, patch, json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":"written"})));
+    let entry = json!({"targets":{"selectors":[{"key":{"field":{"name":"keeper"}}}]},"assign":{"value":{"s":"written"}}});
+    refused("an Apply", ask!(c.robots, apply, json!({"ref":key(robot),"patch":{"delta":{"entries":[entry]}}})));
+    refused("an Erase", ask!(c.robots, erase, key(robot)));
+    refused("an Add", ask!(c.robots, add, json!({"tenant":key(b.tenant),"alias":"made"})));
+    refused("an AddMany", ask!(c.robots, add_many, json!({"items":[{"tenant":key(b.tenant),"alias":"made"}]})));
+    let stored = b.robot(robot);
+    assert_ne!(stored["keeper"], "written");
+    assert_eq!(ids(&b.under("app.Robot", "List", json!({}))), [robot], "a row was added or erased");
+}
+
+/// A call past the most items or filters a call may have is sent undecided,
+/// marked so, and refused by the store as with no Guard; nothing is asked.
+#[tokio::test]
+async fn a_call_past_its_most_is_refused_as_with_no_guard() {
+    let b = build();
+    let d = Engine::new();
+    let (c, none) = (b.guarded(&d, Options::default()), b.serve(None));
+    let items: Vec<Value> = (0..paydirt_store::MOST_ITEMS + 1)
+        .map(|i| json!({"tenant":key(b.tenant),"alias":format!("arm-{i}")}))
+        .collect();
+    let filters: Vec<Value> = (0..paydirt_store::MOST_FILTERS + 1).map(|_| json!({"ref":absent()})).collect();
+    for (what, verb, req) in [("an AddMany", "AddMany", json!({"items":items})), ("a List", "List", json!({"filters":filters}))] {
+        b.packets();
+        let got = robots(&c, verb, req.clone()).await;
+        assert_ne!(got.code(), "Ok", "{what}: answered past its most");
+        assert!(verdicts(&b.packets()).iter().all(|v| v.invalid), "{what}: not marked");
+        let want = robots(&none, verb, req).await;
+        assert_eq!(want.code(), "InvalidArgument", "{what}: {want:?}");
+        assert_eq!(got, want, "{what}");
+        assert!(d.take().is_empty() && d.take_listings().is_empty(), "{what}: asked");
+    }
+}
+
+/// A call sent to be refused by validation -- a reference in it names
+/// nothing -- is marked so; and a call so marked that the store does not
+/// refuse, and that reaches a row, fails rather than answers: a Get, a List,
+/// a Patch, an Add and an Erase.
+#[tokio::test]
+async fn a_call_marked_undecided_that_reaches_a_row_fails() {
+    let b = build();
+    let cell = b.cell("bay");
+    let robot = b.robot_in("arm", Some(cell));
+    let c = b.guarded(&Engine::new(), Options::default());
+    b.packets();
+    let a = ask!(c.robots, get, json!({"ref":{"slug":{"tenant":{},"alias":"arm"}}}));
+    assert_eq!(a.code(), "InvalidArgument", "{a:?}");
+    let vs = verdicts(&b.packets());
+    assert!(!vs.is_empty() && vs.iter().all(|v| v.invalid), "{vs:?}");
+
+    let frame: paydirt_store::Frame = serde_json::from_value(json!({"tenant":b.tenant.to_vec(),"actor":b.holder.to_vec(),"action":GET})).unwrap();
+    let marked = paydirt_store::relation::Verdict { invalid: true, ..Default::default() };
+    let mut store = b.store();
+    for (method, request) in [
+        ("Get", json!({"ref":key(robot)})),
+        ("List", json!({})),
+        ("Patch", json!({"ref":key(robot),"dateUpdatedForce":true,"keeper":"written"})),
+        ("Add", json!({"tenant":key(b.tenant),"alias":"made"})),
+        ("Erase", key(robot)),
+    ] {
+        let id = format!("marked-{method}");
+        store.handle(Packet::Begin { id: id.clone(), frame: frame.clone() }).unwrap();
+        let call = Call { entity: "app.Robot".into(), method: method.into(), request };
+        let e = store
+            .handle(Packet::Decided { id: id.clone(), call, reads: None, verdict: marked.clone() })
+            .expect_err(method);
+        assert_eq!((e.code.as_str(), e.message.as_str()), ("internal", paydirt_store::relation::UNDECIDED_ROW), "{method}");
+        let _ = store.handle(Packet::Finish { id, commit: false });
+    }
+    assert_ne!(b.robot(robot)["keeper"], "written");
+    assert_eq!(ids(&b.under("app.Robot", "List", json!({}))), [robot]);
+}
+
+/// A Watch's request carrying the mark the template sets once it asked a
+/// Watch's opening -- sent from outside, as raw JSON over Connect -- is still
+/// asked about when it is opened: the store is handed what the typed message
+/// holds, and the mark is no field of it.
+#[tokio::test]
+async fn a_watch_marked_opened_from_outside_is_still_asked_about() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let d = Engine::new();
+    d.refuse(&[refused]);
+    let db = b.database(b.store(), Some(guard(&d, Options::default())));
+    let json = json!({"filters":[{"ref":{"slug":{"tenant":key(b.tenant),"alias":"refused"}}}], paydirt_store::relation::OPENED: true}).to_string();
+    let mut body = vec![0u8];
+    body.extend((json.len() as u32).to_be_bytes());
+    body.extend(json.as_bytes());
+    let (_, first) = tokio::time::timeout(
+        Duration::from_secs(10),
+        paydirt_test::raw(
+            router(db, "relation".into()),
+            WATCH,
+            &[("content-type", "application/connect+json"), ("authorization", "Bearer member")],
+            body,
+        ),
+    )
+    .await
+    .expect("the watch said nothing");
+    let said = String::from_utf8_lossy(&first);
+    assert!(said.contains("permission_denied") && said.contains(UNREAD), "{said}");
+    assert!(d.take().iter().any(|q| q.by == GET), "the opening was not asked about");
+}
+
+/// A row's past is held to the row: its state at a time is read as its Get
+/// is. The calls of a past the relations hold no decision of -- an event
+/// begun, the statements of a row -- are refused for an entity the Guard
+/// decides, and go on for one it does not.
+#[tokio::test]
+async fn a_rows_past_is_held_to_the_row() {
+    let b = build();
+    let cell = b.cell("bay");
+    let refused = b.robot_in("refused", Some(cell));
+    let d = Engine::new();
+    d.refuse(&[refused]);
+    let db = b.database(
+        b.store(),
+        Some(guard(&d, Options { entities: vec!["app.Robot".into()], ..Default::default() })),
+    );
+    let (ctx, tx) = begun(&db).await;
+    let at = "2100-01-01T00:00:00Z";
+    unread(&within(&db, &ctx, "app.Robot", "$state", json!({"ref":key(refused),"at":at})).await);
+    assert!(d.take().iter().any(|q| q.by == GET), "the state was not asked as the Get");
+    for (method, request) in [
+        ("$begin_event", json!({"subject":STANDARD.encode(refused),"kind":"robot.move"})),
+        ("$statements", json!({"subject":STANDARD.encode(refused)})),
+    ] {
+        let a = within(&db, &ctx, "app.Robot", method, request.clone()).await;
+        assert_eq!(
+            (a.code(), a.message()),
+            ("Unimplemented", paydirt_store::relation::UNHELD),
+            "{method}"
+        );
+        let other = within(&db, &ctx, "app.Cell", method, json!({"subject":STANDARD.encode(cell)})).await;
+        assert_ne!(other.message(), paydirt_store::relation::UNHELD, "{method} of a Cell");
+    }
+    assert!(d.take().is_empty(), "a call held to no decision was asked about");
+    drop(tx.finish(false).await);
+}

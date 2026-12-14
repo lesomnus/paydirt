@@ -1285,6 +1285,8 @@ impl Database {
         let mut snapshot = request.clone();
         if watching.is_some() && self.relations.is_some() {
             // Its rows were asked about when it was opened, as its Get asks.
+            // A caller cannot set this: `request` is serialized from the
+            // RPC's typed message, which has no field of this name.
             snapshot[paydirt_store::relation::OPENED] = serde_json::Value::Bool(true);
         }
         let start = self.read(&ctx, entity, "$watch_start", &snapshot).await?;
