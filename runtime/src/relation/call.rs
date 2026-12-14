@@ -256,7 +256,18 @@ impl Guard {
                 After::Nothing
             }
             "Apply" => {
-                let (moved, cleared) = crate::apply::moves(model, e, &call.request["patch"])?;
+                let (mut moved, mut cleared) =
+                    crate::apply::moves(model, e, &call.request["patch"])?;
+                // In the order of the entity's edges, as a Patch's are.
+                let order = |f: &str| {
+                    let edges = self.0.names.edges(&e.name);
+                    edges
+                        .iter()
+                        .position(|v| v.field == f)
+                        .unwrap_or(edges.len())
+                };
+                moved.sort_by_key(|(f, _)| order(f));
+                cleared.sort_by_key(|f| order(f));
                 let mut edges = Vec::new();
                 for (field, key) in moved {
                     let Some(edge) = self
