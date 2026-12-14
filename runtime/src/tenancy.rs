@@ -363,7 +363,11 @@ impl Transaction<'_> {
 /// The path from a row of `entity` an Add puts up to its tenant, along which
 /// [Packet::AssetTenant](crate::Packet::AssetTenant) reads the tenant a file it
 /// sets is claimed for: its first hop is the row it reads first.
-fn asset_path(model: &paydirt_model::Model, policies: &crate::Policies, entity: &str) -> Result<String> {
+fn asset_path(
+    model: &paydirt_model::Model,
+    policies: &crate::Policies,
+    entity: &str,
+) -> Result<String> {
     let e = model.entity(entity).map_err(Fault::invalid)?;
     let p = &policies
         .get(entity)

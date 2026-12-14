@@ -661,14 +661,34 @@ fn a_packet_is_sent_only_as_the_guard_decides_it() {
     };
     let refused = |p: Packet| {
         let e = sendable(&p).expect_err(p.kind());
-        assert_eq!((e.code.as_str(), e.message.as_str()), ("internal", NOT_SENT));
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            ("internal", NOT_SENT)
+        );
     };
-    for m in ["Get", "Add", "$check_add", "$entitlement", "$resource_visible"] {
-        refused(Packet::Call { id: "t".into(), call: call(m) });
-        refused(Packet::AccountCall { id: "t".into(), call: call(m), reads: Default::default() });
+    for m in [
+        "Get",
+        "Add",
+        "$check_add",
+        "$entitlement",
+        "$resource_visible",
+    ] {
+        refused(Packet::Call {
+            id: "t".into(),
+            call: call(m),
+        });
+        refused(Packet::AccountCall {
+            id: "t".into(),
+            call: call(m),
+            reads: Default::default(),
+        });
     }
     for m in GUARDS_OWN_READS {
-        sendable(&Packet::Call { id: "t".into(), call: call(m) }).unwrap();
+        sendable(&Packet::Call {
+            id: "t".into(),
+            call: call(m),
+        })
+        .unwrap();
     }
     let asset = |verdict| Packet::AssetTenant {
         frame: frame(),
@@ -697,6 +717,13 @@ fn a_packet_is_sent_only_as_the_guard_decides_it() {
         verdict: Verdict::default(),
     })
     .unwrap();
-    sendable(&Packet::Begin { id: "t".into(), frame: frame() }).unwrap();
-    sendable(&Packet::TenantByAlias { alias: "acme".into() }).unwrap();
+    sendable(&Packet::Begin {
+        id: "t".into(),
+        frame: frame(),
+    })
+    .unwrap();
+    sendable(&Packet::TenantByAlias {
+        alias: "acme".into(),
+    })
+    .unwrap();
 }
