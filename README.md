@@ -61,7 +61,7 @@ The server reads its start values from `env`, by the names in `paydirt::environm
 
 | Variable | Meaning |
 | --- | --- |
-| `PAYDIRT_PRINCIPALS` | Bearer tokens to principals, as for the native server. Each caller's tenant row is created if missing. |
+| `PAYDIRT_PRINCIPALS` | Bearer tokens to principals, as for the native server. Each caller's tenant row is created if missing. A principal or an account may carry `scope`, the app's own word about the token: it reaches the app's handlers and scope rules on the frame (`Frame::token_scope`), as a scope `Introspect` answers does, and nothing generated reads it. |
 | `PAYDIRT_ACCOUNT_HEADER` | The account membership header, as for the native server. |
 | `PAYDIRT_SERVICE_NAME` | The public service Setting. Defaults to the crate name, as `service_name` in app.json does. |
 | `PAYDIRT_ALLOW_GENERAL_WRITES` | `true` serves general Patch and Apply, as `allow_general_writes` in app.json does. |

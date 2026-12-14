@@ -19,6 +19,7 @@ fn evidence(expires: Option<chrono::DateTime<Utc>>) -> String {
         actions: None,
         tenants: None,
         sets: None,
+        scope: String::new(),
     })
     .unwrap()
 }

@@ -229,6 +229,25 @@ impl<N: RobotService> RobotServiceLayer<N> for Fleet {
             ..Default::default()
         })
     }
+    /// The scope of the token the call came with, as the frame carries it,
+    /// once the robot named is read through the wall.
+    async fn token_scope(
+        &self,
+        _: &N,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, RobotRef>,
+    ) -> ServiceResult<RobotTokenScope> {
+        held(&self.0, &ctx, request.to_owned_message()).await?;
+        let scope = ctx
+            .extensions()
+            .get::<paydirt_store::Frame>()
+            .map(|f| f.token_scope.clone())
+            .unwrap_or_default();
+        Response::ok(RobotTokenScope {
+            scope: Some(scope),
+            ..Default::default()
+        })
+    }
     async fn survey(
         &self,
         _: &N,
