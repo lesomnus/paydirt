@@ -240,6 +240,11 @@ impl Plan<'_> {
                     } else if op == "assign" {
                         self.mutable(e, f, tx)?;
                         self.patch[&f.json] = json!({&key.json:typed(key,&entry[op]["value"])?});
+                        // The last operation of an edge is what is written.
+                        self.patch
+                            .as_object_mut()
+                            .unwrap()
+                            .remove(&format!("{}Null", f.json));
                     } else {
                         return Err(Fault::unsupported("unsupported edge key operation"));
                     }
@@ -580,6 +585,9 @@ fn moved(
                 let target = model.entity(&f.target).map_err(Fault::invalid)?;
                 let key = target.key().map_err(Fault::invalid)?;
                 if field(target, &selector["key"]["field"])?.map(|f| f.number) == Some(key.number) {
+                    // The last operation of an edge is what is written.
+                    out.1.retain(|v| *v != f.name);
+                    out.0.retain(|(v, _)| *v != f.name);
                     out.0
                         .push((f.name.clone(), typed(key, &entry[op]["value"]).ok()));
                 }
@@ -602,6 +610,8 @@ fn moved(
                 }
             }
             "remove" if !f.target.is_empty() && f.collection.is_empty() => {
+                out.0.retain(|(v, _)| *v != f.name);
+                out.1.retain(|v| *v != f.name);
                 out.1.push(f.name.clone())
             }
             _ => {}
