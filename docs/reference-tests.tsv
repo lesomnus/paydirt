@@ -401,7 +401,7 @@ relation_resource_test.go	419	TestOneWriteSeenByManySubscribersStarvesNothing	ve
 relation_resource_test.go	497	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4206	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
 relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4231	-	
 relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3956	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
-relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	a stream to a caller with no credential needs a public read of a decided entity, which no fleet app serves yet
+relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	verified	connect/sqlite	tests/fleet/nobody.rs#L363	-	
 relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4274	-	
 relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3081	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
 relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3200	-	nothing recorded is held as no write reaching the store

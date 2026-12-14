@@ -427,7 +427,7 @@ impl Guard {
             return Ok(allowed);
         }
         let result = async {
-            let Some(frame) = frame else {
+            let Some(frame) = somebody(frame) else {
                 return Err(Fault::unauthenticated(
                     "relation check requires an authenticated frame",
                 ));
@@ -498,7 +498,7 @@ impl Guard {
             )));
         }
         let result = async {
-            let Some(frame) = frame else {
+            let Some(frame) = somebody(frame) else {
                 return Err(Fault::unauthenticated(
                     "relation check requires an authenticated frame",
                 ));
@@ -580,6 +580,14 @@ impl Guard {
         ));
         Fault::denied(REFUSED)
     }
+}
+
+/// The frame the engine may be asked about: a caller's. Relations are of
+/// somebody, so nobody's frame -- a caller with no credential, served a public
+/// read -- is none: what the relations decide is `Unauthenticated` to it, as
+/// to a call with no frame, and the engine is not asked.
+fn somebody(frame: Option<&Frame>) -> Option<&Frame> {
+    frame.filter(|f| !f.is_nobody())
 }
 
 fn n_of(at: &[usize]) -> String {
