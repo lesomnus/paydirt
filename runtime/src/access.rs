@@ -1,6 +1,6 @@
 //! Access subjects are discovered from declared message types. Application-owned Any values are opaque.
 use crate::{Fault, Frame, Result, Scope, Transaction, audit_content::Recorder, value};
-use buffa_reflect::Kind;
+use buffa_reflect::{DynamicMessage, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,6 +53,17 @@ impl Recorder {
         let msg = self.message(ty, Value::Object(fields))?;
         Ok(msg.fields().next().is_some())
     }
+    /// A row an `Any` carries as its bytes (`{"@type", "value"}`, as a
+    /// message encodes it whose type its encoder was not told of), read as
+    /// the row's own fields; none where it carries them already.
+    fn unpacked(&self, name: &str, v: &Value) -> Option<Value> {
+        if v.as_object().is_none_or(|o| o.len() != 2) {
+            return None;
+        }
+        let bytes = value::bytes(v.get("value")?).ok()?;
+        let desc = self.pool.get_message_by_name(name)?;
+        serde_json::to_value(DynamicMessage::decode(desc, bytes.as_slice()).ok()?).ok()
+    }
     pub(crate) fn subjects(
         &self,
         policies: &crate::Policies,
@@ -98,11 +109,15 @@ impl Recorder {
             };
             let Kind::Message(m) = f.kind() else { continue };
             let mut each = |v: &Value, ty2: &str| -> Result<()> {
+                // The rows a resource event or a search hit carries, packed:
+                // each is read of whose data it carries as the row itself.
                 if unpack
-                    && ty == "payday.WatchEvent"
-                    && matches!(f.name(), "value" | "previous")
+                    && (ty == "payday.WatchEvent" && matches!(f.name(), "value" | "previous")
+                        || ty == "payday.SearchHit" && f.name() == "value")
                     && let Some(name) = v["@type"].as_str().and_then(|v| v.rsplit('/').next())
                 {
+                    let packed = self.unpacked(name, v);
+                    let v = packed.as_ref().unwrap_or(v);
                     self.subjects(policies, name, v, refs, tenant, groups, false, depth + 1)
                 } else {
                     self.subjects(policies, ty2, v, refs, tenant, groups, unpack, depth + 1)

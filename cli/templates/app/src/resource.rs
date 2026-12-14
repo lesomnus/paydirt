@@ -221,8 +221,26 @@ impl ResourceService for Resources {
                 "search: this app declares no search, so this server serves none",
             ));
         };
-        let ctx = Database::presence_request(ctx, || req.to_owned_message())?;
+        let mut ctx = Database::presence_request(ctx, || req.to_owned_message())?;
         let req = req.to_owned_message();
+        // The access record keeps what was asked but what was typed, which
+        // is kept nowhere (payday's search guide, §11).
+        let attempt = crate::transport::access::Attempt::start(
+            &mut ctx,
+            "payday.SearchRequest",
+            "payday.SearchResponse",
+            SEARCH,
+            false,
+            || {
+                let kept = SearchRequest {
+                    query: String::new(),
+                    ..req.clone()
+                };
+                serde_json::to_value(&kept)
+                    .map_err(|_| ConnectError::invalid_argument("invalid access request"))
+            },
+        )?;
+        let answer: ServiceResult<SearchResponse> = async {
         // What was asked is said wrong before anything is said about who asked it.
         let q = Asked::parse(&x.names, &req)?;
         // One for each type it searches: every type when it names none, and a
@@ -232,7 +250,8 @@ impl ResourceService for Resources {
         } else {
             x.names.len()
         };
-        self.db
+        let searching = self
+            .db
             .authorize_cost(
                 ctx.clone(),
                 "payday.Resource",
@@ -243,6 +262,19 @@ impl ResourceService for Resources {
                 cost.max(1),
             )
             .await?;
+        // Each type's List is decided under what the verifier said of Search,
+        // which it is asked once.
+        if let Some(asked) = searching
+            .extensions()
+            .get::<crate::transport::presence::Asked>()
+            .cloned()
+        {
+            ctx.extensions_mut().insert(asked);
+        }
+        // The search is recorded once, as Search: its reads of each type are
+        // not records of their own.
+        ctx.extensions_mut()
+            .remove::<crate::transport::access::Attempt>();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(s) = self.db.searched() {
             return self.engine(ctx, x, &q, s).await;
@@ -255,6 +287,17 @@ impl ResourceService for Resources {
             l.search(x, read, k, &q).await?;
         }
         Response::ok(l.answer(Vec::new(), q.limit, false))
+        }
+        .await;
+        match answer {
+            Ok(response) => {
+                attempt
+                    .output::<SearchResponse, _>(&self.db, &response.body)
+                    .await?;
+                Ok(response)
+            }
+            Err(e) => Err(attempt.failed(&self.db, e).await),
+        }
     }
 }
 

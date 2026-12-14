@@ -73,6 +73,7 @@ impl Providers {
         }
         narrow(&mut p.frame.tenants, &e.tenants);
         narrow(&mut p.frame.sets, &e.sets);
+        p.frame.token_scope = e.scope.clone();
         Ok(p)
     }
 }

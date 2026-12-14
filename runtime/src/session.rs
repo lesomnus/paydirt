@@ -34,6 +34,12 @@ pub struct Frame {
     pub caller_tenant: Option<Vec<u8>>,
     #[serde(default)]
     pub presence: Option<String>,
+    /// The app's own word about the token the call was made with
+    /// (`TokenIntrospectResponse.scope`, payday's `Frame.TokenScope`): carried
+    /// to the app's handlers and scope rules, and read by nothing here. Empty
+    /// is a token that carries none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token_scope: String,
     #[serde(default)]
     pub trace: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +76,7 @@ impl Frame {
             caller: None,
             caller_tenant: None,
             presence: None,
+            token_scope: String::new(),
             trace: Vec::new(),
             address,
             counterpart: None,

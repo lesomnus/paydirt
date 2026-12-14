@@ -66,6 +66,7 @@ async fn publication_is_confirmed_before_deletion() {
             caller: None,
             caller_tenant: None,
             presence: None,
+            token_scope: String::new(),
             trace: vec![0; 16],
             action: "/app.CellService/Add".into(),
             delegated: false,

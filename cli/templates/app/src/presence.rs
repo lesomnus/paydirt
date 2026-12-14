@@ -52,6 +52,7 @@ impl Lease {
         Ok(())
     }
 }
+#[derive(Clone)]
 pub struct Person {
     pub frame: Frame,
     pub name: Option<String>,
@@ -82,6 +83,12 @@ pub(super) struct Bound {
 }
 #[derive(Clone)]
 struct Request(Value);
+/// What the verifier said of the call, asked once: a search's read of each
+/// type's List and a stream's of each row are decided under the call it was
+/// asked about, and held to what it said then (payday's gate asks once, of
+/// the method dispatched).
+#[derive(Clone)]
+pub struct Asked(Person);
 fn header<'a>(ctx: &'a RequestContext, key: &str) -> Result<Option<&'a str>, ConnectError> {
     let mut all = ctx.headers().get_all(key).iter();
     let value = all
@@ -133,7 +140,7 @@ impl Database {
                 at: e.authenticated_at,
             };
         }
-        let presence = header(ctx, "payday-presence")?;
+        let presence = header(ctx, "payday-presence")?.map(str::to_owned);
         let subject = header(ctx, "payday-subject")?;
         let recorded = header(ctx, "payday-recorded")?
             .map(|t| t.parse::<DateTime<Utc>>().map_err(|_| denied()))
@@ -184,16 +191,23 @@ impl Database {
                 .as_deref()
                 .is_some_and(|n| policy.pin().1.allows(n, method))
         });
-        let who = self.presence.as_ref().ok_or_else(denied)?(Claim {
-            caller: &device.frame,
-            authentication: &auth,
-            reference: presence.ok_or_else(denied)?,
-            subject,
-            method,
-            request: ctx.extensions().get::<Request>().map(|v| &v.0),
-            recorded,
-        })
-        .map_err(|e| if refused { denied() } else { e })?;
+        let who = match ctx.extensions().get::<Asked>() {
+            Some(Asked(who)) => who.clone(),
+            None => {
+                let who = self.presence.as_ref().ok_or_else(denied)?(Claim {
+                    caller: &device.frame,
+                    authentication: &auth,
+                    reference: presence.as_deref().ok_or_else(denied)?,
+                    subject,
+                    method,
+                    request: ctx.extensions().get::<Request>().map(|v| &v.0),
+                    recorded,
+                })
+                .map_err(|e| if refused { denied() } else { e })?;
+                ctx.extensions_mut().insert(Asked(who.clone()));
+                who
+            }
+        };
         if refused && !who.delegated {
             return Err(denied());
         }
@@ -259,7 +273,7 @@ impl Database {
                 )
             }
         }
-        frame.presence = presence.map(str::to_owned);
+        frame.presence = presence;
         frame.delegated = who.delegated;
         frame.caller = device.frame.actor;
         frame.caller_row = device.frame.row;
