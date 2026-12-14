@@ -47,6 +47,12 @@ pub struct Evidence {
     pub actions: Option<Vec<String>>,
     pub tenants: Option<Vec<Vec<u8>>>,
     pub sets: Option<Vec<Vec<u8>>>,
+    /// The app's own word about the token (`TokenIntrospectResponse.scope`),
+    /// answered back as the identity store was given it: carried to the
+    /// app's handlers, and read by nothing here. Empty for a token that
+    /// carries none, and for an OIDC token, whose `scope` is the provider's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
 }
 impl Evidence {
     fn new(binding: String, method: &str) -> Self {
@@ -58,6 +64,7 @@ impl Evidence {
             actions: None,
             tenants: None,
             sets: None,
+            scope: String::new(),
         }
     }
     pub fn live(&self) -> Result<()> {
@@ -393,6 +400,10 @@ impl Verifier {
                         .map_err(|_| unavailable())
                 })
                 .transpose()
+        };
+        e.scope = match c.get("scope") {
+            None | Some(Value::Null) => String::new(),
+            Some(v) => v.as_str().ok_or_else(unavailable)?.to_owned(),
         };
         e.authenticated_at = stamp("dateAuthenticated")?;
         e.expires = stamp("dateExpired")?;

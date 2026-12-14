@@ -62,6 +62,10 @@ enum Credential {
     Account {
         #[serde(default)]
         topics: paydirt_store::TopicGrants,
+        /// The app's own word about this token, handed to its handlers on
+        /// the frame ([Frame::token_scope]); nothing generated reads it.
+        #[serde(default)]
+        scope: String,
         account: String,
         tenant: Option<String>,
         methods: Option<Vec<String>>,
@@ -69,6 +73,9 @@ enum Credential {
     Principal {
         #[serde(default)]
         topics: paydirt_store::TopicGrants,
+        /// As an account's: the app's own word about this token.
+        #[serde(default)]
+        scope: String,
         tenant: String,
         name: Option<String>,
         actor: Option<String>,
@@ -109,6 +116,12 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                     topics.clone()
                 }
             };
+            let token_scope = match &c {
+                Credential::Tenant(_) => String::new(),
+                Credential::Principal { scope, .. } | Credential::Account { scope, .. } => {
+                    scope.clone()
+                }
+            };
             let (tenant, actor, caller, caller_tenant, methods, tenants, sets, account, name) =
                 match c {
                     Credential::Tenant(tenant) => {
@@ -116,6 +129,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                     }
                     Credential::Account {
                         topics: _,
+                        scope: _,
                         account,
                         tenant,
                         methods,
@@ -132,6 +146,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                     ),
                     Credential::Principal {
                         topics: _,
+                        scope: _,
                         name,
                         tenant,
                         actor,
@@ -201,6 +216,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                         caller: caller.as_deref().map(|v| id(v, 2)).transpose()?,
                         caller_tenant: caller_tenant.as_deref().map(|v| id(v, 1)).transpose()?,
                         presence: None,
+                        token_scope,
                         trace: Vec::new(),
                         action: String::new(),
                     },

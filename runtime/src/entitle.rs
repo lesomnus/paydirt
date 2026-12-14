@@ -192,6 +192,7 @@ pub(crate) fn deployment(tenant: Vec<u8>, action: &str) -> Frame {
         caller: None,
         caller_tenant: None,
         presence: None,
+        token_scope: String::new(),
         tenants: None,
         sets: None,
         trace: vec![],

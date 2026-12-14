@@ -75,7 +75,7 @@ const UNWALKED: &[(&str, &str)] = &[
     ("/app.RobotService/Joint", "this app's own (src/robot.rs): reads each robot sent through the wall"),
     ("/app.RobotService/Survey", "this app's own (src/robot.rs): reads the robot named through the wall"),
     ("/app.RobotService/Stamp", "this app's own (src/robot.rs): reads no row"),
-    ("/app.RobotService/TokenScope", "this app's own: reads no row"),
+    ("/app.RobotService/TokenScope", "this app's own (src/robot.rs): reads the robot named through the wall"),
     ("/app.RobotService/Reveal", "this app's own (src/robot.rs): answers a fixed row of the interceptors' test, reading none"),
     ("/app.RobotService/RevealStream", "this app's own (src/robot.rs): answers a fixed row of the interceptors' test, reading none"),
     ("/app.RobotService/Journal", "this app's own (src/pair.rs): writes the past of a subject named, in the call's transaction"),

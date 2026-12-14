@@ -43,6 +43,7 @@ fn exercise(url: &str) {
         tenants: None,
         caller_tenant: None,
         presence: None,
+        token_scope: String::new(),
         trace: vec![1; 16],
         action: "/app.RobotService/Move".into(),
         delegated: false,
