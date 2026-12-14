@@ -4978,3 +4978,159 @@ async fn every_resource_kind_is_asked_about() {
     }
     assert_ne!(shown, 0, "no image was sent, so this proved nothing");
 }
+
+/// The engine is asked before the call's transaction begins: while it holds
+/// one caller's question unanswered, another caller's call is answered, and
+/// the first is answered once the engine answers it.
+#[tokio::test]
+async fn a_question_the_engine_holds_holds_up_nobody_else() {
+    let b = build();
+    let held = b.robot_in("held", None);
+    let free = b.robot_in("free", None);
+    let d = Engine::new();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let r = release.clone();
+    d.before(move |q| {
+        let hold = q.items.iter().any(|v| v.object == held);
+        let r = r.clone();
+        Box::pin(async move {
+            if hold {
+                r.notified().await;
+            }
+            Ok(())
+        })
+    });
+    let db = b.database(
+        b.store(),
+        Some(guard(&d, Options { timeout: Duration::from_secs(60), ..Default::default() })),
+    );
+    let (first, second) = (b.serve_db(db.clone()), b.serve_db(db));
+    let waiting = tokio::spawn(async move { ask!(first.robots, get, json!({"ref":key(held)})) });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !d.queries().iter().any(|q| q.items.iter().any(|v| v.object == held)) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first caller was never asked about");
+    let other = tokio::time::timeout(Duration::from_secs(10), async {
+        ask!(second.robots, get, json!({"ref":key(free)}))
+    })
+    .await
+    .expect("a second caller waited on the engine's answer to the first");
+    assert_eq!(other.value()["alias"], "free");
+    release.notify_one();
+    let a = waiting.await.unwrap();
+    assert_eq!(a.value()["alias"], "held");
+}
+
+/// TestARowNamedByNameIsWrittenByItsKey: a name is resolved once, through
+/// the wall and the call's decision, and the request reaches the store by
+/// the key it resolved to. A name moved to another row while the engine is
+/// asked about the key it resolved to is not a write to a row nobody asked
+/// about.
+#[tokio::test]
+async fn a_row_named_by_name_is_written_by_its_key() {
+    let b = build();
+    let cell = b.cell("bay");
+    let asked = b.robot_in("named", Some(cell));
+    let other = b.robot_in("other", Some(cell));
+    let d = Engine::new();
+    let store = Mutex::new(b.store());
+    let tenant = b.tenant;
+    let moved = Arc::new(AtomicBool::new(false));
+    let m = moved.clone();
+    d.refuse_with(move |_, v| {
+        if v.object == asked && !m.swap(true, Ordering::SeqCst) {
+            let mut s = store.lock().unwrap();
+            for (id, alias) in [(asked, "was-named"), (other, "named")] {
+                s.call(
+                    &Scope::Tenant(tenant.to_vec()),
+                    Call {
+                        entity: "app.Robot".into(),
+                        method: "Patch".into(),
+                        request: json!({"ref":key(id),"alias":alias,"dateUpdatedForce":true}),
+                    },
+                )
+                .unwrap();
+            }
+        }
+        false
+    });
+    let c = b.guarded(&d, Options::default());
+    let got = ask!(
+        c.robots,
+        patch,
+        json!({"ref":slug(key(b.tenant), "named"),"dateUpdatedForce":true,"keeper":"patched"})
+    );
+    assert!(moved.load(Ordering::SeqCst));
+    assert_eq!(id_of(&got.value()["id"]), asked, "the write went to the row the name was moved to");
+    assert_eq!(b.robot(asked)["keeper"], "patched");
+    assert!(b.robot(other)["keeper"].as_str().unwrap_or_default().is_empty());
+}
+
+/// A name a call carries is read before the call's transaction, in a read
+/// of its own. A request whose caller goes away while that read is open
+/// leaves no transaction open: the read is rolled back before the store is
+/// handed on, and the next call is served.
+#[tokio::test]
+async fn a_request_dropped_while_its_names_are_read_leaves_nothing_open() {
+    let b = build();
+    let named = b.robot_in("named", None);
+    let armed = Arc::new(AtomicBool::new(false));
+    let held = Arc::new((Mutex::new(None::<String>), std::sync::Condvar::new()));
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let finished = Arc::new(Mutex::new(Vec::<(String, bool)>::new()));
+    let (a, h, r, f) = (armed.clone(), held.clone(), release.clone(), finished.clone());
+    let store = b
+        .fixture
+        .store(MODEL, POLICIES)
+        .unwrap()
+        .with_tap(Arc::new(move |p: &Packet| match p {
+            Packet::Call { id, .. } if a.swap(false, Ordering::SeqCst) => {
+                *h.0.lock().unwrap() = Some(id.clone());
+                h.1.notify_all();
+                let mut go = r.0.lock().unwrap();
+                while !*go {
+                    go = r.1.wait(go).unwrap();
+                }
+            }
+            Packet::Finish { id, commit } => f.lock().unwrap().push((id.clone(), *commit)),
+            _ => {}
+        }));
+    let d = Engine::new();
+    let c = b.serve_db(b.database(store, Some(guard(&d, Options::default()))));
+    armed.store(true, Ordering::SeqCst);
+    let robots = c.robots.clone();
+    let tenant = b.tenant;
+    let task = tokio::spawn(async move {
+        let req = json!({"ref":slug(key(tenant), "named"),"dateUpdatedForce":true,"keeper":"patched"});
+        let _ = robots.patch(serde_json::from_value(req).unwrap()).await;
+    });
+    let peek = tokio::task::spawn_blocking(move || {
+        let mut id = held.0.lock().unwrap();
+        while id.is_none() {
+            id = held.1.wait(id).unwrap();
+        }
+        id.clone().unwrap()
+    });
+    let peek = tokio::time::timeout(Duration::from_secs(10), peek)
+        .await
+        .expect("the name was never read")
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    *release.0.lock().unwrap() = true;
+    release.1.notify_all();
+    let next = tokio::time::timeout(Duration::from_secs(10), async {
+        ask!(c.robots, get, json!({"ref":key(named)}))
+    })
+    .await
+    .expect("the next call waited on the dropped one");
+    assert_eq!(next.value()["alias"], "named");
+    assert!(
+        finished.lock().unwrap().contains(&(peek, false)),
+        "the read of the dropped request was not rolled back"
+    );
+    assert!(b.robot(named)["keeper"].as_str().unwrap_or_default().is_empty());
+}

@@ -153,6 +153,26 @@ of a generated verb or of an RPC of the app's own carries one. A select names
 only the entity's fields and goes eight levels deep at most, the entity's own
 fields and seven edges below them; a deeper one is `InvalidArgument`.
 
+A method the public set names (`Layers::public_methods`) is served to a caller
+with no credential as nobody: `authorize` gives the call a frame marked as
+nobody's (`Frame::nobody`), in no tenant and naming no one, and the store serves
+it in the least scope there is (`Scope::Nobody`): the rows of a type in no
+tenant are read; a type behind the wall, and every write, are refused
+`Unauthenticated`. Which methods are public is the transport's to decide; a
+public RPC of the app's own that reads another type inside its call reads it as
+nobody. Nobody is counted against no rate-limit bucket and asked of no relation
+-- an entity the relations decide answers nobody `Unauthenticated` -- and the
+access record files nobody's reads under no actor. `ResourceService/Watch` and
+`Search` serve nobody where the set names them, each type only as far as the
+set names its `Get` or `List`. An app's own handler sees `Some(frame)` on such
+a call: where it means "somebody is signed in", it asks `Database::caller(&ctx)`,
+which is `None` for nobody, or `Frame::is_nobody`. An existing app copies
+`caller` and the nobody branch of `authorize_cost` from the current
+`src/transport.rs` template, and its uses of `Database::caller` there and in
+`src/resource.rs`, and the `watch` and search `narrowing` of the current
+`src/resource.rs`; without them a public method is answered as before, and a
+public entity read is refused for having no transaction.
+
 Computed read projections participate in the same server composition; they are
 not required merely because an entity has no SQL backend. The short-lived
 `entities: false` schema switch has been removed: remove it from the schema and

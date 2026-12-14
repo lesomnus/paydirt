@@ -47,6 +47,7 @@ fn exercise(url: &str) {
         trace: vec![1; 16],
         action: "/app.RobotService/Move".into(),
         delegated: false,
+        nobody: false,
     };
     let begin = || Packet::Begin {
         id: "owner".into(),
@@ -123,6 +124,39 @@ fn atomic_postgres() {
     if let Ok(url) = std::env::var("DATABASE_URL") {
         exercise(&url)
     }
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn nobody_is_said_not_read_off_the_frame() {
+    let mut db = Store::open(
+        ":memory:",
+        include_str!("../../generated/storage/model.json"),
+        include_str!("../../generated/storage/policies.json"),
+    )
+    .unwrap();
+    let nobody = Frame::nobody("/app.CellService/Get".into(), None);
+    let mut begin = |id: &str, frame: &Frame| {
+        db.handle(Packet::Begin {
+            id: id.into(),
+            frame: frame.clone(),
+        })
+        .map(|_| ())
+        .map_err(|e| e.code)
+    };
+    // In nobody's shape but not said to be nobody's: refused, not served.
+    let shaped = Frame {
+        nobody: false,
+        ..nobody.clone()
+    };
+    assert_eq!(begin("shaped", &shaped).unwrap_err(), "unauthenticated");
+    // Said to be nobody's but naming a tenant: refused as well.
+    let named = Frame {
+        tenant: paydirt::mint(1).to_vec(),
+        ..nobody.clone()
+    };
+    assert_eq!(begin("named", &named).unwrap_err(), "unauthenticated");
+    begin("nobody", &nobody).unwrap();
 }
 
 fn exercise_label_filters(url: &str) {

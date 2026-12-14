@@ -359,7 +359,7 @@ relation_read_test.go	304	TestARefusedGetIsPermissionDenied	verified	connect/sql
 relation_read_test.go	344	TestARefusedCarriedRowIsTheWallsReference	verified	connect/sqlite	tests/fleet/relation.rs#L377	-	
 relation_read_test.go	408	TestARefusedChildOfAListEdgeIsLeftOut	verified	unit	runtime/src/relation/tests.rs#L451	-	
 relation_read_test.go	449	TestARowNamedByKeyIsAskedAboutBeforeItIsRead	verified	connect/sqlite	tests/fleet/relation.rs#L435	-	nothing read is held as no call of the store; the Go scope's read count is not ported
-relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	tracked			133	the name is resolved in the call's transaction; resolving it before the engine is asked, outside, is #133's last part
+relation_read_test.go	529	TestARowNamedByNameIsWrittenByItsKey	verified	connect/sqlite	tests/fleet/relation.rs#L5033	-	
 relation_read_test.go	572	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	verified	connect/sqlite	tests/fleet/relation.rs#L527	-	
 relation_read_test.go	653	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L612	-	
 relation_read_test.go	690	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2152	-	
@@ -390,7 +390,7 @@ relation_read_test.go	2498	TestARequestWithTwoFaultsMayBeAnsweredForTheOther	ver
 relation_read_test.go	2534	TestARefusedItemOfAnAddManyIsNamedByItsIndex	verified	connect/sqlite	tests/fleet/relation.rs#L2085	-	
 relation_records_test.go	290	TestARefusedRobotsRecordsAreNotHiddenByTheRelations	verified	connect/sqlite	tests/fleet/relation.rs#L4792	-	the trail and the access record are read by an explicit grant, a policy or the credential's methods, and given one the relations hide nothing of them; a row's past is read through the app's own RPCs, which hold it to the row; an access row's result is the Connect code
 relation_records_test.go	392	TestTheRecordReadsAreAnAuditorsRole	verified	connect/sqlite	tests/fleet/relation.rs#L4828	-	a role names every method it grants, so the record reads are the auditor's by no other role naming their services, and refused in the policy's words
-relation_records_test.go	456	TestAHistoryIsAnsweredToWhoeverMayReadItsSubject	tracked	connect/sqlite	tests/fleet/relation.rs#L4900	133	a read of a row's past is held to the row's Get, so the handler without the Get is refused as well, where payday answers it the whole history; decided with #133's last part
+relation_records_test.go	456	TestAHistoryIsAnsweredToWhoeverMayReadItsSubject	verified	connect/sqlite	tests/fleet/relation.rs#L4900	-	a history read without the row's Get is refused as well: the Guard asks about the subject itself, as a read of it, where payday's past store is held by no relation and answers whoever asks
 relation_resource_test.go	154	TestAResourceWatchSendsNoEventOfARefusedObject	verified	connect/sqlite	tests/fleet/relation.rs#L3956	-	the app's stream records an update's previous image, so the allowed Robot's update is two Checks
 relation_resource_test.go	205	TestAnUpdateWithItsPreviousImageIsSentOnlyIfBothAreReadable	verified	connect/sqlite	tests/fleet/relation.rs#L3995	-	
 relation_resource_test.go	251	TestAnEngineThatCannotAnswerEndsTheSubscription	verified	connect/sqlite	tests/fleet/relation.rs#L4026	-	
@@ -423,10 +423,10 @@ representation_test.go	19	TestRepresentedWriteRecordsBothPartiesAndDirectCallsRe
 representation_test.go	52	TestDirectMethodRefusesRepresentationAtTransportAndInsideTheProcess	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1808	-	
 representation_test.go	69	TestDelegatedWriteRecordsTheCallerAsAnAskedOneDoes	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	held over a delegation the verifier marks (Person.delegated); the trail line is read from the store
 representation_test.go	90	TestDirectMethodRefusesADelegatedCall	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every represented call, delegated or not, is refused a direct method
-representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	verified	connect/sqlite	tests/fleet/search.rs#L1880	-	the Search half; Watch and the dispatched methods are held to what the delegation covers in tests/fleet/delegation.rs
+representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	verified	connect/sqlite	tests/fleet/search.rs#L1930	-	the Search half; Watch and the dispatched methods are held to what the delegation covers in tests/fleet/delegation.rs
 resource_callers_test.go	152	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
-resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	tracked			137	Paydirt's ResourceService/Watch authorizes the stream and each row's Get as a caller (no public set), and reads each row in a transaction that needs one: serving nobody is a new feature
-resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	tracked			137	as resource_callers_test.go:264: the public set reaches no ResourceService/Watch guard in Paydirt yet
+resource_callers_test.go	264	TestResourceWatchServesNobodyWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/nobody.rs#L151	-	
+resource_callers_test.go	315	TestThePublicSetIsOneValueForTheChainAndTheGuard	verified	connect/sqlite	tests/fleet/nobody.rs#L186	-	
 resource_test.go	38	TestResourceWatchImages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-resource.js#L41	-	
 resource_test.go	106	TestResourceWatchPreviousOptIn	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 resource_test.go	174	TestResourceCELAndTenantScope	verified	connect/sqlite+postgres	web/generated-resource.js#L48	-	
@@ -445,57 +445,57 @@ rowseal_test.go	125	TestARowWrittenBeforeItsKindWasSealedIsListedAndARecordSeals
 rowseal_test.go	164	TestForgettingLeavesASealThatSaysSo	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L512	-	
 scope_test.go	62	TestATokensScopeIsWhatItsHandlerReads	verified	connect/sqlite	tests/fleet/scope.rs#L87	-	its other half, a store asked by Introspect, is tests/fleet/scope.rs#L153; the store in process is the tokens the deployment configures
 sealrace_test.go	45	TestASealBlankedStaysBlankedBesideACarry	verified	store/postgres	runtime/tests/trail_integrity.rs#L497	-	
-search_callers_test.go	63	TestSearchServedToAnybodyFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1259	-	
-search_callers_test.go	98	TestSearchByADelegationFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1840	-	
-search_callers_test.go	150	TestSearchServedToAnybodyFindsWhatThePublicSetNames	tracked			134	a caller with no credential reads no entity List, public or not; such callers are not built
-search_callers_test.go	199	TestSearchByADelegationFindsWhatItCovers	verified	connect/sqlite	tests/fleet/search.rs#L1925	-	
+search_callers_test.go	63	TestSearchServedToAnybodyFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1264	-	
+search_callers_test.go	98	TestSearchByADelegationFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1890	-	
+search_callers_test.go	150	TestSearchServedToAnybodyFindsWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/search.rs#L1301	-	
+search_callers_test.go	199	TestSearchByADelegationFindsWhatItCovers	verified	connect/sqlite	tests/fleet/search.rs#L1975	-	
 search_callers_test.go	239	TestSearchAsAnAccountItselfFindsNothing	not-applicable			-	an account calls as itself only a method its schema marks account-only, which Search and a generated List cannot carry; the frame payday's case makes by hand for them has no counterpart: authorize makes every other call of an account its membership's
-search_callers_test.go	274	TestSearchIsAskedOfTheRelationsAsSearch	verified	connect/sqlite	tests/fleet/search.rs#L2180	-	on both paths
-search_callers_test.go	313	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	verified	connect/sqlite	tests/fleet/search.rs#L2211	-	
+search_callers_test.go	274	TestSearchIsAskedOfTheRelationsAsSearch	verified	connect/sqlite	tests/fleet/search.rs#L2230	-	on both paths
+search_callers_test.go	313	TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations	verified	connect/sqlite	tests/fleet/search.rs#L2261	-	
 search_doc_test.go	40	TestTheDocumentOfEachSearchedRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L2143	-	payday's typed function and its refusal of no message are its Go API
 search_doc_test.go	193	TestSearchNamesListsTheEntitiesThatDeclareASearch	verified	connect/sqlite+postgres	web/generated-search.mjs#L16	-	
 search_guide_test.go	94	TestSearchNarrowedByTheGuidesWrapper	not-applicable			-	the guide's Go wrapper example; the rule it shows is search_test.go:685
-search_guide_test.go	168	TestASearchIsRecordedAndItsQueryIsNot	verified	connect/sqlite	tests/fleet/search.rs#L349	-	the lines said of a search are the index's log, which the engine's failure is said to
+search_guide_test.go	168	TestASearchIsRecordedAndItsQueryIsNot	verified	connect/sqlite	tests/fleet/search.rs#L354	-	the lines said of a search are the index's log, which the engine's failure is said to
 search_reads_test.go	151	TestSearchReadsThroughALayerMoreRowsThanItAnswers	not-applicable			-	pins how many List and Get calls a search makes through a Go layer
 search_reads_test.go	352	TestALayerTellsACallersOwnReadByWhatWasDispatched	not-applicable			-	pins what grpc.Method answers inside a Go layer's read
-search_test.go	323	TestSearchFindsWhatAPersonTypes	verified	connect/sqlite	tests/fleet/search.rs#L862	-	
-search_test.go	377	TestSearchForANumberFindsNoRowByItsIdentifier	verified	connect/sqlite	tests/fleet/search.rs#L908	-	
-search_test.go	428	TestSearchSaysWhatItDidNotRead	verified	connect/sqlite	tests/fleet/search.rs#L945	-	the type with no List is Reading, found by its identifier; payday's apptest has Joint and Machine, found by their names
-search_test.go	464	TestSearchAnswersNoRowItsReadWouldNot	verified	connect/sqlite	tests/fleet/search.rs#L992	-	
-search_test.go	509	TestSearchHoldsALyingEngineToTheReadPath	verified	connect/sqlite	tests/fleet/search.rs#L1051	-	
-search_test.go	580	TestSearchByFragmentsOfAnUnreadableRowTellsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1115	-	
-search_test.go	685	TestSearchMatchesTheRowAsTheCallerReadsIt	verified	connect/sqlite	tests/fleet/search.rs#L1176	-	
-search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	verified	connect/sqlite	tests/fleet/search.rs#L1209	-	three types found on both paths; the fleet has no type with no List and a name
-search_test.go	785	TestSearchFailsWithItsEngine	verified	connect/sqlite	tests/fleet/search.rs#L453	-	
-search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	verified	connect/sqlite	tests/fleet/search.rs#L2238	-	the machine row payday adds is not in the fleet; a robot of each tenant, a thing and the tenant are
-search_test.go	859	TestSearchWithNoFrameFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1259	-	
-search_test.go	897	TestSearchAsARepresentedCaller	verified	connect/sqlite	tests/fleet/search.rs#L2145	-	the represented half on both paths, by a credential naming both parties and by a presence; the delegated half is tests/fleet/search.rs#L1806
-search_test.go	970	TestSearchAsAnAccount	verified	connect/sqlite	tests/fleet/search.rs#L1950	-	
+search_test.go	323	TestSearchFindsWhatAPersonTypes	verified	connect/sqlite	tests/fleet/search.rs#L867	-	
+search_test.go	377	TestSearchForANumberFindsNoRowByItsIdentifier	verified	connect/sqlite	tests/fleet/search.rs#L913	-	
+search_test.go	428	TestSearchSaysWhatItDidNotRead	verified	connect/sqlite	tests/fleet/search.rs#L950	-	the type with no List is Reading, found by its identifier; payday's apptest has Joint and Machine, found by their names
+search_test.go	464	TestSearchAnswersNoRowItsReadWouldNot	verified	connect/sqlite	tests/fleet/search.rs#L997	-	
+search_test.go	509	TestSearchHoldsALyingEngineToTheReadPath	verified	connect/sqlite	tests/fleet/search.rs#L1056	-	
+search_test.go	580	TestSearchByFragmentsOfAnUnreadableRowTellsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1120	-	
+search_test.go	685	TestSearchMatchesTheRowAsTheCallerReadsIt	verified	connect/sqlite	tests/fleet/search.rs#L1181	-	
+search_test.go	719	TestSearchAnswersEachRowAsItsGetDoes	verified	connect/sqlite	tests/fleet/search.rs#L1214	-	three types found on both paths; the fleet has no type with no List and a name
+search_test.go	785	TestSearchFailsWithItsEngine	verified	connect/sqlite	tests/fleet/search.rs#L458	-	
+search_test.go	829	TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard	verified	connect/sqlite	tests/fleet/search.rs#L2288	-	the machine row payday adds is not in the fleet; a robot of each tenant, a thing and the tenant are
+search_test.go	859	TestSearchWithNoFrameFindsNothing	verified	connect/sqlite	tests/fleet/search.rs#L1264	-	
+search_test.go	897	TestSearchAsARepresentedCaller	verified	connect/sqlite	tests/fleet/search.rs#L2195	-	the represented half on both paths, by a credential naming both parties and by a presence; the delegated half is tests/fleet/search.rs#L1856
+search_test.go	970	TestSearchAsAnAccount	verified	connect/sqlite	tests/fleet/search.rs#L2000	-	
 search_test.go	1030	TestSearchAsksAboutEverySearchableType	tracked			134	
-search_unread_test.go	101	TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere	verified	connect/sqlite	tests/fleet/search.rs#L1536	-	
-search_unread_test.go	233	TestSearchCannotBePaddedToReadARowItsScopeHides	verified	connect/sqlite	tests/fleet/search.rs#L1583	-	padded to a cap of 20 rather than the default 1000
-search_unread_test.go	278	TestSearchAsksNoMoreRoundsForARowItsScopeHides	verified	connect/sqlite	tests/fleet/search.rs#L1611	-	
-search_unread_test.go	362	TestSearchTellsOfARowALayerHidesToACallerWhoPadsItsCandidates	verified	connect/sqlite	tests/fleet/search.rs#L1645	-	the layer is the fleet robot layer, its hidden rows named by a header
-search_unread_test.go	486	TestSearchTellsOfARowAScopeHidesOnALayersWord	verified	connect/sqlite	tests/fleet/search.rs#L1699	-	its half from the frame; a scope is asked with the entity and the caller's frame alone, so no scope answers on a layer's word
-search_unread_test.go	548	TestSearchAtItsCapSaysThereMayBeMore	verified	connect/sqlite	tests/fleet/search.rs#L1294	-	caller-observable: the answer and what the engine was asked; how many rows were read back is a Go call count
-search_unread_test.go	617	TestSearchAsksNoEngineAboutATypeItsScopeNarrows	verified	connect/sqlite	tests/fleet/search.rs#L591	-	
-search_unread_test.go	674	TestSearchAsksAnEngineAboutASetOnlyForACallerOfEverySet	verified	connect/sqlite	tests/fleet/search.rs#L1750	-	
-search_unread_test.go	737	TestSearchReadsATypeItsScopeNarrowsAsWithNoEngine	verified	connect/sqlite	tests/fleet/search.rs#L1420	-	the List cap is the server's (1000 rows), passed with 1101
-search_unread_test.go	772	TestSearchTakesNoWordOfAnEngineAboutWhetherThereIsMore	verified	connect/sqlite	tests/fleet/search.rs#L548	-	
-search_unread_test.go	836	TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough	verified	connect/sqlite	tests/fleet/search.rs#L1348	-	what is read back is held by what the relations are asked of it, not by Go read counts
-search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead	verified	connect/sqlite	tests/fleet/search.rs#L2275	-	
-search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	verified	connect/sqlite	tests/fleet/search.rs#L501	-	
+search_unread_test.go	101	TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere	verified	connect/sqlite	tests/fleet/search.rs#L1586	-	
+search_unread_test.go	233	TestSearchCannotBePaddedToReadARowItsScopeHides	verified	connect/sqlite	tests/fleet/search.rs#L1633	-	padded to a cap of 20 rather than the default 1000
+search_unread_test.go	278	TestSearchAsksNoMoreRoundsForARowItsScopeHides	verified	connect/sqlite	tests/fleet/search.rs#L1661	-	
+search_unread_test.go	362	TestSearchTellsOfARowALayerHidesToACallerWhoPadsItsCandidates	verified	connect/sqlite	tests/fleet/search.rs#L1695	-	the layer is the fleet robot layer, its hidden rows named by a header
+search_unread_test.go	486	TestSearchTellsOfARowAScopeHidesOnALayersWord	verified	connect/sqlite	tests/fleet/search.rs#L1749	-	its half from the frame; a scope is asked with the entity and the caller's frame alone, so no scope answers on a layer's word
+search_unread_test.go	548	TestSearchAtItsCapSaysThereMayBeMore	verified	connect/sqlite	tests/fleet/search.rs#L1344	-	caller-observable: the answer and what the engine was asked; how many rows were read back is a Go call count
+search_unread_test.go	617	TestSearchAsksNoEngineAboutATypeItsScopeNarrows	verified	connect/sqlite	tests/fleet/search.rs#L596	-	
+search_unread_test.go	674	TestSearchAsksAnEngineAboutASetOnlyForACallerOfEverySet	verified	connect/sqlite	tests/fleet/search.rs#L1800	-	
+search_unread_test.go	737	TestSearchReadsATypeItsScopeNarrowsAsWithNoEngine	verified	connect/sqlite	tests/fleet/search.rs#L1470	-	the List cap is the server's (1000 rows), passed with 1101
+search_unread_test.go	772	TestSearchTakesNoWordOfAnEngineAboutWhetherThereIsMore	verified	connect/sqlite	tests/fleet/search.rs#L553	-	
+search_unread_test.go	836	TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough	verified	connect/sqlite	tests/fleet/search.rs#L1398	-	what is read back is held by what the relations are asked of it, not by Go read counts
+search_unread_test.go	899	TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead	verified	connect/sqlite	tests/fleet/search.rs#L2325	-	
+search_unread_test.go	933	TestSearchWaitsOnSoManyEngineCalls	verified	connect/sqlite	tests/fleet/search.rs#L506	-	
 search_unread_test.go	972	TestSearchCostsOneForEachTypeItSearches	verified	connect/tls-sqlite	web/generated-serving.mjs#L82	-	
 searcher_test.go	23	TestASearcherMakesEverythingOfOneEngine	not-applicable			-	pins what Go's pd.NewSearcher wires into Build: its fields, Unary interceptors and Spin list
 searchindex_test.go	119	TestIndexAWriteReachesTheEngineInOnePass	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L710	-	
-searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	verified	connect/sqlite	tests/fleet/search.rs#L1996	-	the served halves (the search by the index, Move); the store half is runtime/tests/reference_cases/search.rs
+searchindex_test.go	155	TestIndexEveryWritePathEndsInTheRightDocument	verified	connect/sqlite	tests/fleet/search.rs#L2046	-	the served halves (the search by the index, Move); the store half is runtime/tests/reference_cases/search.rs
 searchindex_test.go	298	TestIndexAnOlderReadNeverReplacesANewerOne	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L908	-	
-searchindex_test.go	414	TestIndexWhileTheEngineIsDown	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1014	-	the search half (Unavailable, asked once, answered once healed) is tests/fleet/search.rs#L263
+searchindex_test.go	414	TestIndexWhileTheEngineIsDown	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1014	-	the search half (Unavailable, asked once, answered once healed) is tests/fleet/search.rs#L268
 searchindex_test.go	463	TestIndexAWholeTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1069	-	
 searchindex_test.go	507	TestIndexMadeAgainFromTheRowsAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1183	-	
 searchindex_test.go	557	TestIndexNoEngineNoLoop	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L449	-	the Spin list and engine accessors pin Go wiring; the search with no engine reads Lists in web/generated-search.mjs
 searchindex_test.go	583	TestIndexVersions	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1123	-	
-searchindex_test.go	639	TestIndexFilledByTheLoopShowsNothingUnreadable	verified	connect/sqlite	tests/fleet/search.rs#L2056	-	
+searchindex_test.go	639	TestIndexFilledByTheLoopShowsNothingUnreadable	verified	connect/sqlite	tests/fleet/search.rs#L2106	-	
 searchkept_test.go	61	TestIndexARowPutBackWhileTheLoopReadsItErasedIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L2030	-	
 searchkept_test.go	97	TestIndexARowPutBackUnderALoopWhoseClockRunsAheadIsFound	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1233	-	
 searchkept_test.go	122	TestIndexACallerCannotChooseAVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1988	-	a Patch naming another dateUpdated is refused; one forced is stamped past what the row held
@@ -512,15 +512,15 @@ searchqueue_test.go	346	TestNoEngineNoLine	verified	store/sqlite+postgres	runtim
 searchqueue_test.go	381	TestTheQueueIsTakenOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L512	-	
 searchqueue_test.go	508	TestTheQueuesClockIsTheDatabases	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L620	-	
 searchqueue_test.go	553	TestTheQueueGivesHalfABatchToEach	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L665	-	
-searchreindex_test.go	38	TestASavedRowIsFoundAtOnce	verified	connect/sqlite	tests/fleet/search.rs#L299	-	
-searchreindex_test.go	98	TestASaveIsNeverFailedByTheEngine	verified	connect/sqlite	tests/fleet/search.rs#L415	-	
-searchreindex_test.go	137	TestARolledBackOrRefusedWriteIsNeverIndexed	verified	connect/sqlite	tests/fleet/search.rs#L650	-	50 items stand for 501; calling the interceptor directly is Go wiring
-searchreindex_test.go	186	TestAWriteBeneathTheServersInACallIsIndexedToo	verified	connect/sqlite	tests/fleet/search.rs#L2032	-	an app's RPC writes only through the store, which queues each row it writes: there is nothing beneath it to record by hand
-searchreindex_test.go	229	TestAReindexWhileTheAppIsWrittenTo	verified	connect/sqlite	tests/fleet/search.rs#L700	-	
+searchreindex_test.go	38	TestASavedRowIsFoundAtOnce	verified	connect/sqlite	tests/fleet/search.rs#L304	-	
+searchreindex_test.go	98	TestASaveIsNeverFailedByTheEngine	verified	connect/sqlite	tests/fleet/search.rs#L420	-	
+searchreindex_test.go	137	TestARolledBackOrRefusedWriteIsNeverIndexed	verified	connect/sqlite	tests/fleet/search.rs#L655	-	50 items stand for 501; calling the interceptor directly is Go wiring
+searchreindex_test.go	186	TestAWriteBeneathTheServersInACallIsIndexedToo	verified	connect/sqlite	tests/fleet/search.rs#L2082	-	an app's RPC writes only through the store, which queues each row it writes: there is nothing beneath it to record by hand
+searchreindex_test.go	229	TestAReindexWhileTheAppIsWrittenTo	verified	connect/sqlite	tests/fleet/search.rs#L705	-	
 searchreindex_test.go	286	TestAReindexThatFailsLeavesTheOldIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1809	-	
-searchreindex_test.go	330	TestTheLoopMakesTheIndexAsItStarts	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1920	-	with no index the engine answers NoIndex, which the app answers Unavailable (tests/fleet/search.rs#L263)
+searchreindex_test.go	330	TestTheLoopMakesTheIndexAsItStarts	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1920	-	with no index the engine answers NoIndex, which the app answers Unavailable (tests/fleet/search.rs#L268)
 searchreindex_test.go	394	TestAReindexAnswersAsBefore	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1851	-	
-searchreindex_test.go	429	TestAnIndexMadeAgainShowsNothingUnreadable	verified	connect/sqlite	tests/fleet/search.rs#L2095	-	
+searchreindex_test.go	429	TestAnIndexMadeAgainShowsNothingUnreadable	verified	connect/sqlite	tests/fleet/search.rs#L2145	-	
 searchreindex_test.go	474	TestTheStatusOfAnIndex	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1589	-	the served half, a search Unavailable once the indexes are removed, is tests/fleet/search.rs a_search_with_the_indexes_removed_is_unavailable
 searchreindex_test.go	533	TestAnEngineWithoutTheAbilitiesInTheApp	verified	store/sqlite+postgres	runtime/tests/reference_cases/search.rs#L1883	-	
 secret_test.go	22	TestASecretIsNotAnsweredWith	verified	connect/sqlite+postgres	web/generated-cell.mjs#L103	-	
@@ -551,7 +551,7 @@ spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	not-applicable			
 spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L582	-	
 spicedb_test.go	434	TestSpiceDBInheritsThroughParents	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L619	-	this app's Reading stands for payday's Joint
 spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L657	-	
-spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	tracked			133	
+spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L717	-	
 spicedb_test.go	640	TestSpiceDBDecidesTakingARobotOutOfItsCellByTheRobot	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L788	-	
 spicedb_test.go	708	TestSpiceDBSeesARevocationOnTheNextRequest	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L851	-	
 spicedb_test.go	768	TestSpiceDBComesAfterTheWall	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L909	-	
@@ -610,7 +610,7 @@ verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store
 version_test.go	90	TestAVersionNeverGoesBackByAWriteThatChecksNothing	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L132	-	
 version_test.go	134	TestACheckedWriteFromAClockBehindStepsPastTheVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L132	-	
 version_test.go	173	TestAVersionNeverComesBackToOneAReaderHolds	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L225	-	
-version_test.go	200	TestIndexFollowsAWriteFromAClockBehind	verified	connect/sqlite	tests/fleet/search.rs#L796	-	the replica is a store of the same database with its clock a second behind the row's version
+version_test.go	200	TestIndexFollowsAWriteFromAClockBehind	verified	connect/sqlite	tests/fleet/search.rs#L801	-	the replica is a store of the same database with its clock a second behind the row's version
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	

@@ -198,6 +198,7 @@ pub(crate) fn deployment(tenant: Vec<u8>, action: &str) -> Frame {
         trace: vec![],
         action: action.into(),
         delegated: false,
+        nobody: false,
     }
 }
 impl Transaction<'_> {

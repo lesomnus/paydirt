@@ -93,6 +93,7 @@ const UNWALKED: &[(&str, &str)] = &[
     ("/app.RobotService/Converse", "this app's own (src/pair.rs): reads no row"),
     ("/app.RobotService/Invited", "this app's own (src/pair.rs): an account's count of its invitations"),
     ("/app.RobotService/Allowance", "this app's own (src/pair.rs): the tenant's entitlement, reading no row of a decided entity"),
+    ("/app.RobotService/Peek", "this app's own (src/pair.rs): reads the thing and the robot named by their storage Get, as the caller"),
 ];
 
 fn key(id: [u8; 16]) -> Value {
