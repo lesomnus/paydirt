@@ -415,7 +415,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {_=stop.cancelled()=>return Ok(()),_=tick.tick()=>{}}
-                    if let Err(err) = store.drain_once(&*broker, paydirt_store::outbox::DRAIN_SIZE).await {
+                    if let Err(err) = store.drain(&*broker, paydirt_store::outbox::DRAIN_SIZE).await {
                         eprintln!("outbox drain failed: {err}");
                     }
                 }
