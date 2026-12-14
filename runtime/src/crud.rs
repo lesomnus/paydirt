@@ -887,6 +887,7 @@ impl Transaction<'_> {
             }
             "$resource_visible" => self.visible_resource(e, req),
             "$relation_names" => self.relation_names(req),
+            "$past_subjects" => self.past_subjects(req),
             "$search_narrowing" => self.search_narrowing(e),
             "$expire_past" => self.expire_history(req),
             "$begin_event" => self.begin_event(e, req),
