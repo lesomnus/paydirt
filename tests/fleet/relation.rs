@@ -2902,39 +2902,98 @@ async fn a_watch_marked_opened_from_outside_is_still_asked_about() {
     assert!(d.take().iter().any(|q| q.by == GET), "the opening was not asked about");
 }
 
-/// A row's past is held to the row: its state at a time is read as its Get
-/// is. The calls of a past the relations hold no decision of -- an event
-/// begun, the statements of a row -- are refused for an entity the Guard
-/// decides, and go on for one it does not.
+/// A row's past is held to the row: a read of it -- its state at a time,
+/// what was said of it, what an event said -- as the row's Get, and a write
+/// to it -- an event begun of it, the facts an event says of it, an event's
+/// children, a correction, a redaction -- as the row's Patch: refused as
+/// those are, in their words. Of an entity the Guard does not decide, and of
+/// a row the relations allow, the call goes on. A tenant's past expired is
+/// the deployment's, and refused where the Guard decides the entity.
 #[tokio::test]
 async fn a_rows_past_is_held_to_the_row() {
     let b = build();
-    let cell = b.cell("bay");
-    let refused = b.robot_in("refused", Some(cell));
+    let (from, to) = (b.cell("from"), b.cell("to"));
+    let open = b.robot_in("open", Some(from));
+    let refused = b.robot_in("refused", Some(from));
+    let unwritable = b.robot_in("unwritable", Some(from));
+    // Each robot's move is an event, and facts, of it.
+    let plain = b.serve(None);
+    for v in [open, refused, unwritable] {
+        let a = ask!(plain.robots, r#move, json!({"ref":key(v),"to":key(to)}));
+        assert_eq!(a.code(), "Ok", "{a:?}");
+    }
+    let unguarded = b.database(b.store(), None);
+    let (ctx, tx) = begun(&unguarded).await;
+    let mut said = std::collections::HashMap::new();
+    for v in [open, refused, unwritable, from] {
+        let entity = if v == from { "app.Cell" } else { "app.Robot" };
+        let a = within(&unguarded, &ctx, entity, "$statements", json!({"subject":STANDARD.encode(v)})).await;
+        let groups = a.value().as_array().unwrap().clone();
+        let event = groups.first().map(|g| g["event"].clone()).unwrap_or_default();
+        let fact = groups.first().map(|g| g["rows"][0]["id"].clone()).unwrap_or_default();
+        said.insert(v, (event, fact));
+    }
+    drop(tx.finish(false).await);
+    assert!(said[&refused].0.is_string() && said[&refused].1.is_string(), "no past was said: {said:?}");
+
     let d = Engine::new();
-    d.refuse(&[refused]);
+    judging(&d, &[refused], &[unwritable], false);
     let db = b.database(
         b.store(),
         Some(guard(&d, Options { entities: vec!["app.Robot".into()], ..Default::default() })),
     );
     let (ctx, tx) = begun(&db).await;
+    let s = |v: [u8; 16]| json!(STANDARD.encode(v));
     let at = "2100-01-01T00:00:00Z";
-    unread(&within(&db, &ctx, "app.Robot", "$state", json!({"ref":key(refused),"at":at})).await);
-    assert!(d.take().iter().any(|q| q.by == GET), "the state was not asked as the Get");
-    for (method, request) in [
-        ("$begin_event", json!({"subject":STANDARD.encode(refused),"kind":"robot.move"})),
-        ("$statements", json!({"subject":STANDARD.encode(refused)})),
-    ] {
-        let a = within(&db, &ctx, "app.Robot", method, request.clone()).await;
-        assert_eq!(
-            (a.code(), a.message()),
-            ("Unimplemented", paydirt_store::relation::UNHELD),
-            "{method}"
+    let calls = |v: [u8; 16]| {
+        let (event, fact) = said[&v].clone();
+        vec![
+            ("$state", false, json!({"ref":key(v),"at":at})),
+            ("$statements", false, json!({"subject":s(v)})),
+            ("$statements", false, json!({"event":event})),
+            ("$begin_event", true, json!({"subject":s(v),"kind":"robot.move"})),
+            ("$event_facts", true, json!({"event":event,"before":{"id":s(v)},"after":{"id":s(v)}})),
+            ("$event_children", true, json!({"event":event,"children":[{"entity":"app.Robot","subject":s(v)}]})),
+            ("$correct_fact", true, json!({"event":event,"target":fact})),
+            ("$correct_event", true, json!({"event":event,"target":event})),
+            ("$redact_reason", true, json!({"ref":{"id":event}})),
+        ]
+    };
+    for (method, write, request) in calls(refused) {
+        unread(&within(&db, &ctx, "app.Robot", method, request).await);
+        let by = if write { "Patch" } else { "Get" };
+        let qs = d.take();
+        assert!(
+            qs.iter().any(|q| q.by == format!("/app.RobotService/{by}")),
+            "{method} was not asked as the robot's {by}: {qs:?}"
         );
-        let other = within(&db, &ctx, "app.Cell", method, json!({"subject":STANDARD.encode(cell)})).await;
-        assert_ne!(other.message(), paydirt_store::relation::UNHELD, "{method} of a Cell");
     }
-    assert!(d.take().is_empty(), "a call held to no decision was asked about");
+    for (method, write, request) in calls(unwritable) {
+        let a = within(&db, &ctx, "app.Robot", method, request).await;
+        if write {
+            assert_eq!(
+                (a.code(), a.message()),
+                ("PermissionDenied", paydirt_store::relation::REFUSED),
+                "{method}"
+            );
+        } else {
+            assert_ne!(a.code(), "PermissionDenied", "{method}: {a:?}");
+        }
+    }
+    for (method, _, request) in calls(open) {
+        let a = within(&db, &ctx, "app.Robot", method, request).await;
+        assert_ne!(a.code(), "PermissionDenied", "{method}: {a:?}");
+    }
+    d.take();
+    let a = within(&db, &ctx, "app.Cell", "$statements", json!({"subject":s(from)})).await;
+    assert_ne!(a.code(), "PermissionDenied", "{a:?}");
+    assert!(d.take().is_empty(), "the past of an entity not decided was asked about");
+    let a = within(&db, &ctx, "app.Robot", "$expire_past", json!({})).await;
+    assert_eq!(
+        (a.code(), a.message()),
+        ("Unimplemented", paydirt_store::relation::UNHELD),
+        "a tenant's past expired"
+    );
     drop(tx.finish(false).await);
 }
 

@@ -403,18 +403,18 @@ relation_resource_test.go	540	TestAStreamThatFallsBehindWhileItsChecksWaitIsEnde
 relation_resource_test.go	583	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_resource_test.go	646	TestAStreamForNobodyIsSentNothingTheRelationsDecide	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
 relation_resource_test.go	699	TestAnImageWithNoIdentifierIsNotSent	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
-relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3016	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
-relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3135	-	nothing recorded is held as no write reaching the store
-relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3213	-	
-relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3355	-	
-relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	verified	connect/sqlite	tests/fleet/relation.rs#L3408	-	the entity's edges are in the order of the model, by field number; Go's name table holds them in the order they are declared
-relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	verified	connect/sqlite	tests/fleet/relation.rs#L3510	-	the event kept is held as no event call reaching the store
-relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	verified	connect/sqlite	tests/fleet/relation.rs#L3535	-	
-relation_write_test.go	764	TestWritesAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L3578	-	the caller's transaction is an RPC's request transaction
-relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	verified	connect/sqlite	tests/fleet/relation.rs#L3601	-	
-relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	verified	connect/sqlite	tests/fleet/relation.rs#L3640	-	
+relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3075	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
+relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3194	-	nothing recorded is held as no write reaching the store
+relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3272	-	
+relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3414	-	
+relation_write_test.go	555	TestAClearedEdgeIsCarriedAsCleared	verified	connect/sqlite	tests/fleet/relation.rs#L3467	-	the entity's edges are in the order of the model, by field number; Go's name table holds them in the order they are declared
+relation_write_test.go	692	TestAnRPCOfTheAppsWritesThroughWhatItAsks	verified	connect/sqlite	tests/fleet/relation.rs#L3569	-	the event kept is held as no event call reaching the store
+relation_write_test.go	724	TestACheckerThatCannotAnswerFailsTheWrite	verified	connect/sqlite	tests/fleet/relation.rs#L3594	-	
+relation_write_test.go	764	TestWritesAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L3637	-	the caller's transaction is an RPC's request transaction
+relation_write_test.go	796	TestAWriteNotAskedAboutIsNotAsked	verified	connect/sqlite	tests/fleet/relation.rs#L3660	-	
+relation_write_test.go	825	TestTheHolderAndTheTenantAreAskedAsAnyEntity	verified	connect/sqlite	tests/fleet/relation.rs#L3699	-	
 relation_write_test.go	852	TestAnAddNamingARowItMayNotReadIsANameNobodyHas	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
-relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3687	-	
+relation_write_test.go	899	TestPermissionDeniedIsOnlyForARowTheCallerCanSee	verified	connect/sqlite	tests/fleet/relation.rs#L3746	-	
 relation_write_test.go	956	TestAnAddOfAnEntityNotAskedAboutResolvesItsNames	not-applicable			-	pins Go's sink served with no gate in front; every call of a Paydirt app passes the gate's read of an edge's target, held by relation_read 871
 relation_write_test.go	987	TestEveryEdgeARequestSetsIsOneTheItemCanCarry	not-applicable			-	pins the Go generator: a request field and a name-table edge agree by name; Paydirt reads both from one model
 relationships_guide_test.go	156	TestRelationshipsGuideSetsHideARowOutsideTheEnginesCells	deferred			133	deferred: no app installs a Guard (owner 2026-12-13)
