@@ -112,6 +112,12 @@ pub enum Packet {
         id: String,
         frame: Frame,
         origin: Call,
+        /// The call was decided by the relations before it was begun. Where a
+        /// Guard is installed, only a call so decided is begun with its
+        /// origin, and so only its input is checked here, after the Guard
+        /// was asked about every row it names ([crate::relation::sendable]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        decided: bool,
     },
     SessionHolder {
         session: Option<String>,
@@ -138,6 +144,11 @@ pub enum Packet {
         #[serde(default)]
         index: Option<usize>,
         request: Value,
+        /// What the relations decided of the row it reads, met as a predicate
+        /// of the read, as a call's verdict is: required where a Guard is
+        /// installed ([crate::relation::sendable]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verdict: Option<crate::relation::Verdict>,
     },
     /// The tenant of `alias`, read outside any caller's wall, as payday's
     /// file handler resolves `@alias` with the app's ungated read: none for an
@@ -200,6 +211,32 @@ pub enum Packet {
         id: String,
         commit: bool,
     },
+}
+impl Packet {
+    /// The name of the packet's kind, as [crate::relation::sendable] lists it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Packet::Observe(_) => "Observe",
+            Packet::BufferObservation(_) => "BufferObservation",
+            Packet::FlushAccess => "FlushAccess",
+            Packet::BeginOrigin { .. } => "BeginOrigin",
+            Packet::SessionHolder { .. } => "SessionHolder",
+            Packet::ResolveAccount { .. } => "ResolveAccount",
+            Packet::Begin { .. } => "Begin",
+            Packet::AssetTenant { .. } => "AssetTenant",
+            Packet::TenantByAlias { .. } => "TenantByAlias",
+            Packet::AssetRefs { .. } => "AssetRefs",
+            Packet::AccountCall { .. } => "AccountCall",
+            Packet::Call { .. } => "Call",
+            Packet::Decided { .. } => "Decided",
+            Packet::Concerning { .. } => "Concerning",
+            Packet::Because { .. } => "Because",
+            Packet::Settle { .. } => "Settle",
+            Packet::ObservedNames { .. } => "ObservedNames",
+            Packet::RefusedWrites { .. } => "RefusedWrites",
+            Packet::Finish { .. } => "Finish",
+        }
+    }
 }
 pub(crate) struct Session {
     written: crate::access::Subjects,
@@ -331,6 +368,7 @@ impl Store {
                 add,
                 index,
                 request,
+                verdict,
             } => {
                 if frame.tenant.is_empty() {
                     return Err(Fault::denied("an account call writes no file"));
@@ -342,7 +380,9 @@ impl Store {
                         .unwrap_or_else(|| vec![frame.tenant.clone()]),
                     sets: frame.sets.clone(),
                 };
-                self.transaction(&scope, |tx| tx.asset_tenant(&entity, add, index, &request))
+                self.transaction_decided(&scope, verdict.as_ref(), |tx| {
+                    tx.asset_tenant(&entity, add, index, &request)
+                })
             }
             Packet::TenantByAlias { alias } => {
                 self.transaction(&Scope::Internal, |tx| tx.tenant_by_alias(&alias))
@@ -350,7 +390,9 @@ impl Store {
             Packet::AssetRefs { after } => {
                 self.transaction(&Scope::Internal, |tx| tx.asset_refs(after.as_ref()))
             }
-            Packet::BeginOrigin { id, frame, origin } => {
+            Packet::BeginOrigin {
+                id, frame, origin, ..
+            } => {
                 let result = self.handle(Packet::Begin {
                     id: id.clone(),
                     frame,

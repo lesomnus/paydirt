@@ -24,6 +24,7 @@ pub(super) fn invoke(
         id: "request".into(),
         frame: f,
         origin: operation.clone(),
+        decided: false,
     })?;
     let answer = store.handle(Packet::Call {
         id: "request".into(),

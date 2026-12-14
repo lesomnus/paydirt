@@ -35,6 +35,7 @@
 mod bound;
 mod call;
 mod names;
+mod packets;
 mod resolve;
 #[cfg(feature = "relations-spicedb")]
 pub mod spicedb;
@@ -43,6 +44,7 @@ mod verdict;
 pub use bound::Sleep;
 pub use call::{DECIDED, Decided, OPENED, Reach, UNDECIDED, UNHELD_CALLS};
 pub use names::{Edge, Name, Names};
+pub use packets::{GUARDED_PACKETS, GUARDS_OWN_READS, NOT_SENT, UNGUARDED_PACKETS, sendable};
 pub use verdict::Verdict;
 
 use crate::{Fault, Frame, Result};
@@ -425,7 +427,7 @@ impl Guard {
             return Ok(allowed);
         }
         let result = async {
-            let Some(frame) = frame else {
+            let Some(frame) = somebody(frame) else {
                 return Err(Fault::unauthenticated(
                     "relation check requires an authenticated frame",
                 ));
@@ -496,7 +498,7 @@ impl Guard {
             )));
         }
         let result = async {
-            let Some(frame) = frame else {
+            let Some(frame) = somebody(frame) else {
                 return Err(Fault::unauthenticated(
                     "relation check requires an authenticated frame",
                 ));
@@ -578,6 +580,14 @@ impl Guard {
         ));
         Fault::denied(REFUSED)
     }
+}
+
+/// The frame the engine may be asked about: a caller's. Relations are of
+/// somebody, so nobody's frame -- a caller with no credential, served a public
+/// read -- is none: what the relations decide is `Unauthenticated` to it, as
+/// to a call with no frame, and the engine is not asked.
+fn somebody(frame: Option<&Frame>) -> Option<&Frame> {
+    frame.filter(|f| !f.is_nobody())
 }
 
 fn n_of(at: &[usize]) -> String {

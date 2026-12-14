@@ -238,6 +238,100 @@ async fn nothing_to_ask_needs_no_frame_and_something_does() {
     assert_eq!(e.code, "unauthenticated");
 }
 
+/// Relations are of somebody: a frame of nobody's -- a caller with no
+/// credential, served a public read -- is answered `Unauthenticated` by the
+/// Guard itself for whatever the relations decide, as a call with no frame
+/// is, and the engine and its lister are not asked. A call decided and the
+/// rows it carried are asked about through these same questions. What the
+/// relations do not decide is nobody's to read without asking.
+#[tokio::test]
+async fn the_guard_asks_nothing_for_nobody() {
+    use crate::Call;
+    use paydirt_model::Model;
+    use serde_json::Value;
+    let f = Arc::new(Fake {
+        lists: Some(Readable::All),
+        ..Arc::into_inner(Fake::new(|q| Ok(vec![true; q.items.len()]))).unwrap()
+    });
+    let listed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct Counted(Arc<Fake>, Arc<std::sync::atomic::AtomicUsize>);
+    impl Checker for Counted {
+        fn check<'a>(
+            &'a self,
+            q: &'a Query,
+        ) -> BoxFuture<'a, std::result::Result<Vec<bool>, Failed>> {
+            self.0.check(q)
+        }
+        fn lister(&self) -> Option<&dyn Lister> {
+            Some(self)
+        }
+    }
+    impl Lister for Counted {
+        fn readable<'a>(
+            &'a self,
+            q: &'a Listing,
+        ) -> BoxFuture<'a, std::result::Result<Readable, Failed>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Lister::readable(&*self.0, q)
+        }
+    }
+    let g = guard(
+        Arc::new(Counted(f.clone(), listed.clone())),
+        Options {
+            entities: vec!["app.Robot".into()],
+            ..Default::default()
+        },
+    );
+    let nobody = Frame::nobody("/app.RobotService/Get".into(), None);
+    let by = "/app.RobotService/Get";
+    let robot = [Item::read("app.Robot", id(7, 1))];
+
+    let e = g.check(Some(&nobody), "", by, &robot).await.unwrap_err();
+    assert_eq!(e.code, "unauthenticated", "a check: {e:?}");
+    let e = g.streamed(Some(&nobody), "", by, &robot).await.unwrap_err();
+    assert_eq!(e.code, "unauthenticated", "a stream's check: {e:?}");
+    let e = g
+        .readable(Some(&nobody), "", "/app.RobotService/List", "app.Robot")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "unauthenticated", "a listing: {e:?}");
+
+    let model: Model = serde_json::from_str(MODEL).unwrap();
+    let send = |_: Call| -> BoxFuture<'static, Result<Value>> {
+        Box::pin(async { Ok(serde_json::json!({"names":[{}]})) })
+    };
+    let get = |entity: &str| Call {
+        entity: entity.into(),
+        method: "Get".into(),
+        request: serde_json::json!({}),
+    };
+    assert!(f.asked.lock().unwrap().is_empty(), "the engine was asked");
+    assert_eq!(listed.load(Ordering::SeqCst), 0, "the lister was asked");
+
+    // What the relations do not decide is not refused.
+    let cell = [Item::read("app.Cell", id(10, 1))];
+    assert_eq!(
+        g.check(Some(&nobody), "", "/app.CellService/Get", &cell)
+            .await
+            .unwrap(),
+        [true]
+    );
+    g.decide(&model, Some(&nobody), get("app.Cell"), &send)
+        .await
+        .unwrap();
+    assert_eq!(
+        g.readable(Some(&nobody), "", "/app.CellService/List", "app.Cell")
+            .await
+            .unwrap(),
+        Readable::All
+    );
+    assert!(f.asked.lock().unwrap().is_empty());
+
+    // Somebody's frame is asked about as ever.
+    g.check(Some(&frame()), "", by, &robot).await.unwrap();
+    assert_eq!(f.asked.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn an_engine_that_cannot_answer_fails_the_call() {
     let items = [Item::read("app.Robot", id(7, 1))];
@@ -608,4 +702,122 @@ async fn a_call_the_relations_hold_no_decision_of_is_refused() {
     }
     assert_eq!(sent.load(Ordering::SeqCst), 0);
     assert!(f.asked.lock().unwrap().is_empty());
+}
+
+/// Every kind of packet the store takes is one the Guard decides or one
+/// listed with why it touches nothing the relations decide -- once, on one
+/// list -- read off the enum's own declaration: a kind added to the store is
+/// refused where a Guard is installed until it is put on one.
+#[test]
+fn every_kind_of_packet_is_one_the_relations_say_what_they_do_with() {
+    let source = include_str!("../session.rs");
+    let body = source
+        .split("pub enum Packet {")
+        .nth(1)
+        .and_then(|v| v.split("\n}\n").next())
+        .unwrap();
+    let declared: std::collections::BTreeSet<String> = body
+        .lines()
+        .filter(|l| l.starts_with("    ") && !l.starts_with("     "))
+        .map(str::trim)
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|l| {
+            l.split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert!(
+        declared.contains("Decided") && declared.contains("Observe") && declared.len() > 15,
+        "{declared:?}"
+    );
+    let mut said = std::collections::BTreeSet::new();
+    for (kind, why) in GUARDED_PACKETS.iter().chain(UNGUARDED_PACKETS) {
+        assert!(!why.is_empty(), "{kind} says nothing of why");
+        assert!(said.insert(kind.to_string()), "{kind} is listed twice");
+    }
+    assert_eq!(declared, said, "the lists and the enum differ");
+}
+
+/// Where a Guard is installed, a packet the Guard decides is sent only as it
+/// decides it: a call that is not one of its own reads, a read of a row a
+/// file is claimed for with no verdict, and an Add's input checked before
+/// the Add was decided are not sent. A kind listed as touching nothing the
+/// relations decide is.
+#[test]
+fn a_packet_is_sent_only_as_the_guard_decides_it() {
+    use crate::{Call, Packet};
+    let call = |method: &str| Call {
+        entity: "app.Robot".into(),
+        method: method.into(),
+        request: serde_json::json!({}),
+    };
+    let refused = |p: Packet| {
+        let e = sendable(&p).expect_err(p.kind());
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            ("internal", NOT_SENT)
+        );
+    };
+    for m in [
+        "Get",
+        "Add",
+        "$check_add",
+        "$entitlement",
+        "$resource_visible",
+    ] {
+        refused(Packet::Call {
+            id: "t".into(),
+            call: call(m),
+        });
+        refused(Packet::AccountCall {
+            id: "t".into(),
+            call: call(m),
+            reads: Default::default(),
+        });
+    }
+    for m in GUARDS_OWN_READS {
+        sendable(&Packet::Call {
+            id: "t".into(),
+            call: call(m),
+        })
+        .unwrap();
+    }
+    let asset = |verdict| Packet::AssetTenant {
+        frame: frame(),
+        entity: "app.Robot".into(),
+        add: true,
+        index: None,
+        request: serde_json::json!({}),
+        verdict,
+    };
+    refused(asset(None));
+    sendable(&asset(Some(Verdict::default()))).unwrap();
+    let begin = |method: &str, decided| Packet::BeginOrigin {
+        id: "t".into(),
+        frame: frame(),
+        origin: call(method),
+        decided,
+    };
+    refused(begin("Add", false));
+    refused(begin("AddMany", false));
+    sendable(&begin("Add", true)).unwrap();
+    sendable(&begin("Patch", false)).unwrap();
+    sendable(&Packet::Decided {
+        id: "t".into(),
+        call: call("Get"),
+        reads: None,
+        verdict: Verdict::default(),
+    })
+    .unwrap();
+    sendable(&Packet::Begin {
+        id: "t".into(),
+        frame: frame(),
+    })
+    .unwrap();
+    sendable(&Packet::TenantByAlias {
+        alias: "acme".into(),
+    })
+    .unwrap();
 }

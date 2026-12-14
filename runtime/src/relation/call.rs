@@ -30,8 +30,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
 /// The store's calls a Guard decides: payday's verbs, a Watch's start and
-/// poll, and a row's past, held to the row it is of -- a read of it as the
-/// row's Get, a write to it as the row's Patch.
+/// poll, a row's past, held to the row it is of -- a read of it as the
+/// row's Get, a write to it as the row's Patch -- and an Add's input checked,
+/// decided as the Add.
 pub const DECIDED: &[&str] = &[
     "Get",
     "List",
@@ -40,6 +41,8 @@ pub const DECIDED: &[&str] = &[
     "Erase",
     "Add",
     "AddMany",
+    "$check_add",
+    "$check_add_many",
     "$watch_start",
     "$watch_poll",
     "$state",
@@ -77,14 +80,6 @@ pub const UNDECIDED: &[(&str, &str)] = &[
     (
         "$session_holder",
         "the caller's own holder, read to know who calls before any call",
-    ),
-    (
-        "$check_add",
-        "an Add's input checked before its transaction; the Add is decided",
-    ),
-    (
-        "$check_add_many",
-        "an AddMany's input checked before its transaction; the AddMany is decided",
     ),
     (
         "$search_narrowing",
@@ -187,6 +182,10 @@ impl Guard {
     ) -> Result<Decided> {
         let verb = match call.method.as_str() {
             "$watch_start" | "$watch_poll" => "Watch",
+            // An Add's input checked, which reads the rows it names: decided
+            // as the Add.
+            "$check_add" => "Add",
+            "$check_add_many" => "AddMany",
             v => v,
         };
         let by = format!("/{}Service/{verb}", call.entity);
@@ -309,12 +308,12 @@ impl Guard {
                     .await?;
                 After::Nothing
             }
-            "Add" => {
+            "Add" | "$check_add" => {
                 d.adds(e, std::slice::from_mut(&mut call.request), false)
                     .await?;
                 After::Nothing
             }
-            "AddMany" => {
+            "AddMany" | "$check_add_many" => {
                 match call.request["items"].as_array_mut() {
                     Some(items) if items.len() <= crate::MOST_ITEMS => {
                         d.adds(e, items, true).await?

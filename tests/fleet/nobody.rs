@@ -347,3 +347,60 @@ async fn nobody_is_asked_of_no_relation() {
     assert_eq!(listed.items.len(), 1);
     s.task.abort();
 }
+
+/// payday's TestAStreamForNobodyIsSentNothingTheRelationsDecide: relations
+/// are of somebody, and a stream for nobody is sent no image of an entity
+/// they decide, without asking, and is not ended by one. A deployment that
+/// names no public method refuses the stream as it opens; one that names the
+/// stream and the Robot's Get and the Thing's opens, is not sent the Robot,
+/// and is sent the Thing written after it, which the relations do not
+/// decide. The engine is asked nothing for nobody.
+///
+/// The fleet's Robot stands behind its tenant's wall too, which nobody is in
+/// no tenant of; that the Guard answers nobody without asking, wall or not,
+/// is held by the runtime's `the_guard_asks_nothing_for_nobody`.
+#[tokio::test]
+async fn a_stream_for_nobody_is_sent_nothing_the_relations_decide() {
+    let decides_robots = |e: &Engine| {
+        fleet::transport::relations(
+            e.arc(),
+            Options {
+                entities: vec!["app.Robot".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let e = Engine::new();
+    let s = served_with(&[], Some(decides_robots(&e))).await;
+    refused_at_open(&s.endpoint).await;
+    assert!(e.take().is_empty(), "the engine was asked nothing");
+    s.task.abort();
+
+    const PUBLIC: &[&str] = &[WATCH, ROBOT_GET, THING_GET];
+    let e = Engine::new();
+    let s = served_with(PUBLIC, Some(decides_robots(&e))).await;
+    let mut stream = resources(&s.endpoint).watch(WatchRequest::default()).await.unwrap();
+    let member = |endpoint: &str| config(endpoint, Some("Bearer member"));
+    RobotServiceClient::new(connectrpc::client::HttpClient::plaintext_http2_only(), member(&s.endpoint))
+        .add(serde_json::from_value::<RobotAddRequest>(json!({"tenant":{"id":STANDARD.encode(s.tenant)},"alias":"nobody","keeper":"Ada Keeper"})).unwrap())
+        .await
+        .unwrap();
+    let thing = things(&s.endpoint, Some("Bearer member"))
+        .add(serde_json::from_value::<ThingAddRequest>(json!({"alias":"nobody-thing"})).unwrap())
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(thing_sent!(stream).id, thing.id, "the first image sent is the Thing");
+
+    // The member's own Add was asked about, as the member's; nothing was
+    // asked for nobody or of the stream.
+    let asked = e.take();
+    assert!(!asked.is_empty(), "the member's Add was decided");
+    for q in &asked {
+        assert!(!q.frame.is_nobody(), "asked for nobody: {q:?}");
+        assert_ne!(q.method, WATCH, "asked of the stream: {q:?}");
+    }
+    assert!(e.take_listings().is_empty(), "the lister was asked nothing");
+    s.task.abort();
+}
