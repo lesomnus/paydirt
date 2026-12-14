@@ -112,9 +112,26 @@ pub fn generate(work: &Path) -> Result<()> {
                         "immutable":f["options"]["[orm.field]"]["immutable"]==true})
                 })
                 .collect();
+            // The fields an app's own layer claims and stamps (payday's
+            // `assetColumns`, stamped ones among them): files a row refers to
+            // all the same, which the read of every row's files reads.
+            let stamped: Vec<&Value> = message["field"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| {
+                    f["typeName"] == ".payday.Asset"
+                        && f["label"] != "LABEL_REPEATED"
+                        && f["options"]["[payday.field]"]["stamped"] == true
+                })
+                .map(|f| &f["name"])
+                .collect();
             let mut policy = json!({"entity":entity,"fields":fields,"methods":{}});
             if !assets.is_empty() {
                 policy["assets"] = json!(assets);
+            }
+            if !stamped.is_empty() {
+                policy["stamped_assets"] = json!(stamped);
             }
             policies.insert(format!("{package}.{name}"), policy);
         }

@@ -85,6 +85,13 @@ pub enum Packet {
     TenantByAlias {
         alias: String,
     },
+    /// A page of the files the rows refer to, read below the wall -- every
+    /// tenant's rows, erased ones with them -- from where the last page's
+    /// `next` says (none: the first page). payday's generated `AssetRefs`.
+    AssetRefs {
+        #[serde(default)]
+        after: Option<Value>,
+    },
     AccountCall {
         id: String,
         call: Call,
@@ -267,6 +274,9 @@ impl Store {
             }
             Packet::TenantByAlias { alias } => {
                 self.transaction(&Scope::Internal, |tx| tx.tenant_by_alias(&alias))
+            }
+            Packet::AssetRefs { after } => {
+                self.transaction(&Scope::Internal, |tx| tx.asset_refs(after.as_ref()))
             }
             Packet::BeginOrigin { id, frame, origin } => {
                 let result = self.handle(Packet::Begin {

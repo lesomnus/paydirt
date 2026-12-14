@@ -387,6 +387,73 @@ impl Database {
             .map(Some)
             .ok_or_else(|| ConnectError::internal("invalid tenant of an alias"))
     }
+    /// Every file a row of this app refers to (payday's generated
+    /// `AssetRefs`), by the columns that are a `payday.Asset`, claimed or
+    /// stamped: a tenant and a digest for each row that holds one, as often
+    /// as rows hold it. Read below the wall -- every tenant's rows, and a row
+    /// erased by a stamp with them -- a column at a time, a page at a time; a
+    /// read that fails is yielded, and is the end. A `ref` this server did not
+    /// write is a digest of no tenant, every tenant's.
+    ///
+    /// What the history of a row and the trail hold is not here: a file is
+    /// the rows' while a row holds it.
+    #[allow(dead_code)]
+    pub fn asset_refs(
+        &self,
+    ) -> impl futures_util::Stream<Item = Result<paydirt::asset::Held, ConnectError>> + Send + '_ {
+        use futures_util::TryStreamExt;
+        futures_util::stream::try_unfold(Some(None::<Value>), move |after| async move {
+            let Some(after) = after else {
+                return Ok::<_, ConnectError>(None);
+            };
+            let page = {
+                let _guard = self.lock.lock_arc().await;
+                self.send(Packet::AssetRefs { after }).await?
+            };
+            let refs: Vec<Result<paydirt::asset::Held, ConnectError>> = page["refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    Ok(paydirt::asset::Held {
+                        tenant: r["tenant"].as_str().and_then(paydirt::parse_id),
+                        digest: r["digest"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect();
+            let next = page.get("next").filter(|v| !v.is_null()).cloned().map(Some);
+            Ok(Some((futures_util::stream::iter(refs), next)))
+        })
+        .try_flatten()
+    }
+    /// Erases the files `digests` of `tenant` now, except those a row still
+    /// refers to -- a row of `tenant`'s, or a `ref` whose tenant cannot be
+    /// read -- which it passes over, and answers which it erased and which it
+    /// kept (payday's generated `AssetErase`). What an app that forgets a
+    /// person calls, after erasing or emptying the rows that held the
+    /// person's files. It reads every row's file to know ([Self::asset_refs]);
+    /// a digest the app keeps in a column of its own is not read, and such an
+    /// app asks its own rows and calls the store's `erase`.
+    #[allow(dead_code)]
+    pub async fn asset_erase(
+        &self,
+        tenant: &[u8; 16],
+        digests: &[&str],
+    ) -> Result<(Vec<String>, Vec<String>), ConnectError> {
+        use futures_util::TryStreamExt;
+        let store = self.assets.clone().ok_or_else(|| {
+            ConnectError::failed_precondition("this server keeps no files: it was given no store")
+        })?;
+        let held: Vec<paydirt::asset::Held> = self
+            .asset_refs()
+            .try_filter(|h| std::future::ready(h.tenant.is_none_or(|t| t == *tenant)))
+            .try_collect()
+            .await?;
+        store
+            .erase_unheld(tenant, digests, held)
+            .await
+            .map_err(ConnectError::internal)
+    }
     /// The tenant of the row a write sets a file of, read through the
     /// caller's wall outside any request's transaction: what the gate claims
     /// the file for.

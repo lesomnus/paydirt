@@ -9,8 +9,8 @@
 //! may write it on a row and download it. Files are kept in a flob namespace a
 //! tenant ([namespace_of]), and one the namespace does not hold and the
 //! store's pool does is taken into it by a claim. A file nothing refers to is
-//! kept: nothing here removes one, but [Store::erase] and [Store::empty], which
-//! an app calls.
+//! kept: nothing here removes one, but [Store::erase], [Store::erase_unheld]
+//! and [Store::empty], which an app calls.
 mod ask;
 pub mod bridge;
 #[cfg(test)]
@@ -24,6 +24,7 @@ pub mod handler;
 mod handler_tests;
 mod json;
 mod patch;
+mod refs;
 pub mod sandbox;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,7 @@ pub use error::{Error, Violation, at};
 pub use flob;
 pub use json::{Asset, Body, Ref};
 pub use patch::{Column, claim_patch};
+pub use refs::{Held, held_by, ref_of};
 
 use error::{failed, no_tenant, not_found};
 use flob::{AddMeta, BlobReader, Digest, Source, Stores};

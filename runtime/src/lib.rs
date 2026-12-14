@@ -269,6 +269,10 @@ pub struct Policy {
     /// write sets them: each `{name, json, number, immutable}`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<Value>,
+    /// The fields that hold a file the app's own layer claims and stamps: no
+    /// request writes them, and a row refers to their files all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stamped_assets: Vec<String>,
 }
 pub type Policies = BTreeMap<String, Policy>;
 /// Time and identity sources shared by all writes in a store, including nested writes.

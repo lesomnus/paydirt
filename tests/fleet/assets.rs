@@ -878,6 +878,105 @@ async fn a_tenant_emptied_is_not_listed() {
     }
 }
 
+/// TestEraseNowPassesOverWhatARowRefersTo: what an app that forgets a person
+/// erases now goes from the tenant's namespace at once, and a file a row still
+/// refers to is passed over and said to be.
+#[tokio::test]
+async fn erase_now_passes_over_what_a_row_refers_to() {
+    let b = build();
+    let s = b.served();
+    let a = b.uploaded_for(b.tenant, "a manual a robot refers to").await;
+    let v = row(s
+        .robots
+        .add(request(
+            json!({"tenant":b.tenant_ref(),"alias":"arm","manual":a}),
+        ))
+        .await
+        .unwrap()
+        .into_owned());
+    let held = v["manual"]["ref"]["digest"].as_str().unwrap().to_owned();
+    let gone = b
+        .uploaded_for(b.tenant, "a portrait of a person forgotten")
+        .await;
+    b.assets
+        .claim(&b.tenant, Some(&Asset::from_json(&gone).unwrap()))
+        .await
+        .unwrap();
+    let gone = gone["ref"]["digest"].as_str().unwrap().to_owned();
+
+    let (erased, kept) = b
+        .database(None)
+        .asset_erase(&b.tenant, &[&held, &gone])
+        .await
+        .unwrap();
+    assert_eq!(erased, vec![gone.clone()]);
+    assert_eq!(kept, vec![held.clone()]);
+
+    assert!(
+        b.assets.held(&b.tenant, &gone).await.is_err(),
+        "erased, and downloaded"
+    );
+    assert!(
+        b.assets.held(&b.tenant, &held).await.is_ok(),
+        "erased while a row refers to it"
+    );
+}
+
+/// TestTheReadOfTheRowsIsEveryRowInPages: the read of the columns is below the
+/// wall and of every tenant, and reaches past a page: more rows than a page,
+/// each with a file of its own, and every one is read.
+#[tokio::test]
+async fn the_read_of_the_rows_is_every_row_in_pages() {
+    use futures_util::TryStreamExt;
+    use std::collections::HashMap;
+    const N: usize = 1003;
+    let b = build();
+    let mut store = b.fixture.store(MODEL, POLICIES).unwrap();
+    let mut want = HashMap::new();
+    for i in 0..N {
+        let tenant = if i % 2 == 1 { b.other } else { b.tenant };
+        let manual = Asset {
+            body: Some(asset::Body::Embedded(format!("manual {i}").into_bytes())),
+            ..Default::default()
+        };
+        let a = b
+            .assets
+            .claim(&tenant, Some(&manual))
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .call(
+                &Scope::Internal,
+                Call {
+                    entity: "app.Robot".into(),
+                    method: "Add".into(),
+                    request: json!({
+                        "tenant":{"id":STANDARD.encode(tenant)},
+                        "alias":format!("arm-{i:04}"),
+                        "manual":a.to_json(),
+                    }),
+                },
+            )
+            .unwrap();
+        want.insert((tenant, a.reference().unwrap().digest.clone()), true);
+    }
+
+    let read: Vec<asset::Held> = b.database(None).asset_refs().try_collect().await.unwrap();
+    let mut got: HashMap<([u8; 16], String), usize> = HashMap::new();
+    for h in read {
+        *got.entry((
+            h.tenant.expect("a ref this server wrote names its tenant"),
+            h.digest,
+        ))
+        .or_default() += 1;
+    }
+    assert_eq!(got.len(), N);
+    for r in want.keys() {
+        assert_eq!(got.get(r), Some(&1), "{r:?}");
+    }
+}
+
 /// TestNoDirectoryIsNoStart, as the server's own check: a schema with a file
 /// does not serve with no store to claim it in, and names its files.
 #[test]
