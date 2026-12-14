@@ -70,6 +70,40 @@ pub fn client(router: Router) -> (ServiceTransport<ConnectRpcService>, ClientCon
         ClientConfig::new("http://app.test".parse().unwrap()),
     )
 }
+/// What `router` answers a POST to `path` of `body` as it is, with
+/// `headers`: a request no generated client makes, such as one carrying a
+/// field its message does not have. The status, and the body's first frame
+/// -- all of it for a unary call; for a stream, its first message or the end
+/// it ended with.
+pub async fn raw(
+    router: Router,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> (http::StatusCode, Vec<u8>) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let mut r = http::Request::builder()
+        .method("POST")
+        .uri(format!("http://app.test{path}"));
+    for (k, v) in headers {
+        r = r.header(*k, *v);
+    }
+    let r = r
+        .body(http_body_util::Full::new(bytes::Bytes::from(body)))
+        .expect("a request");
+    let res = ConnectRpcService::new(router)
+        .oneshot(r)
+        .await
+        .unwrap_or_else(|e| panic!("the router: {e:?}"));
+    let (parts, mut body) = res.into_parts();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame.expect("a frame of the body").into_data() {
+            return (parts.status, data.to_vec());
+        }
+    }
+    (parts.status, Vec::new())
+}
 #[track_caller]
 pub fn assert_code<T>(result: Result<T, ConnectError>, expected: ErrorCode) {
     match result {

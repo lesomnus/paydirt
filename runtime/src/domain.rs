@@ -132,6 +132,58 @@ impl Domains {
                 self.name(want)
             )));
         }
+        if names_no_row(id) {
+            return Err(Fault::invalid(format!(
+                "id: that one names no {}, so nothing may hold it",
+                self.name(got)
+            )));
+        }
         Ok(())
+    }
+}
+
+/// Whether `id` is the identifier of no row of its domain (payday's
+/// `pdid.None`): the domain and the bits that make it an identifier, and
+/// nothing else. A name of no row is sent on as it, so no row may hold it.
+pub fn names_no_row(id: &[u8]) -> bool {
+    id.len() == 16
+        && id.iter().enumerate().all(|(i, b)| match i {
+            6 | 8 => *b == 0x80,
+            9 => true,
+            _ => *b == 0,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No key is stored that names nobody, that is no identifier, that is of
+    /// another entity, or that is its entity's identifier of no row
+    /// (payday's `pdid.Mint`).
+    #[test]
+    fn a_key_is_one_this_app_could_make() {
+        let mut d = Domains::default();
+        d.register("app.Robot", 7, "").unwrap();
+        d.register("app.Cell", 10, "").unwrap();
+        let refused = |id: &[u8]| d.check_id(id, 7).unwrap_err().message;
+        assert!(d.check_id(&paydirt::mint(7), 7).is_ok());
+        assert_eq!(
+            refused(&[0; 16]),
+            "id: that one names nobody, so nothing may hold it"
+        );
+        assert_eq!(refused(&[1; 3]), "id: expected sixteen bytes");
+        assert!(refused(&[1; 16]).ends_with("is not an identifier this app makes"));
+        assert!(refused(&paydirt::mint(10)).starts_with("id: names a "));
+        let mut none = [0; 16];
+        (none[6], none[8], none[9]) = (0x80, 0x80, 7);
+        assert!(
+            refused(&none).starts_with("id: that one names no "),
+            "{}",
+            refused(&none)
+        );
+        // One bit more is an identifier like any other.
+        none[15] = 1;
+        assert!(d.check_id(&none, 7).is_ok());
     }
 }
