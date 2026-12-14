@@ -74,28 +74,56 @@ impl Store {
                 .collect()
         })
     }
-    pub fn acknowledge_event(&mut self, id: &[u8]) -> Result<()> {
+    /// Deletes the rows `ids`, in one statement.
+    pub fn acknowledge_events(&mut self, ids: &[Vec<u8>]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         self.transaction(&Scope::Internal, |tx| {
             let e = tx.owned_entity("OWN_OUTBOX")?;
             let table = quote(&e.table());
             let key = quote(&e.key().map_err(Fault::internal)?.column());
             let mut q = Query::default();
-            let param = q.param(Bind::Bytes(id.to_vec()), tx.db.dialect());
-            q.sql = format!("DELETE FROM {table} WHERE {key}={param}");
+            let params: Vec<_> = ids
+                .iter()
+                .map(|id| q.param(Bind::Bytes(id.clone()), tx.db.dialect()))
+                .collect();
+            q.sql = format!("DELETE FROM {table} WHERE {key} IN ({})", params.join(","));
             tx.db.exec(q)?;
             Ok(())
         })
     }
+    /// Publishes one batch of at most `limit` rows, oldest first, and answers
+    /// with how many it held. Every row of the batch is published before any
+    /// is deleted, and then the batch is deleted at once (payday's generated
+    /// drain): a pass that fails part way deletes nothing, and publishes
+    /// those rows again on the next one -- at least once, since what travels
+    /// is state and not a delta.
     pub async fn drain_once(&mut self, broker: &dyn Broker, limit: u32) -> Result<usize> {
         let batch = self.queued_events(limit)?;
-        let size = batch.len();
+        let mut ids = Vec::with_capacity(batch.len());
         for record in batch {
             broker
                 .publish(record.event)
                 .await
                 .map_err(Fault::internal)?;
-            self.acknowledge_event(&record.id)?;
+            ids.push(record.id);
         }
-        Ok(size)
+        self.acknowledge_events(&ids)?;
+        Ok(ids.len())
+    }
+    /// One pass of the drain: a batch of `limit`, and another for as long as
+    /// the last was full -- a queue that built up while the broker was away
+    /// drains in one pass, not one batch per tick. Answers with how many rows
+    /// it published.
+    pub async fn drain(&mut self, broker: &dyn Broker, limit: u32) -> Result<usize> {
+        let mut total = 0;
+        loop {
+            let n = self.drain_once(broker, limit).await?;
+            total += n;
+            if n == 0 || n < limit as usize {
+                return Ok(total);
+            }
+        }
     }
 }

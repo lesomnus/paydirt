@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 struct Publisher {
     attempts: Mutex<Vec<Event>>,
     refuse: bool,
+    /// Refuses every publish after this many were taken.
+    refuse_after: Option<usize>,
 }
 impl Broker for Publisher {
     fn subscribe(&self, _: Interest) -> BoxFuture<'_, Result<Subscription, String>> {
@@ -15,8 +17,9 @@ impl Broker for Publisher {
     }
     fn publish(&self, event: Event) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            self.attempts.lock().unwrap().push(event);
-            if self.refuse {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(event);
+            if self.refuse || self.refuse_after.is_some_and(|n| attempts.len() > n) {
                 Err("offline".into())
             } else {
                 Ok(())
@@ -134,8 +137,17 @@ fn resource_changes_keep_order_identity_and_replay_the_same_redacted_committed_b
                 ..Default::default()
             };
             assert!(rt.block_on(db.drain_once(&fail, 3)).is_err());
+            // A batch is published whole before any of it is deleted: a pass
+            // that fails part way deletes nothing (payday's drain).
+            let partial = Publisher {
+                refuse_after: Some(1),
+                ..Default::default()
+            };
+            assert!(rt.block_on(db.drain_once(&partial, 3)).is_err());
+            assert_eq!(db.queued_events(80).unwrap().len(), pending.len());
+            // One pass takes a batch after another while each is full.
             let retry = Publisher::default();
-            assert_eq!(rt.block_on(db.drain_once(&retry, 3)).unwrap(), 3);
+            assert_eq!(rt.block_on(db.drain(&retry, 2)).unwrap(), 3);
             assert_eq!(
                 fail.attempts.lock().unwrap()[0],
                 retry.attempts.lock().unwrap()[0]
