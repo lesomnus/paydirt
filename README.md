@@ -204,7 +204,7 @@ file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
 gate could not claim for one tenant.
 
 The native server does not start with such a field and no store. Name a directory
-in `app.json`, or hand a store in with `Database::with_assets`
+in `app.json`, keep the files in the app's database, or hand a store in with `Database::with_assets`
 (`paydirt::asset::Config::on` over any `paydirt::asset::flob::Stores`):
 
 ```json
@@ -212,8 +212,19 @@ in `app.json`, or hand a store in with `Database::with_assets`
            "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
 ```
 
-Every key but `dir` is optional, and zero is its default. There is no
-`database`: this server keeps no files in the app's database, and refuses the key.
+Every key but `dir` is optional, and zero is its default.
+`"database": true` in place of `dir` keeps the files in the app's own database
+(`DATABASE_URL`), in Go flob's SQL tables beside the app's (`flob_blob`,
+`flob_chunk`, `flob_ref`, `flob_meta`), which a payday app on the same database
+reads too. The server makes them as it opens the database, connecting as it does
+for its own tables (SQLite's busy timeout, PostgreSQL's `search_path` from the
+URL), and does not start on tables of a layout it does not know. It is for small
+files: the bytes are in the database's backups and replication.
+`max_upload_size` is also the largest file the tables take, and
+`max_open_conns` (zero is 8) the most connections the files hold to the database
+at once; an upload or a download past it waits for one. A file erased leaves its
+bytes until a reclaim of the store takes them. `dir` and `database` together are
+refused.
 An unknown key in the block is refused too. Nothing removes a file no row refers
 to; an app erases with `Store::erase` or empties a tenant with `Store::empty`.
 Under the sandbox the files are kept where the database is, in memory or in the

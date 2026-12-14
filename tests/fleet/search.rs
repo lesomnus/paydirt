@@ -18,24 +18,31 @@ use fleet::{
         shared::ThingServiceClient,
     },
     storage::SEARCH_TABLE,
-    transport::{Database, MODEL, POLICIES, SearchLimits},
+    transport::{self, Database, MODEL, POLICIES, SearchLimits},
 };
 use paydirt::search::{
     Error, Found, Fresh, Indexer, Names, memory::Memory, shape_of,
 };
-use paydirt_store::{Call, Scope, ScopeRule, Store, search::Source};
+use paydirt_store::{Call, Scope, ScopeRule, Store, relation::Options, search::Source};
+use paydirt_test::relation::Engine;
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-/// A deployment of this app with an engine named, and the index kept for it.
+/// A deployment of this app with an engine named, and the index kept for it;
+/// once [`Kept::guarded`], a Guard of `rels` over every entity on every server
+/// it serves, `rels` told every row there is.
 struct Kept {
     fixture: paydirt_test::Fixture,
     tenant: [u8; 16],
     engine: Memory,
     index: Indexer,
+    rels: Engine,
+    guarded: Cell<bool>,
+    skip: Cell<Option<&'static str>>,
 }
 
 fn kept() -> Kept {
@@ -52,7 +59,11 @@ fn kept() -> Kept {
         tenant,
         engine,
         index,
+        rels: Engine::new(),
+        guarded: Cell::new(false),
+        skip: Cell::new(None),
     };
+    k.rels.exist(&[tenant]);
     k.store()
         .seed(vec![(
             "app.Tenant".into(),
@@ -100,7 +111,23 @@ impl Kept {
         if let Some((fresh, limits)) = engine {
             db = db.with_search(fresh, limits);
         }
+        if self.guarded.get() {
+            let skip = self.skip.get();
+            let o = Options {
+                entities: vec!["*.*".into()],
+                skip: skip.map(|m| Arc::new(move |v: &str| v == m) as _),
+                ..Default::default()
+            };
+            db = db.with_relations(transport::relations(self.rels.arc(), o).unwrap());
+        }
         db
+    }
+
+    /// Every server served from here on with a Guard of `rels` over every
+    /// entity (payday's `searched.guarded`).
+    fn guarded(&self) -> &Engine {
+        self.guarded.set(true);
+        &self.rels
     }
 
     /// `db` served to a caller who sends `headers`.
@@ -136,7 +163,7 @@ impl Kept {
 
     /// A second tenant, "other", which the member is not.
     fn other(&self) -> [u8; 16] {
-        let other = paydirt_test::id(1, 301);
+        let other = self.told(paydirt_test::id(1, 301));
         self.store()
             .seed(vec![(
                 "app.Tenant".into(),
@@ -161,12 +188,18 @@ impl Kept {
     }
 
     fn robot_in(&self, tenant: [u8; 16], alias: &str, keeper: &str) -> [u8; 16] {
-        id_of(&self.call_in(
+        self.told(id_of(&self.call_in(
             tenant,
             "app.Robot",
             "Add",
             json!({"tenant":{"id":STANDARD.encode(tenant)},"alias":alias,"keeper":keeper}),
-        )["id"])
+        )["id"]))
+    }
+
+    /// `id`, told to the relations as a row there is.
+    fn told(&self, id: [u8; 16]) -> [u8; 16] {
+        self.rels.exist(&[id]);
+        id
     }
 
     /// Erases a row beneath the servers, as `tenant`: the index has it until
@@ -193,7 +226,7 @@ impl Kept {
                 },
             )
             .unwrap();
-        id_of(&row["id"])
+        self.told(id_of(&row["id"]))
     }
 
     fn robot(&self, alias: &str, keeper: &str) -> [u8; 16] {
@@ -876,17 +909,20 @@ async fn search_says_what_it_did_not_read() {
     assert!(res.incomplete.is_empty());
 }
 
-/// payday's TestSearchAnswersNoRowItsReadWouldNot, but for its relations half
-/// (#133), on both paths: never answered -- a row of a tenant the caller does
-/// not see; any row of a type whose List the caller's policy refuses; a row
-/// erased (and still in the engine's index). The engine is asked with the
-/// wall as a condition.
+/// payday's TestSearchAnswersNoRowItsReadWouldNot: on both paths, never
+/// answered -- a row of a tenant the caller does not see; a row the
+/// relationship engine refuses the caller a read of; any row of a type whose
+/// List the caller's policy refuses; a row erased (and still in the engine's
+/// index). The engine is asked with the wall and the relations as conditions.
 #[tokio::test]
 async fn search_answers_no_row_its_read_would_not() {
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
-    k.robot("zk-mine", "");
+    let mine = k.robot("zk-mine", "");
     k.robot_in(other, "zk-theirs", "");
+    let refused = k.robot("zk-refused", "");
+    rels.refuse(&[refused]);
     k.thing("zk-thing");
     let erased = k.thing("zk-erased");
     // Erased after it was indexed, so that the engine's index still holds it.
@@ -903,10 +939,14 @@ async fn search_answers_no_row_its_read_would_not() {
         found.sort();
         assert_eq!(found, ["zk-mine", "zk-thing"], "{engine}");
         assert!(!res.more, "{engine}");
-        for q in k.engine.take_queries() {
+        let qs = k.engine.take_queries();
+        assert_eq!(engine, !qs.is_empty());
+        for q in qs {
             for kind in q.kinds {
                 if kind.kind == "robot" {
                     assert_eq!(kind.tenants, paydirt::search::Set::only([k.tenant]), "the wall, as a condition");
+                    assert!(!kind.readable.all, "the relations, as a condition");
+                    assert!(kind.readable.has(&mine) && !kind.readable.has(&refused));
                 }
             }
         }
@@ -926,21 +966,23 @@ async fn search_answers_no_row_its_read_would_not() {
     }
 }
 
-/// payday's TestSearchHoldsALyingEngineToTheReadPath, but for its relations
-/// half (#133): whatever the engine answers -- rows of every tenant, rows
-/// that do not exist, past its limit, `more` the wrong way round, or anything
-/// at all -- only rows the caller's own reads answer leave (the index here
-/// holds the tenants' documents too, which payday's fixture does not), and
-/// the query it
-/// was asked carried the wall as a condition, the limit, one and the slack,
-/// and no more than the cap.
+/// payday's TestSearchHoldsALyingEngineToTheReadPath: whatever the engine
+/// answers -- rows of every tenant, rows the relations refuse, rows that do
+/// not exist, past its limit, `more` the wrong way round, or anything at all
+/// -- only rows the caller's own reads answer leave (the index here holds the
+/// tenants' documents too, which payday's fixture does not), and the query it
+/// was asked carried the wall and the relations as conditions, the limit, one
+/// and the slack, and no more than the cap.
 #[tokio::test]
 async fn search_holds_a_lying_engine_to_the_read_path() {
     use paydirt::search::{Candidate, Set};
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
     let mine = k.robot("zk-mine", "");
     let theirs = k.robot_in(other, "zk-theirs", "");
+    let refused = k.robot("zk-refused", "");
+    rels.refuse(&[refused]);
     let ghost = paydirt::mint(mine[9]);
     k.drain().await;
     let s = k.served(SearchLimits::default());
@@ -951,12 +993,12 @@ async fn search_holds_a_lying_engine_to_the_read_path() {
         ("any text", Box::new(|e: &Memory| { e.ignore_text().ignore_tenants().ignore_readable(); })),
         ("no limit", Box::new(|e: &Memory| { e.ignore_limit().ignore_tenants().ignore_readable(); })),
         ("more flipped", Box::new(|e: &Memory| { e.flip_more().ignore_tenants(); })),
-        ("invented", Box::new(move |e: &Memory| { e.invent([robot(ghost), robot(theirs)]); })),
+        ("invented", Box::new(move |e: &Memory| { e.invent([robot(ghost), robot(theirs), robot(refused)]); })),
         ("anything", Box::new(move |e: &Memory| {
             let tenant = Candidate { kind: "tenant".into(), id: other };
             let cell = Candidate { kind: "cell".into(), id: mine };
             e.find_with(Arc::new(move |_| Found {
-                hits: vec![robot(theirs), robot(ghost), tenant.clone(), cell.clone(), robot(mine)],
+                hits: vec![robot(theirs), robot(refused), robot(ghost), tenant.clone(), cell.clone(), robot(mine)],
                 more: true,
             }));
         })),
@@ -980,31 +1022,40 @@ async fn search_holds_a_lying_engine_to_the_read_path() {
             for kind in q.kinds {
                 let want = if kind.kind == "thing" { Set::every() } else { Set::only([k.tenant]) };
                 assert_eq!(kind.tenants, want, "{what}: {}", kind.kind);
+                if kind.kind == "robot" {
+                    assert!(!kind.readable.all, "{what}");
+                    assert!(kind.readable.has(&mine) && !kind.readable.has(&refused), "{what}");
+                }
             }
         }
     }
     k.engine.honest();
 }
 
-/// payday's TestSearchByFragmentsOfAnUnreadableRowTellsNothing, but for its
-/// relations half (#133): asking by longer and longer fragments of the name
-/// of another tenant's row is answered exactly as it is when no such name
-/// exists -- the same hits, the same `more`, the same report -- on both
-/// paths.
+/// payday's TestSearchByFragmentsOfAnUnreadableRowTellsNothing: asking by
+/// longer and longer fragments of the name of a row the caller cannot read --
+/// another tenant's, and one the relations refuse -- is answered exactly as it
+/// is when no such name exists: the same hits, the same `more`, the same
+/// report. On both paths.
 #[tokio::test]
 async fn search_by_fragments_of_an_unreadable_row_tells_nothing() {
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
     k.robot("qx-public-1", "");
     k.robot("qx-public-2", "");
+    let refused = k.robot("qx-refused-77", "");
+    rels.refuse(&[refused]);
     // Three of theirs, so that what an engine would say of them past one more
     // than the limit -- its own `more` -- is something to tell.
     let theirs: Vec<_> = ["qx-secret-77", "qx-secret-78", "qx-secret-79"]
         .iter()
         .map(|v| k.robot_in(other, v, ""))
         .collect();
-    let name = "qx-secret-77";
-    let fragments: Vec<_> = (1..=name.len()).map(|i| &name[..i]).collect();
+    let fragments: Vec<_> = ["qx-secret-77", "qx-refused-77"]
+        .iter()
+        .flat_map(|name| (1..=name.len()).map(|i| &name[..i]))
+        .collect();
     let answers = async || {
         let mut out = Vec::new();
         for (engine, s) in k.paths(SearchLimits::default()).await {
@@ -1018,10 +1069,10 @@ async fn search_by_fragments_of_an_unreadable_row_tells_nothing() {
         out
     };
     let before = answers().await;
-    // Their rows named otherwise, as if their names had never been.
-    for id in &theirs {
+    // The rows named otherwise, as if their names had never been.
+    for (tenant, id) in theirs.iter().map(|v| (other, v)).chain([(k.tenant, &refused)]) {
         k.call_in(
-            other,
+            tenant,
             "app.Robot",
             "Patch",
             json!({"ref":{"id":STANDARD.encode(id)},"alias":format!("zz-{}",hex::encode(id)),"dateUpdatedForce":true}),
@@ -1123,20 +1174,22 @@ async fn search_answers_each_row_as_its_get_does() {
     }
 }
 
-/// payday's TestSearchWithNoFrameFindsNothing, but for its relations half
-/// (#133), and TestSearchServedToAnybodyFindsNothing: a call nobody vouched
-/// for -- which gets this far because this deployment serves Search to
-/// anybody -- is refused every type, Unauthenticated where the request names
-/// it, global or not, and an empty answer where it does not; the type's own
-/// List is refused it on the way in. The engine is asked nothing; with a
-/// credential, the same search finds. On both paths.
+/// payday's TestSearchWithNoFrameFindsNothing and
+/// TestSearchServedToAnybodyFindsNothing: a call nobody vouched for -- which
+/// gets this far because this deployment serves Search to anybody -- is
+/// refused every type, Unauthenticated where the request names it, global or
+/// not, and an empty answer where it does not; the type's own List is refused
+/// it on the way in. The engine is asked nothing; with a credential, the same
+/// search finds. On both paths, with and without relations.
 #[tokio::test]
 async fn search_with_no_frame_finds_nothing() {
     let k = kept();
     k.robot("nf-robot", "");
     k.thing("nf-thing");
     k.drain().await;
-    for engine in [false, true] {
+    for (guarded, engine) in [(false, false), (false, true), (true, false), (true, true)] {
+        k.guarded.set(guarded);
+        k.rels.reset();
         let fresh = || engine.then(|| (Fresh::new(k.index.clone()), SearchLimits::default()));
         let anybody = k.serve_as(k.database(k.store(), fresh()), &[]);
         k.engine.take_queries();
@@ -1149,6 +1202,7 @@ async fn search_with_no_frame_finds_nothing() {
         let listed = anybody.things.list(serde_json::from_value(json!({})).unwrap()).await;
         assert_eq!(listed.unwrap_err().code, ErrorCode::Unauthenticated, "its List is not served to anybody");
         assert!(k.engine.take_queries().is_empty(), "{engine}: the engine was asked for nobody");
+        assert!(k.rels.queries().is_empty() && k.rels.listings().is_empty(), "{engine}: the relations were asked of nobody");
         let s = k.serve(k.store(), fresh());
         let mut found = names(&search(&s, json!({"query":"nf"})).await.unwrap());
         found.sort();
@@ -1252,19 +1306,25 @@ async fn search_at_its_cap_says_there_may_be_more() {
     assert!(!res.more);
 }
 
-/// payday's TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough, but for
-/// its relations half (#133): of the candidates an engine answers -- another
-/// tenant's row, an identifier of another type named as a robot, a type no
-/// search finds, the same row twice, a row past the limit -- only the
-/// caller's row is answered, and the engine was asked with the wall as a
-/// condition.
+/// payday's TestSearchReadsOnAnEnginesWordOnlyWhatItsQueryLetThrough: of the
+/// candidates an engine answers -- another tenant's row, a row outside the
+/// rows the relations let the caller read, an identifier of another type
+/// named as a robot, a type no search finds, the same row twice, a row past
+/// the limit -- only the caller's row is answered, and the engine was asked
+/// with the wall and the relations as conditions. What is read back is held
+/// here by what the relations were asked of it: the caller's row and the
+/// other tenant's, which cannot be told from it before it is read, and
+/// nothing dropped before.
 #[tokio::test]
 async fn search_reads_on_an_engines_word_only_what_its_query_let_through() {
     use paydirt::search::{Candidate, Set};
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
     let mine = k.robot("lx-mine", "");
     let theirs = k.robot_in(other, "lx-theirs", "");
+    let refused = k.robot("lx-refused", "");
+    rels.refuse(&[refused]);
     let past = k.robot("lx-past", "");
     let thing = k.thing("lx-thing");
     k.drain().await;
@@ -1274,6 +1334,7 @@ async fn search_reads_on_an_engines_word_only_what_its_query_let_through() {
         let mut vs = vec![
             robot(mine),
             robot(theirs),
+            robot(refused),
             robot(thing),
             Candidate { kind: "cell".into(), id: mine },
             robot(mine),
@@ -1285,17 +1346,27 @@ async fn search_reads_on_an_engines_word_only_what_its_query_let_through() {
         Found { hits: vs, more: true }
     }));
     k.engine.take_queries();
+    rels.reset();
     let res = search(&s, json!({"query":"lx","limit":5})).await.unwrap();
     assert_eq!(names(&res), ["lx-mine"]);
     for q in k.engine.take_queries() {
         for kind in q.kinds {
             if kind.kind == "robot" {
                 assert_eq!(kind.tenants, Set::only([k.tenant]));
+                assert!(!kind.readable.has(&refused) && kind.readable.has(&past));
             }
         }
     }
-    // The identifier's domain is all that tells a thing from a robot before it
-    // is read.
+    let asked: std::collections::BTreeSet<_> = rels
+        .queries()
+        .iter()
+        .flat_map(|q| q.items.iter().filter(|v| v.entity == "app.Robot").map(|v| v.object))
+        .collect();
+    assert_eq!(asked, [mine, theirs].into_iter().collect(), "read back");
+    // With no relations every row is readable, and the identifier's domain is
+    // all that tells a thing from a robot before it is read.
+    k.guarded.set(false);
+    let s = k.served(SearchLimits::default());
     k.engine.find_with(Arc::new(move |_| Found {
         hits: vec![robot(thing), robot(mine)],
         more: false,
@@ -1394,7 +1465,7 @@ async fn guessed(k: &Kept, store: &dyn Fn() -> Store) -> (std::collections::BTre
 fn the_same(before: &std::collections::BTreeMap<Asked, SearchResponse>, after: &std::collections::BTreeMap<Asked, SearchResponse>) {
     for (k, res) in before {
         for v in names(res) {
-            assert!(!["hush", "hush-alpha", "hush-theirs", "q-hidden"].contains(&v.as_str()), "{k:?}: {v}");
+            assert!(!["hush", "hush-alpha", "hush-refused", "hush-theirs", "q-hidden"].contains(&v.as_str()), "{k:?}: {v}");
         }
     }
     for (k, res) in after {
@@ -1410,21 +1481,23 @@ fn the_same(before: &std::collections::BTreeMap<Asked, SearchResponse>, after: &
     }
 }
 
-/// The caller's rows payday's case compares by, two for each guess, and
-/// another tenant's.
-fn guessed_rows(k: &Kept) -> ([u8; 16], [u8; 16]) {
+/// The caller's rows payday's case compares by, two for each guess, a row the
+/// relations refuse -- of every server from here on -- and another tenant's.
+fn guessed_rows(k: &Kept) -> ([u8; 16], [u8; 16], [u8; 16]) {
     for g in GUESSES {
         k.robot(&format!("{g}z1"), "here");
         k.robot(&format!("{g}z2"), "here");
     }
+    let refused = k.robot("hush-refused", "here");
+    k.guarded().refuse(&[refused]);
     let other = k.other();
-    (other, k.robot_in(other, "hush-theirs", "here"))
+    (refused, other, k.robot_in(other, "hush-theirs", "here"))
 }
 
-/// payday's TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere, but for its
-/// relations half (#133): every guess at the name of a row the caller cannot
-/// read -- several, one equal to a guess and so ranked above every row the
-/// caller can read -- with a row of another tenant beside them, in every mode
+/// payday's TestSearchAnswersAsIfTheRowsItCannotReadWereNotThere: every guess
+/// at the name of a row the caller cannot read -- several, one equal to a
+/// guess and so ranked above every row the caller can read -- with a row the
+/// relations refuse and a row of another tenant beside them, in every mode
 /// and at two limits, with the first slack and a slack of one, is answered
 /// exactly as it is once those rows are erased. On both paths, for rows
 /// hidden by the app's own scope, whose type is then never asked of the
@@ -1435,7 +1508,7 @@ async fn search_answers_as_if_the_rows_it_cannot_read_were_not_there() {
     // Hidden by its scope.
     let k = kept();
     let hidden: Vec<_> = UNREADABLE.iter().map(|v| k.robot(v, "hid")).collect();
-    let (other, theirs) = guessed_rows(&k);
+    let (refused, other, theirs) = guessed_rows(&k);
     k.drain().await;
     let scoped = || k.store().with_scopes(vec![Arc::new(kept_here)]).unwrap();
     let get: fleet::proto::app::RobotGetRequest = serde_json::from_value(json!({"ref":{"id":STANDARD.encode(hidden[1])}})).unwrap();
@@ -1443,7 +1516,7 @@ async fn search_answers_as_if_the_rows_it_cannot_read_were_not_there() {
     assert_eq!(err.code, ErrorCode::NotFound, "the hidden row is readable; the test is wrong");
     let (before, _, queries) = guessed(&k, &scoped).await;
     assert_eq!(queries, 0, "the engine was asked about a type the scope narrows");
-    for id in hidden {
+    for id in hidden.into_iter().chain([refused]) {
         k.erase_in(k.tenant, "app.Robot", id);
     }
     k.erase_in(other, "app.Robot", theirs);
@@ -1454,7 +1527,7 @@ async fn search_answers_as_if_the_rows_it_cannot_read_were_not_there() {
     // Stale in the index.
     let k = kept();
     let gone: Vec<_> = UNREADABLE.iter().map(|v| k.robot(v, "")).collect();
-    let (other, theirs) = guessed_rows(&k);
+    let (refused, other, theirs) = guessed_rows(&k);
     k.drain().await;
     for id in gone {
         k.erase_in(k.tenant, "app.Robot", id);
@@ -1464,6 +1537,7 @@ async fn search_answers_as_if_the_rows_it_cannot_read_were_not_there() {
     // With a slack of one, the entries ranked first are what has it asked
     // again.
     assert!(queries > searches, "the engine was never asked again; the test is not about that");
+    k.erase_in(k.tenant, "app.Robot", refused);
     k.erase_in(other, "app.Robot", theirs);
     k.drain().await;
     let (after, _, _) = guessed(&k, &plain).await;
@@ -1837,17 +1911,20 @@ async fn index_follows_the_served_write_paths() {
     assert!(after > before, "Move, an RPC of the app's own: a later version ({before} then {after})");
 }
 
-/// payday's TestIndexFilledByTheLoopShowsNothingUnreadable, but for its
-/// relations half (#133): with the index filled by the loop from this app's
-/// writes, another tenant's row and an erased row are never answered, with
-/// the engine honest and lying about tenants and readable rows; the erased
-/// row's document is gone once its line is taken.
+/// payday's TestIndexFilledByTheLoopShowsNothingUnreadable: with the index
+/// filled by the loop from this app's writes, another tenant's row, a row the
+/// relations refuse and an erased row are never answered, with the engine
+/// honest and lying about tenants and readable rows; the erased row's
+/// document is gone once its line is taken.
 #[tokio::test]
 async fn index_filled_by_the_loop_shows_nothing_unreadable() {
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
     k.robot("zk-mine", "");
     k.robot_in(other, "zk-theirs", "");
+    let refused = k.robot("zk-refused", "");
+    rels.refuse(&[refused]);
     k.thing("zk-thing");
     let erased = k.thing("zk-erased");
     k.drain().await;
@@ -1873,18 +1950,21 @@ async fn index_filled_by_the_loop_shows_nothing_unreadable() {
     assert!(k.engine.doc("thing", erased).is_none());
 }
 
-/// payday's TestAnIndexMadeAgainShowsNothingUnreadable, but for its relations
-/// half (#133): with the index made by a reindex, an erased row is not in it,
-/// and another tenant's row and the erased one are never answered, with the
-/// engine honest, lying about tenants and readable rows, and answering rows
-/// that are not there.
+/// payday's TestAnIndexMadeAgainShowsNothingUnreadable: with the index made by
+/// a reindex, an erased row is not in it, and another tenant's row, a row the
+/// relations refuse and the erased one are never answered, with the engine
+/// honest, lying about tenants and readable rows, and answering rows that are
+/// not there.
 #[tokio::test]
 async fn an_index_made_again_shows_nothing_unreadable() {
     use paydirt::search::Candidate;
     let k = kept();
+    let rels = k.guarded();
     let other = k.other();
     let mine = k.robot("zk-mine", "");
     k.robot_in(other, "zk-theirs", "");
+    let refused = k.robot("zk-refused", "");
+    rels.refuse(&[refused]);
     k.thing("zk-thing");
     let erased = k.thing("zk-erased");
     k.erase_in(k.tenant, "shared.Thing", erased);
@@ -1899,7 +1979,11 @@ async fn an_index_made_again_shows_nothing_unreadable() {
         ("every tenant", Box::new(|e| { e.ignore_tenants(); })),
         ("every row", Box::new(|e| { e.ignore_readable().ignore_tenants(); })),
         ("rows that are not there", Box::new(move |e| {
-            e.invent([Candidate { kind: "thing".into(), id: erased }, Candidate { kind: "robot".into(), id: ghost }]);
+            e.invent([
+                Candidate { kind: "thing".into(), id: erased },
+                Candidate { kind: "robot".into(), id: ghost },
+                Candidate { kind: "robot".into(), id: refused },
+            ]);
         })),
     ];
     for (what, tell) in lies {
@@ -1949,4 +2033,129 @@ async fn search_as_a_represented_caller_finds_what_both_parties_see() {
             assert_eq!(names(&res), want, "{engine} {who}: what the search finds");
         }
     }
+}
+
+/// payday's TestSearchIsAskedOfTheRelationsAsSearch: over the wire, a row the
+/// relations refuse is not found, and what the relations are asked -- the
+/// listing a search narrows by, and the check of what it reads back -- names
+/// `/payday.ResourceService/Search` as its method, the RPC served, and the
+/// type's List as the operation. On both paths.
+#[tokio::test]
+async fn search_is_asked_of_the_relations_as_search() {
+    let k = kept();
+    let rels = k.guarded();
+    k.robot("wr-mine", "");
+    let refused = k.robot("wr-refused", "");
+    rels.refuse(&[refused]);
+    for (engine, s) in k.paths(SearchLimits::default()).await {
+        rels.reset();
+        let res = search(&s, json!({"query":"wr","types":["app.Robot"]})).await.unwrap();
+        assert_eq!(names(&res), ["wr-mine"], "{engine}");
+        let ls = rels.listings();
+        assert!(!ls.is_empty(), "{engine}");
+        for l in ls {
+            assert_eq!((l.method.as_str(), l.by.as_str()), (SEARCH, ROBOT_LIST), "{engine}");
+        }
+        let qs = rels.queries();
+        if engine {
+            assert!(!qs.is_empty(), "what was read back was not checked");
+        }
+        for q in qs {
+            assert_eq!(q.method, SEARCH, "{engine}");
+        }
+    }
+}
+
+/// payday's TestSearchUnderASkipOfSearchIsNotAskedOfTheRelations: the Guard's
+/// skip is asked with the RPC served, so an app that skips
+/// `/payday.ResourceService/Search` has its relations asked nothing for every
+/// read a search makes, and a row they refuse is found. Skipping a type's List
+/// skips that RPC alone, and a search still asks. On both paths.
+#[tokio::test]
+async fn search_under_a_skip_of_search_is_not_asked_of_the_relations() {
+    let k = kept();
+    let rels = k.guarded();
+    k.robot("sk-mine", "");
+    let refused = k.robot("sk-refused", "");
+    rels.refuse(&[refused]);
+    for skip in [SEARCH, ROBOT_LIST] {
+        k.skip.set(Some(skip));
+        for (engine, s) in k.paths(SearchLimits::default()).await {
+            rels.reset();
+            let res = search(&s, json!({"query":"sk","types":["app.Robot"]})).await.unwrap();
+            let mut found = names(&res);
+            found.sort();
+            if skip == SEARCH {
+                assert_eq!(found, ["sk-mine", "sk-refused"], "{skip} {engine}");
+                assert!(rels.queries().is_empty() && rels.listings().is_empty(), "{skip} {engine}");
+            } else {
+                assert_eq!(found, ["sk-mine"], "{skip} {engine}");
+            }
+        }
+    }
+}
+
+/// payday's TestSearchIsTheSameWithNoRelationsAndAnAllowingGuard: a server
+/// whose relationship engine allows everything answers every search as one
+/// with none does, on both paths.
+#[tokio::test]
+async fn search_is_the_same_with_no_relations_and_an_allowing_guard() {
+    let k = kept();
+    let other = k.other();
+    k.robot("same-1", "Kim");
+    k.robot_in(other, "same-2", "");
+    k.thing("same-thing");
+    let asks = [
+        json!({"query":"same"}),
+        json!({"query":"SAME-","limit":1}),
+        json!({"query":"kim","fields":["keeper"]}),
+        json!({"query":"acme"}),
+        json!({"query":"same","types":["app.Robot"]}),
+    ];
+    let mut answers = Vec::new();
+    for guarded in [false, true] {
+        k.guarded.set(guarded);
+        for (engine, s) in k.paths(SearchLimits::default()).await {
+            for q in &asks {
+                answers.push(((engine, q.clone()), search(&s, q.clone()).await.unwrap()));
+            }
+        }
+    }
+    assert!(!k.rels.listings().is_empty(), "the allowing Guard was asked nothing");
+    let (plain, allowing) = answers.split_at(answers.len() / 2);
+    for ((what, a), (_, b)) in plain.iter().zip(allowing) {
+        assert_eq!(a, b, "{what:?}: {:?} and {:?}", names(a), names(b));
+        assert!(!a.hits.is_empty(), "{what:?}");
+    }
+}
+
+/// payday's TestSearchDropsACandidateTheRelationsRefuseWhenItIsRead: where the
+/// relationship engine lists a row and then refuses a read of it -- the two
+/// can disagree for a moment in a real engine -- the List the candidates are
+/// read back by leaves that row out, as a List filtered by reference leaves
+/// out a key it refuses, and answers the rest: the search is not failed by a
+/// row the caller cannot read.
+#[tokio::test]
+async fn search_drops_a_candidate_the_relations_refuse_when_it_is_read() {
+    use paydirt_store::relation::Readable;
+    let k = kept();
+    let rels = k.guarded();
+    let a = k.robot("rr-a", "");
+    let b = k.robot("rr-b", "");
+    let refused = k.robot("rr-refused", "");
+    rels.list_with(move |l| {
+        Ok(if l.kind == "robot" { Readable::Ids(vec![a, b, refused]) } else { Readable::All })
+    });
+    rels.refuse_with(move |_, v| v.object == refused);
+    k.drain().await;
+    let s = k.served(SearchLimits::default());
+    for q in [json!({"query":"rr","types":["app.Robot"]}), json!({"query":"rr"})] {
+        let res = search(&s, q.clone()).await.unwrap();
+        let mut found = names(&res);
+        found.sort();
+        assert_eq!(found, ["rr-a", "rr-b"], "{q}");
+        assert!(!res.more, "{q}");
+    }
+    let checked = rels.queries().iter().any(|q| q.items.iter().any(|v| v.object == refused));
+    assert!(checked, "the refused row was never asked about; the test is not about that");
 }

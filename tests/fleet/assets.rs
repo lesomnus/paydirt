@@ -1534,3 +1534,119 @@ async fn the_client_is_refused_by_code() {
         vec!["manual.name"]
     );
 }
+
+/// The files of `asset_config` as `serve` opens them, on the fixture's
+/// database: connected to as the app's own database is.
+async fn files_in(fixture: &paydirt_test::Fixture, config: &asset::Config) -> Result<Option<Arc<Store>>, String> {
+    config.store_in(Some(paydirt_store::files_connector(&fixture.url()))).await
+}
+
+fn in_database() -> asset::Config {
+    asset::Config {
+        database: true,
+        ..Default::default()
+    }
+}
+
+/// TestAServerWhoseFilesHaveNoTablesDoesNotStart: under `assets.database`
+/// the files' tables are made as the server opens the database, as the app's
+/// own are, after the app's: a database with the app's tables and none of
+/// the files' gets them as it starts. Tables of a layout this build does not
+/// know are refused as it starts, naming them, and the server does not
+/// start; the same database with them made serves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_whose_files_tables_are_not_its_own_does_not_start() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    fixture.store(MODEL, POLICIES).unwrap();
+    assert_eq!(fixture.count("flob_meta"), None, "no table of the files'");
+
+    fixture.execute("CREATE TABLE flob_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO flob_meta (k, v) VALUES ('schema', '0');");
+    let err = files_in(&fixture, &in_database()).await.err().expect("tables of another layout");
+    assert!(err.contains("assets.database"), "{err}");
+    assert!(err.contains("not this build's"), "{err}");
+    assert!(err.contains("flob_"), "{err}");
+
+    fixture.execute("DROP TABLE flob_meta;");
+    let assets = files_in(&fixture, &in_database()).await.unwrap().expect("a store");
+    check_assets(Some(&assets)).unwrap();
+    for table in ["flob_blob", "flob_chunk", "flob_ref", "flob_meta"] {
+        assert!(fixture.count(table).is_some(), "{table} was not made");
+    }
+}
+
+/// TestFilesElsewhereAreAskedNothing: a directory has nothing to make in the
+/// database, which is not connected to; and memory is handed in, with no
+/// database to ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_elsewhere_are_asked_nothing() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    fixture.store(MODEL, POLICIES).unwrap();
+    let dir = std::env::temp_dir().join(format!("files-{}", uuid::Uuid::now_v7()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let url = fixture.url();
+    let connect: flob::SqlConnector = Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        paydirt_store::files_connector(&url)()
+    });
+    let config = asset::Config {
+        dir: Some(dir.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let assets = config.store_in(Some(connect)).await.unwrap().expect("the directory's");
+    check_assets(Some(&assets)).unwrap();
+    let memory = asset::Config::default().on(Arc::new(flob::MemStores::new())).unwrap();
+    check_assets(Some(&memory)).unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "the database was asked");
+    assert_eq!(fixture.count("flob_meta"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// TestTheFilesAreKeptInOnePlace: a directory and the database both is
+/// refused as the server starts, naming both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_files_are_kept_in_one_place() {
+    let fixture = paydirt_test::Fixture::new().unwrap();
+    let config = asset::Config {
+        dir: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        database: true,
+        ..Default::default()
+    };
+    let err = files_in(&fixture, &config).await.err().expect("both");
+    assert!(err.contains("assets.dir and assets.database"), "{err}");
+    let err = in_database().store().err().expect("no database to keep them in");
+    assert!(err.contains("assets.database"), "{err}");
+}
+
+/// TestAFileInTheDatabaseIsInItsTablesForTheNextProcess: under
+/// `database: true` an upload and the row's claim are rows beside the app's,
+/// and a second process on the same database -- the next start, or another
+/// replica -- serves the file the first was sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_in_the_database_is_in_its_tables_for_the_next_process() {
+    use asset::client::Upload;
+    let mut b = build();
+    assert_eq!(b.fixture.count("flob_meta"), None, "no table before the server opens the database");
+    b.assets = files_in(&b.fixture, &in_database()).await.unwrap().unwrap();
+
+    let content = b"a file kept beside the rows";
+    let c = files_of(&b.listening(None).await, Some("member"));
+    let up = c.upload_bytes(content, Upload::default().name("manual.txt")).await.unwrap();
+    let v = row(b
+        .served()
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-01","manual":up.to_json()})))
+        .await
+        .unwrap()
+        .into_owned());
+    assert_eq!(b.fixture.count("flob_ref"), Some(1), "the upload's, which the claim found where it was");
+    assert_eq!(b.fixture.count("flob_blob"), Some(1), "one copy of the bytes");
+
+    let again = Built {
+        assets: files_in(&b.fixture, &in_database()).await.unwrap().unwrap(),
+        ..b
+    };
+    let c = files_of(&again.listening(None).await, Some("member"));
+    let down = c.download(&Asset::from_json(&v["manual"]).unwrap()).await.unwrap();
+    assert_eq!(down, content);
+}

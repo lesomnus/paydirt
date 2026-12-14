@@ -55,8 +55,8 @@ pub const DECIDED: &[&str] = &[
 
 /// The store's calls that are sent as they are, each with why: none reads or
 /// writes a row of its entity for the caller. Every other call -- the rest of
-/// a row's past, the resource stream's visibility and search's narrowing --
-/// is refused, [super::UNHELD], where a Guard decides its entity.
+/// a row's past, a tenant's past expired -- is refused, [super::UNHELD], where
+/// a Guard decides its entity.
 pub const UNDECIDED: &[(&str, &str)] = &[
     (
         "$relation_names",
@@ -86,13 +86,16 @@ pub const UNDECIDED: &[(&str, &str)] = &[
         "$check_add_many",
         "an AddMany's input checked before its transaction; the AddMany is decided",
     ),
+    (
+        "$search_narrowing",
+        "the tenants a search asks its engine in, under the wall alone; the rows the relations let it read are asked of the Lister after",
+    ),
 ];
 
 /// The store's calls the relations hold no decision of, refused
 /// ([super::UNHELD]) where a Guard decides their entity: the expiry of a
-/// tenant's past, which is the deployment's and no caller's, and search's
-/// narrowing.
-pub const UNHELD_CALLS: &[&str] = &["$expire_past", "$search_narrowing"];
+/// tenant's past, which is the deployment's and no caller's.
+pub const UNHELD_CALLS: &[&str] = &["$expire_past"];
 
 /// How the request side reaches the store within the call's transaction: a
 /// call sent as it is, answered as the store answers it.

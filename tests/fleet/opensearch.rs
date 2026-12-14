@@ -216,11 +216,25 @@ impl Kept {
     /// `fresh` -- or, with none, one that has no engine -- to the caller
     /// `token` of `principals`.
     fn serve_as(&self, fresh: Option<Fresh>, principals: Value, token: &'static str) -> Served {
+        self.serve_guarded(fresh, principals, token, None)
+    }
+
+    /// [`Kept::serve_as`] with `guard` installed, when there is one.
+    fn serve_guarded(
+        &self,
+        fresh: Option<Fresh>,
+        principals: Value,
+        token: &'static str,
+        guard: Option<paydirt_store::relation::Guard>,
+    ) -> Served {
         let mut db = Database::from_store(self.store(), &principals.to_string())
             .unwrap()
             .allow_general_writes(true);
         if let Some(fresh) = fresh {
             db = db.with_search(fresh, SearchLimits::default());
+        }
+        if let Some(guard) = guard {
+            db = db.with_relations(guard);
         }
         let (transport, config) = paydirt_test::client(router(db, "search".into()));
         let config: ClientConfig = config.with_default_header(
@@ -801,10 +815,12 @@ impl Engine for Recorded {
     }
 }
 
-/// payday's TestOpenSearchAnswersNoRowItsReadWouldNot, but for its relations
-/// half (#133): the cluster holds a row of another tenant, matching; it is not
-/// answered, and the engine was asked with the wall as a condition -- the
-/// tenant -- which the adapter's own tests hold to the filter it sends.
+/// payday's TestOpenSearchAnswersNoRowItsReadWouldNot: the cluster holds a
+/// row of another tenant and a row the relationship engine refuses the
+/// caller, both matching; neither is answered, and the engine was asked with
+/// the wall and the relations as conditions -- the tenant, and the
+/// identifiers the caller may read -- which the adapter's own tests hold to
+/// the filters it sends.
 #[tokio::test]
 async fn opensearch_answers_no_row_its_read_would_not() {
     let Some(cluster) = Cluster::new() else {
@@ -816,15 +832,28 @@ async fn opensearch_answers_no_row_its_read_would_not() {
     k.store()
         .seed(vec![("app.Tenant".into(), json!({"id":STANDARD.encode(other),"alias":"other"}))])
         .unwrap();
-    k.robot("zk-mine", "");
-    k.call(
+    let mine = k.robot("zk-mine", "");
+    let theirs = id_of(&k.call(
         &Scope::Tenant(other.to_vec()),
         "app.Robot",
         "Add",
         json!({"tenant":{"id":STANDARD.encode(other)},"alias":"zk-theirs"}),
-    );
+    )["id"]);
+    let refused = k.robot("zk-refused", "");
+    let rels = paydirt_test::relation::Engine::new();
+    rels.exist(&[k.tenant, other, mine, theirs, refused]).refuse(&[refused]);
+    let o = paydirt_store::relation::Options {
+        entities: vec!["*.*".into()],
+        ..Default::default()
+    };
+    let guard = fleet::transport::relations(rels.arc(), o).unwrap();
     k.drain().await;
-    let s = k.serve(Some(k.fresh(Duration::from_secs(2))));
+    let s = k.serve_guarded(
+        Some(k.fresh(Duration::from_secs(2))),
+        json!({"member": hex::encode(k.tenant)}),
+        "member",
+        Some(guard),
+    );
     asked.lock().unwrap().clear();
     let res = search(&s, json!({"query":"zk","types":["app.Robot"]})).await.unwrap();
     assert_eq!(names(&res), ["zk-mine"]);
@@ -834,5 +863,8 @@ async fn opensearch_answers_no_row_its_read_would_not() {
     for q in asked {
         assert_eq!(q.kinds.len(), 1);
         assert_eq!(q.kinds[0].tenants, paydirt::search::Set::only([k.tenant]), "the wall, as a condition");
+        let readable = &q.kinds[0].readable;
+        assert!(!readable.all && readable.has(&mine), "the relations, as a condition");
+        assert!(!readable.has(&refused));
     }
 }

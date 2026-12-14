@@ -1,4 +1,5 @@
 //! Reusable fixtures for testing an application's normal RPC router in-process.
+pub mod covered;
 pub mod relation;
 use connectrpc::{
     ConnectError, ConnectRpcService, ErrorCode, Router,
@@ -53,6 +54,42 @@ impl Fixture {
     }
 }
 impl Fixture {
+    /// How many rows the fixture's database holds, of every table: what a
+    /// call that wrote nothing leaves as it was.
+    pub fn rows(&self) -> usize {
+        use diesel::{Connection, RunQueryDsl, sql_types::BigInt, sql_types::Text};
+        #[derive(diesel::QueryableByName)]
+        struct Name {
+            #[diesel(sql_type = Text)]
+            name: String,
+        }
+        #[derive(diesel::QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        let path = self.dir.path().join("app.sqlite3");
+        let mut c = diesel::SqliteConnection::establish(path.to_str().expect("UTF-8 path"))
+            .expect("the fixture's database");
+        let tables: Vec<Name> = diesel::sql_query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )
+        .load(&mut c)
+        .expect("the fixture's tables");
+        tables
+            .iter()
+            .map(|t| {
+                let q = format!(
+                    "SELECT COUNT(*) AS n FROM \"{}\"",
+                    t.name.replace('"', "\"\"")
+                );
+                diesel::sql_query(q)
+                    .get_result::<Count>(&mut c)
+                    .expect("a count")
+                    .n as usize
+            })
+            .sum()
+    }
     /// Runs `sql` on the fixture's database behind the store's back: what a
     /// test breaks to see the server answer a failure of its own.
     pub fn execute(&self, sql: &str) {
@@ -62,6 +99,30 @@ impl Fixture {
             .expect("the fixture's database")
             .batch_execute(sql)
             .expect("the fixture's statement");
+    }
+
+    /// Where the fixture's database is: what the store opens, and what an
+    /// app that connects to the same database is given.
+    pub fn url(&self) -> String {
+        let path = self.dir.path().join("app.sqlite3");
+        path.to_str().expect("UTF-8 path").to_owned()
+    }
+
+    /// How many rows `table` of the fixture's database holds, read behind
+    /// the store's back, and `None` when there is no such table.
+    pub fn count(&self, table: &str) -> Option<i64> {
+        use diesel::{Connection, QueryableByName, RunQueryDsl, sql_types::BigInt};
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        let mut db =
+            diesel::SqliteConnection::establish(&self.url()).expect("the fixture's database");
+        diesel::sql_query(format!("SELECT count(*) AS n FROM {table}"))
+            .get_result::<Count>(&mut db)
+            .ok()
+            .map(|c| c.n)
     }
 }
 pub fn client(router: Router) -> (ServiceTransport<ConnectRpcService>, ClientConfig) {
