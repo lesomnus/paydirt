@@ -71,11 +71,17 @@ try{
  const session={cookie:cookie.split(";")[0],"payday-identity":"oidc:user"};
  await ok(await call("Who",null,session),2);
  const uploaded=await files("POST",{cookie:session.cookie},"x");assert.equal(uploaded.status,201,await uploaded.text());keeps(uploaded);
+ // payday's portrait route, served as HolderService/Get through the same chain (`webcall`): a session
+ // is its credential as it is a call's, and the chain's answer about the cookie reaches the browser.
+ const uuid=b=>b.toString("hex").replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,"$1-$2-$3-$4-$5");
+ const portrait=headers=>fetch("http://"+address+"/holders/"+uuid(device)+"/portrait",{headers});
+ const pictured=await portrait({cookie:session.cookie,"payday-identity":"oidc:user"});assert.equal(pictured.status,404,await pictured.clone().text());keeps(pictured);await denied(pictured,"not_found");
  const other=await call("Who",null,{...session,"payday-identity":"other"});keeps(other,"a live session was cleared for a page it is not the session of");await denied(other,"unauthenticated");
  const twice=await call("Who",null,{cookie:session.cookie+"; "+session.cookie});keeps(twice,"two cookies of the name are not this server's to clear");await denied(twice,"unauthenticated");
  const exit=await call("Logout",null,session);assert.deepEqual(exit.headers.getSetCookie(),[cleared]);
  const gone=await call("Who",null,session);clears(gone,"the browser was left carrying a key nothing holds");await denied(gone,"unauthenticated");
  const goneFile=await files("POST",{cookie:session.cookie},"x");assert.equal(goneFile.status,401,await goneFile.clone().text());clears(goneFile,"a file request left the dead key in place");await denied(goneFile,"unauthenticated");
+ const gonePortrait=await portrait({cookie:session.cookie});assert.equal(gonePortrait.status,401,await gonePortrait.clone().text());clears(gonePortrait,"a portrait left the dead key in place");await denied(gonePortrait,"unauthenticated");
  const goneStream=await watch(session);clears(goneStream,"a stream's opening refusal left the dead key in place");assert.match(await goneStream.text(),/unauthenticated/);
  const short=await call("Login",jwt(),{},{value:1});await delay(1100);
  const expired=await call("Who",null,{cookie:short.headers.get("set-cookie").split(";")[0]});clears(expired,"an expired session's cookie was kept");await denied(expired,"unauthenticated");
