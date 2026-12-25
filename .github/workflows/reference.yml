@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+# A new push to a pull request ends its older run; a run of main is alone in its group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -55,3 +59,51 @@ jobs:
           name: reference-go-test
           path: ${{ runner.temp }}/reference.jsonl
           if-no-files-found: ignore
+  # payday's page-side suites, as they are, against paydirt's native server and its
+  # sandbox: what judges compatibility. docs/page-suites.tsv lists what fails yet.
+  page-suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PAYDIRT_BIN: ${{ github.workspace }}/target/debug/paydirt
+      PAYDIRT_GO_CHECKOUT: ${{ github.workspace }}/upstream-go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lesomnus/payday
+          ref: b5302d0e38f9ddf6a66fc562ca6e78fa53fdb37b
+          path: upstream-go
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            upstream-go/ts/package-lock.json
+            upstream-go/internal/apptest/ts/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          version: '1.72.0'
+          github_token: ${{ github.token }}
+      - name: Install code generators and the Worker's build tools
+        run: |
+          scripts/install-codegen-linux.sh "$RUNNER_TEMP/paydirt-tools"
+          echo "$RUNNER_TEMP/paydirt-tools" >> "$GITHUB_PATH"
+          rustup target add wasm32-unknown-unknown
+          archive=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl -fsSLo "$RUNNER_TEMP/$archive.tgz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive.tar.gz"
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/$archive.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
+      - run: cargo build --locked -p paydirt-cli
+      - run: scripts/upstream.sh
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/app-target" >> "$GITHUB_ENV"
+      - name: Run payday's page-side suites against the native server
+        run: scripts/test-sdk.sh types native
+      - name: Run payday's browser suite against the sandbox
+        if: ${{ !cancelled() }}
+        run: scripts/test-sdk.sh sandbox

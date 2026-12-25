@@ -853,6 +853,12 @@ impl Store {
 #[cfg(not(target_arch = "wasm32"))]
 impl Transaction<'_> {
     /// A host explicitly accepts the current value (or absence) as a new signed act.
+    ///
+    /// With `erased` the rows are ones a sweep removed with no frame, of many
+    /// tenants at once. Each line says nobody did it, and is filed under the
+    /// tenant of the newest line about its row: in the database, or in the
+    /// archive when [`Self::record_objects_with_archive`] is given it. A row of a
+    /// `global` kind is filed under no tenant, and so is one no line was found of.
     pub fn record_objects(
         &mut self,
         name: &str,
@@ -929,13 +935,17 @@ impl Transaction<'_> {
             }
             let tenant = match &row {
                 Some(r) => self.object_tenant(entity, r)?,
-                None => {
-                    let (latest, _) = self
-                        .heads(name, Some(object), archive)?
-                        .remove(&object)
-                        .ok_or_else(|| Fault::precondition("no prior audit for absent object"))?;
-                    latest["tenantId"].clone()
-                }
+                // A global row is no tenant's, whoever wrote it last. Another is
+                // filed where the newest line about it is, the tenant it was last
+                // in, and under none when nothing says one.
+                None if policy.entity.get("global").is_some() => value::encoded(&[0; 16]),
+                None => self
+                    .heads(name, Some(object), archive)?
+                    .remove(&object)
+                    .map_or_else(
+                        || value::encoded(&[0; 16]),
+                        |(latest, _)| latest["tenantId"].clone(),
+                    ),
             };
             let mut line = json!({"tenantId":tenant,"objectId":value::encoded(&object),"action":action,"domain":domain,
                 "actorTenantId":value::encoded(&[0;16]),"actorId":value::encoded(&[0;16]),"traceId":value::encoded(&[0;16])});

@@ -56,19 +56,10 @@ pub(crate) fn check_output(tree: &crate::tree::Tree, output: &str) -> Result<()>
             format!("-o {output}: {e}").into()
         });
     }
-    if tree.formats.contains_key(output)
-        || matches!(
-            output,
-            "pretty" | "json" | "protojson" | "name" | "table" | "wide" | "prototext"
-        )
-    {
+    if tree.formats.contains_key(output) || crate::tree::BUILTIN_FORMATS.contains(&output) {
         return Ok(());
     }
-    Err(format!(
-        "-o {output}: not a format; one of pretty, json, protojson, prototext, name, table, wide, template=TEXT{}",
-        tree.formats.keys().map(|k| format!(", {k}")).collect::<String>()
-    )
-    .into())
+    Err(format!("-o {output}: not a format; one of {}", tree.format_names()).into())
 }
 /// Refuses, before anything is connected, an `--in` that names no input format.
 pub(crate) fn check_input(input: &str) -> Result<()> {
@@ -76,16 +67,6 @@ pub(crate) fn check_input(input: &str) -> Result<()> {
         return Ok(());
     }
     Err(format!("--in {input}: not an input format; one of json, protojson, prototext").into())
-}
-/// An answer with a list of rows says the key they are under when there are
-/// none, as a list with rows does (`{"items": []}`, not `{}`).
-fn listed(v: &mut Value, output_ty: &str, schema: &Value) {
-    let has = schema[output_ty]["fields"]
-        .as_array()
-        .is_some_and(|fs| fs.iter().any(|f| f["name"] == "items"));
-    if has && let Some(obj) = v.as_object_mut() {
-        obj.entry("items").or_insert_with(|| json!([]));
-    }
 }
 
 include!("../generated/storage/commands.rs");
@@ -244,6 +225,8 @@ fn template_value(value: Value) -> gtmpl::Value {
 fn print(
     mut v: Value,
     format: &str,
+    render: Option<&fn(&Value) -> Result<String>>,
+    list: bool,
     message: Option<&MessageDescriptor>,
     entity: &str,
     output_ty: &str,
@@ -254,11 +237,7 @@ fn print(
     watch:bool,
     header:&mut bool,
 ) -> Result<()> {
-    let none = !watch
-        && schema[output_ty]["fields"]
-            .as_array()
-            .is_some_and(|fs| fs.iter().any(|f| f["name"] == "items"))
-        && v["items"].as_array().is_none_or(Vec::is_empty);
+    let none = !watch && list && display::rows(&v, list).is_empty();
     if let Some(desc) = message {
         let msg = DynamicMessage::deserialize(desc.clone(), v)?;
         let text = msg
@@ -276,14 +255,17 @@ fn print(
         }
         return Ok(());
     }
-    if !watch {
-        listed(&mut v, output_ty, schema);
+    // A list with no rows says the key they are under, as one with rows does
+    // (`{"items": []}`, not `{}`).
+    if none && let Some(obj) = v.as_object_mut() {
+        obj.entry("items").or_insert_with(|| json!([]));
     }
-    if format != "protojson" {
+    if format != "protojson" || render.is_some() {
         // payday's PrintOptions: a display zone is for the human formats; a
         // serialization -- json, name, a template, which payday executes over
         // the message's JSON -- keeps a Timestamp as its wire says it.
-        let serialized = matches!(format, "json" | "name") || format.starts_with("template=");
+        let serialized =
+            render.is_none() && (matches!(format, "json" | "name") || format.starts_with("template="));
         translate(
             &mut v,
             output_ty,
@@ -292,17 +274,16 @@ fn print(
             (!serialized).then_some(zone),
         )?;
     }
-    if let Some(render) = tree.formats.get(format) {
+    if let Some(render) = render {
         println!("{}", render(&v)?);
         return Ok(());
     }
-    if format=="pretty" && let Some(render)=tree.renderers.get(output_ty){println!("{}",render(&v)?);return Ok(())}
     if matches!(format,"table"|"wide"){
         if none {
             println!("(none)");
             return Ok(());
         }
-        return display::table(&v,entity,schema,columns,tree,format=="wide",watch,header);
+        return display::table(&v,list,entity,schema,columns,tree,format=="wide",watch,header);
     }
     if let Some(template) = format.strip_prefix("template=") {
         println!(
@@ -312,14 +293,9 @@ fn print(
         return Ok(());
     }
     let mut out = io::stdout().lock();
-    let rows = v
-        .get("items")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| vec![v.clone()]);
     match format {
         "name" => {
-            for r in rows {
+            for r in display::rows(&v, list) {
                 if let Some(id) = r["id"].as_str() {
                     writeln!(out, "{id}")?;
                 }
@@ -367,6 +343,7 @@ fn order(input: &str, name: &str) -> Result<String> {
 /// takes only of a small file. A file that cannot be read is refused before
 /// anything is uploaded or called, and `--in protojson` reads no `"@path"`.
 pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&crate::tree::Tree,connect:impl FnOnce()->Result<(HttpClient,ClientConfig,G)>,files:impl FnOnce()->Result<Option<paydirt::asset::client::Client>>)->Result<()>{
+    tree.check()?;
     if args.first().is_some_and(|v|v=="completion"){
         for word in tree.complete_words(&args[1..]){println!("{word}");}
         return Ok(());
@@ -388,7 +365,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let mut body = json!({});
     let mut name = None;
     let mut document = None;
-    let mut output = "pretty";
+    let mut output = None;
     let mut input = "json";
     let mut retry = false;
     let mut zone = None;
@@ -396,7 +373,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let mut args = tail.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
-            "-o" | "--out" => output = args.next().ok_or("missing output format")?,
+            "-o" | "--out" => output = Some(args.next().ok_or("missing output format")?.as_str()),
             "--tz" => zone = Some(args.next().ok_or("missing --tz display zone")?.as_str()),
             "--in" => input = args.next().ok_or("missing input format")?,
             "--files-for" => files_for = Some(args.next().ok_or("missing --files-for tenant")?.as_str()),
@@ -435,7 +412,13 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     // The command line's own mistakes, refused before anything is connected or written.
     let zone = display_zone(zone)?;
     check_input(input)?;
+    let output_ty = meta["output"].as_str().unwrap().trim_start_matches('.');
+    // With no `-o`, a renderer of the answer's type stands before the default.
+    let render = output.is_none().then(|| tree.renderers.get(output_ty)).flatten();
+    let output = output.unwrap_or(&tree.default);
     check_output(tree, output)?;
+    let render = render.or_else(|| tree.formats.get(output));
+    let list = display::is_list(output_ty, &schema, policies);
     let files_for = files_for.map(|v| attach::files_for(v, policies)).transpose()?;
     if let Some(ref key) = name {
         match rpc {
@@ -466,7 +449,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
             .and_then(|p| p.get_message_by_name(name))
             .ok_or_else(|| format!("missing descriptor for {name}").into())
     };
-    let response = (output == "prototext")
+    let response = (output == "prototext" && render.is_none())
         .then(|| descriptor("output"))
         .transpose()?;
     if let Some(text) = document {
@@ -510,16 +493,29 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
     let mut header=false;
     loop {
         match dispatch(&client, &config, entity, rpc, body.clone(), |v| {
+            // A table and `name` are rows and nothing else, so that there is
+            // another page is said beside them, on stderr; the other formats
+            // have the cursor in them. Only of a List, which has the `--next`
+            // to hand it to.
+            let next = (rpc == "List" && matches!(output, "table" | "wide" | "name"))
+                .then(|| v["next"].as_str().unwrap_or_default().to_owned())
+                .filter(|next| !next.is_empty());
             print(
                 v,
                 output,
+                render,
+                list,
                 response.as_ref(),
                 entity,
-                meta["output"].as_str().unwrap().trim_start_matches('.'),
+                output_ty,
                 &schema,
                 zone,
                 tree, &policy.entity["columns"], rpc=="Watch", &mut header,
-            )
+            )?;
+            if let Some(next) = next {
+                eprintln!("list: there are more rows than are shown; carry on with --next {next}");
+            }
+            Ok(())
         })
         .await
         {
