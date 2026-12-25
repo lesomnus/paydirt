@@ -1154,9 +1154,9 @@ async fn spicedb_watch_sends_only_what_the_caller_may_read() {
             .expect("the watch ended");
         let v = serde_json::to_value(v.to_owned_message()).unwrap();
         let any = if v["value"].is_object() { &v["value"] } else { &v["previous"] };
-        use buffa::Message as _;
-        let bytes = STANDARD.decode(any["value"].as_str().unwrap_or_default()).unwrap();
-        let robot = fleet::proto::app::Robot::decode_from_slice(&bytes).expect("not a Robot");
+        assert_eq!(any["@type"], "type.googleapis.com/app.Robot", "not a Robot: {v}");
+        // On the wire an Any is the fields of the message it holds.
+        let robot: fleet::proto::app::Robot = serde_json::from_value(any.clone()).expect("not a Robot");
         <[u8; 16]>::try_from(&robot.id[..]).unwrap()
     };
 
