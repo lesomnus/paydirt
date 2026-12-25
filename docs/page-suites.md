@@ -33,7 +33,7 @@ Nothing of payday's is patched, replaced or skipped, and the sandbox is started 
 | First rows: `acme` and `admin`, nothing else; `admin` adds holders and calls as them | fixture: `bob` is there from the start. A native server knows its callers by configuration, read when it starts, so a holder added later is a row and not a caller |
 | `authorization: Plain @<tenant>/<holder>`, believed | fixture, for those two of `acme`: a native server never believes it. Anybody else is `Unauthenticated` |
 | The cookie before the header; `payday-identity` held to its session | holds |
-| `/session` | fixture: paydirt has the sessions (`paydirt_store::auth::Sessions`) and no route. `POST` with an unknown id is 401, where payday's test server believes it |
+| `/session` | holds, on `paydirt_server::sign_in::session`, the route a generated app mounts. The fixture's form is its own, and `POST` with an unknown id is 401, where payday's test server believes it |
 | `/files/`, 1 MiB, 413 | holds |
 | `Watch` sends changes | holds |
 | `Search` with no engine names the types that have no List | holds |

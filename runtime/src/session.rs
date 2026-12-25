@@ -156,6 +156,12 @@ pub enum Packet {
     TenantByAlias {
         alias: String,
     },
+    /// The tenant of the holder `holder`, read outside any caller's wall: what
+    /// a sign-in through an issuer that names a holder is served in. None for
+    /// a holder who is not there.
+    TenantOfHolder {
+        holder: Vec<u8>,
+    },
     /// A page of the files the rows refer to, read below the wall -- every
     /// tenant's rows, erased ones with them -- from where the last page's
     /// `next` says (none: the first page). payday's generated `AssetRefs`.
@@ -225,6 +231,7 @@ impl Packet {
             Packet::Begin { .. } => "Begin",
             Packet::AssetTenant { .. } => "AssetTenant",
             Packet::TenantByAlias { .. } => "TenantByAlias",
+            Packet::TenantOfHolder { .. } => "TenantOfHolder",
             Packet::AssetRefs { .. } => "AssetRefs",
             Packet::AccountCall { .. } => "AccountCall",
             Packet::Call { .. } => "Call",
@@ -386,6 +393,9 @@ impl Store {
             }
             Packet::TenantByAlias { alias } => {
                 self.transaction(&Scope::Internal, |tx| tx.tenant_by_alias(&alias))
+            }
+            Packet::TenantOfHolder { holder } => {
+                self.transaction(&Scope::Internal, |tx| tx.tenant_of_holder(&holder))
             }
             Packet::AssetRefs { after } => {
                 self.transaction(&Scope::Internal, |tx| tx.asset_refs(after.as_ref()))

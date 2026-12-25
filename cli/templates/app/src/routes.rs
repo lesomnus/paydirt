@@ -12,8 +12,9 @@
 //! `GET` and asks for what a form cannot send (a content type or a header of
 //! its own), or makes a check of its own.
 pub fn http(
-    _db: &__APP_CRATE__::transport::Database,
-    _door: &paydirt_server::webcall::Door,
+    db: &__APP_CRATE__::transport::Database,
+    door: &paydirt_server::webcall::Door,
 ) -> paydirt_server::axum::Router {
-    paydirt_server::axum::Router::new()
+    // Where a page signs in: `/session`, and `/oidc/` with an issuer.
+    db.sign_in_routes(door)
 }

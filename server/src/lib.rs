@@ -582,4 +582,5 @@ pub mod authentication;
 pub mod page;
 pub mod ready;
 mod reflection;
+pub mod sign_in;
 pub mod webcall;

@@ -198,6 +198,23 @@ impl Transaction<'_> {
             Err(f) => Err(f),
         }
     }
+    /// The key of the tenant the holder `id` is in, read outside any wall:
+    /// `null` for a holder who is not there, an erased one among them.
+    pub(crate) fn tenant_of_holder(&mut self, id: &[u8]) -> Result<Value> {
+        let name = self
+            .policies
+            .iter()
+            .find(|(_, p)| p.entity["own"] == "OWN_HOLDER")
+            .map(|(n, _)| n.clone())
+            .ok_or_else(|| Fault::unsupported("application has no OWN_HOLDER schema"))?;
+        let e = self.model.entity(&name).map_err(Fault::internal)?;
+        let key = serde_json::json!({ "id": crate::value::encoded(id) });
+        match self.lookup(e, &key, false) {
+            Ok(row) => self.object_tenant(e, &row),
+            Err(f) if f.code == "not_found" => Ok(Value::Null),
+            Err(f) => Err(f),
+        }
+    }
     pub(crate) fn object_tenant(&mut self, e: &Entity, row: &Value) -> Result<Value> {
         let p = &self.policies[&e.name].entity;
         if p.get("tenant").is_some() {
