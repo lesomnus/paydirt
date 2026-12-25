@@ -439,9 +439,7 @@ pub fn generate(work: &Path) -> Result<()> {
             let request = if method["client_stream"] == true {
                 "Ok(serde_json::Value::Null)".into()
             } else {
-                format!(
-                    "serde_json::to_value({arg}.to_owned_message()).map_err(|_|connectrpc::ConnectError::invalid_argument(\"invalid access request\"))"
-                )
+                format!("::paydirt::refusal::request(&{arg}.to_owned_message())")
             };
             let finish = if method["server_stream"] == true {
                 format!(

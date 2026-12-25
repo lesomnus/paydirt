@@ -414,7 +414,7 @@ impl Guard {
                     d.watch_open(e, &mut call.request).await?;
                 }
                 let mut hidden = BTreeSet::new();
-                if call.request["skipSnapshot"] != true {
+                if !d.nothing && call.request["skipSnapshot"] != true {
                     // Its snapshot, as its List would: a row refused is left
                     // out of it. The rows it names were found when it was
                     // opened, as its Get finds them; the snapshot is held to
@@ -1289,6 +1289,12 @@ impl Deciding<'_> {
         };
         if fs.len() > crate::MOST_FILTERS {
             // Refused by the store, before any row is read.
+            self.nothing = true;
+            return Ok(());
+        }
+        if !fs.iter().all(|f| crate::watch::takes(e, f)) {
+            // Refused by the store for a filter it does not take: the refusal is
+            // the filter's and not the caller's, so nothing is asked.
             self.nothing = true;
             return Ok(());
         }

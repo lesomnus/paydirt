@@ -37,6 +37,8 @@ uuid = { version = "1", features = ["v7", "js"] }
 unicode-normalization = "0.1"
 
 serde = {version="1",features=["derive"]}
+# Where in a request a value is that JSON has no form for (`refusal::request`).
+serde_path_to_error = "0.1"
 # The files rows refer to (`asset`): payday's flob, in memory and in a
 # directory, and on S3 with `assets-s3`; the Connect error a refusal is
 # answered with.
