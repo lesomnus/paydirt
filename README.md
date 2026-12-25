@@ -350,6 +350,21 @@ was: `Bearer` tokens and first rows from `env`, and one door. For the rest, take
 `src/transport.rs`, and the current `src/worker.rs`; then remove `sandbox/`,
 keeping your own changes, and run `paydirt sandbox init`.
 
+The next `paydirt gen` of an app made before `closed` and `global` were read
+closes these writes to its callers:
+
+- Every generated write of an entity that says `global: {}` is refused
+  `PermissionDenied`, whatever the policy. `paydirt entity add --global` writes
+  such an entity. Where callers do write one, say `global: {writes: {}}` in its
+  `(payday.entity)`. The app's own layers write either.
+- A verb that `closed` names is refused `Unimplemented` with the reason
+  `METHOD_CLOSED`, and its command is gone from the command line.
+
+What such an app streams and who reads its trail do not change. A new app names
+its entities in `resources.json`, and has `"holders": true` in `trail.json`, which
+lets any holder read the trail of its own tenant. An older app that wants that
+takes the line with `OPTIONS.holders` from the current `src/transport.rs`.
+
 ### TypeScript clients and application metadata
 
 Install `@bufbuild/protoc-gen-es` in the application or its `ts` directory and run

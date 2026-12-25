@@ -3,7 +3,7 @@
 //! `closed` names (`closed_test.go`), and every write of an entity in no
 //! tenant until `global: {writes: {}}` opens them (`global_test.go`). Each is
 //! asked as the sandbox's `dev` door serves it, with Patch and Apply open.
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{Engine as _, engine::general_purpose::{STANDARD, STANDARD_NO_PAD}};
 use connectrpc::RequestContext;
 use fleet::{
     storage::{FleetCalls, Next, StintCalls},
@@ -96,6 +96,13 @@ impl Deployment {
         let (_, body) = self.call(who, path, request).await;
         assert_eq!((&body["code"], &body["message"]), (&json!(code), &json!(message)), "{path} as {who:?}");
         assert_eq!(self.fixture.rows(), before, "{path} as {who:?} wrote");
+        // And why, for a page that reads no sentence.
+        let why: Vec<_> = body["details"].as_array().into_iter().flatten().map(|d| {
+            let value = STANDARD_NO_PAD.decode(d["value"].as_str().unwrap().trim_end_matches('=')).unwrap();
+            (d["type"].as_str().unwrap().to_owned(), String::from_utf8_lossy(&value).contains("METHOD_CLOSED"))
+        }).collect();
+        let closed = message.contains("how the servers write");
+        assert_eq!(why, if closed { vec![("google.rpc.ErrorInfo".into(), true)] } else { vec![] }, "{path}: {body}");
     }
 
     /// `method` of `entity` called beneath the servers.
@@ -311,4 +318,53 @@ fn no_global_entity_of_paydays_has_a_generated_write() {
     }
     let want = ["app.Archived", "app.Outbox", "app.Owed", "app.SearchStale", "app.StoreMark"];
     assert_eq!(seen, want.into());
+}
+
+/// What nobody may call is said after who is calling and what the policy
+/// allows, as of any method: putting a tenant up or taking one down, and a row
+/// of the past written by hand.
+#[tokio::test]
+async fn what_nobody_may_call_asks_who_is_calling_first() {
+    let past = "a past is written by the past package";
+    let d = deployment(None);
+    let narrow = deployment(Some(&["/app.TenantService/Get"]));
+    let policies: Value = serde_json::from_str(POLICIES).unwrap();
+    let mut asked = 0;
+    for (service, verbs, code) in [
+        ("Tenant", &["Add", "AddMany", "Erase"][..], "unimplemented"),
+        ("Event", &WRITES[..], "permission_denied"),
+        ("Fact", &WRITES[..], "permission_denied"),
+    ] {
+        for verb in verbs {
+            if policies[format!("app.{service}")]["methods"].get(verb).is_none() {
+                continue;
+            }
+            asked += 1;
+            let path = format!("/app.{service}Service/{verb}");
+            let before = d.fixture.rows();
+            let (_, nobody) = d.call("", &path, &json!({})).await;
+            assert_eq!(nobody["code"], "unauthenticated", "{path}");
+            let (_, stranger) = d.call("Bearer stranger", &path, &json!({})).await;
+            assert_eq!(stranger["code"], "unauthenticated", "{path}");
+            let (_, said) = d.call(MEMBER, &path, &json!({})).await;
+            assert_eq!(said["code"], code, "{path}: {said}");
+            assert!(service == "Tenant" || said["message"] == past, "{path}: {said}");
+            assert_eq!(d.fixture.rows(), before, "{path} wrote");
+            let (_, said) = narrow.call(MEMBER, &path, &json!({})).await;
+            assert_eq!((&said["code"], &said["message"]), (&json!("permission_denied"), &json!("method outside holder roles")), "{path}");
+        }
+    }
+    assert!(asked >= 6, "{asked}");
+}
+
+/// An app that does not say `holders` in `trail.json`, as this one does not,
+/// serves its trail only to a caller its policy or its credential grants it.
+#[tokio::test]
+async fn a_trail_not_open_to_holders_is_read_by_a_grant() {
+    for service in ["Audit", "Access"] {
+        let path = format!("/app.{service}Service/List");
+        let (_, said) = deployment(None).call(MEMBER, &path, &json!({})).await;
+        assert_eq!((&said["code"], &said["message"]), (&json!("permission_denied"), &json!("explicit trail read grant required")), "{path}");
+        deployment(Some(&["/*.*/*"])).served(MEMBER, &path, &json!({})).await;
+    }
 }

@@ -374,44 +374,31 @@ pub fn generate(work: &Path) -> Result<()> {
                 Some(format!("closed_to_callers({action:?},{why:?})"))
             } else if method["global"] == true {
                 Some(format!("global_to_callers({action:?})"))
-            } else {
-                None
-            };
-            if refusal.is_none()
-                && matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
+            } else if matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
                 && matches!(
                     rpc.as_str(),
                     "Add" | "AddMany" | "Patch" | "Apply" | "Erase"
                 )
             {
-                let (_, output) = types.get(&snake).ok_or("missing history response")?;
-                let output = message_path(output, "crate::proto");
-                writeln!(
-                    gate,
-                    "{sig} {{let _=(next,ctx,{arg});async move {{ Err::<connectrpc::Response<{output}>,_>(connectrpc::ConnectError::permission_denied(\"a past is written by the past package\")) }} }}"
-                )?;
-                continue;
-            }
-            if refusal.is_none() && deployment_only {
+                Some("connectrpc::ConnectError::permission_denied(\"a past is written by the past package\")".into())
+            } else {
+                None
+            };
+            // So is what nobody but the deployment does.
+            let unserved = (refusal.is_none() && deployment_only).then(|| {
                 // A tenant is put up with no file: there is no tenant yet for
                 // one to have been uploaded to. Said of the request, before
                 // who may put a tenant up (payday's `emitTenantRefusal`).
-                if own == Some("OWN_TENANT")
+                let files = if own == Some("OWN_TENANT")
                     && !assets.is_empty()
                     && matches!(rpc.as_str(), "Add" | "AddMany")
                 {
-                    writeln!(
-                        gate,
-                        "{sig} {{let _=next;async move {{if let Some(e)=::paydirt::asset::gate::refuse_tenant_files({rpc:?},ASSETS,&serde_json::to_value({arg}.to_owned_message()).unwrap_or_default()){{return Err(e);}} {svc}::{fun}(&{svc}Unimplemented,ctx,{arg}).await}}}}"
-                    )?;
-                    continue;
-                }
-                writeln!(
-                    gate,
-                    "{sig} {{let _=next;{svc}::{fun}(&{svc}Unimplemented,ctx,{arg})}}"
-                )?;
-                continue;
-            }
+                    format!("if let Some(e)=::paydirt::asset::gate::refuse_tenant_files({rpc:?},ASSETS,&serde_json::to_value({arg}.to_owned_message()).unwrap_or_default()){{return Err(attempt.failed(&self.db,e).await);}}")
+                } else {
+                    String::new()
+                };
+                format!("{files} match {svc}::{fun}(&{svc}Unimplemented,ctx,{arg}).await {{Err(e)=>Err(attempt.failed(&self.db,e).await),v=>v}}")
+            });
             let account = method["policy"].get("account").is_some();
             let authorize = if rpc == "AddMany"
                 && method["input"]
@@ -487,6 +474,11 @@ pub fn generate(work: &Path) -> Result<()> {
                 writeln!(
                     gate,
                     "{sig} {{let _=next;async move {{{admitted} drop(ctx); Err::<connectrpc::Response<{result_ty}>,_>(attempt.failed(&self.db,{refusal}).await)}}}}"
+                )?;
+            } else if let Some(unserved) = unserved {
+                writeln!(
+                    gate,
+                    "{sig} {{let _=next;async move {{{admitted} {unserved}}}}}"
                 )?;
             } else {
                 writeln!(
@@ -771,9 +763,8 @@ const REFUSALS: &str = r#"
 /// the row is an operation of the app's own, beneath the gate, and `why` says it.
 #[allow(dead_code)]
 fn closed_to_callers(action: &str, why: &str) -> ::connectrpc::ConnectError {
-    // #200: say why, `ErrorInfo{domain: "payday", reason: "METHOD_CLOSED"}`, once a refusal carries one.
     let why = if why.is_empty() { String::new() } else { format!(": {why}") };
-    ::connectrpc::ConnectError::unimplemented(format!("{action} is not served; it is how the servers write, not how a caller asks{why}"))
+    ::paydirt::refusal::refuse(::paydirt::refusal::Reason::MethodClosed, format!("{action} is not served; it is how the servers write, not how a caller asks{why}"))
 }
 /// A generated write of an entity in no tenant, which nothing narrows, that
 /// `global: {writes: {}}` does not open (payday's `gate.ErrGlobal`).
