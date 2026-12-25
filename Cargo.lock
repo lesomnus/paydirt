@@ -2286,6 +2286,8 @@ dependencies = [
  "async-nats",
  "async-stream",
  "base64 0.22.1",
+ "buffa 0.8.1",
+ "buffa-types",
  "bytes",
  "connectrpc",
  "flob",

@@ -576,3 +576,99 @@ async fn a_store_that_could_not_be_asked_ends_no_stream() {
     assert_eq!(reason_of(&e), Some(Reason::UnknownToken), "{e:?}");
     case.close().await;
 }
+
+/// Reads as whoever `reader` holds, as a delegation does that is taken away.
+struct Delegated(Arc<std::sync::Mutex<Option<[u8; 16]>>>);
+impl paydirt_store::notify::Policy for Delegated {
+    fn resolve(
+        &self,
+        _: &mut paydirt_store::notify::Rows<'_, '_>,
+        frame: &Frame,
+        _: &[u8],
+        _: &str,
+        _: &Value,
+    ) -> paydirt_store::Result<(Vec<u8>, paydirt_store::TopicGrants)> {
+        let reader = *self.0.lock().unwrap();
+        Ok((reader.map(Vec::from).unwrap_or_default(), frame.topics.clone()))
+    }
+}
+/// A broker that ends what it was asked for, saying nothing, when told to.
+#[derive(Default)]
+struct Ends(Memory, Arc<tokio::sync::Notify>);
+impl Broker for Ends {
+    fn subscribe(
+        &self,
+        interest: paydirt::watch::Interest,
+    ) -> futures_util::future::BoxFuture<'_, paydirt::watch::Result<paydirt::watch::Subscription>> {
+        use futures_util::StreamExt as _;
+        Box::pin(async move {
+            let told = self.1.clone();
+            Ok(self.0.subscribe(interest).await?.take_until(async move { told.notified().await }).boxed())
+        })
+    }
+    fn publish(&self, event: Event) -> futures_util::future::BoxFuture<'_, paydirt::watch::Result<()>> {
+        self.0.publish(event)
+    }
+}
+
+/// payday's `reauthorize` and the end of `Listen` (`notify/listen.go`): the
+/// reader a stream began with is its reader, and one resolved to another, or
+/// to none, ends it PermissionDenied with nothing of the other's told; a
+/// broker that ends the subscription ends it as one that fell behind, whether
+/// or not it says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listen_ends_with_its_reader_and_with_its_broker() {
+    use fleet::{proto::app::{NotificationListenRequest, NotificationListenResponse}, services::app::NotificationServiceClient};
+    let readers = [paydirt_test::id(2, 801), paydirt_test::id(2, 802)];
+    let tenant = paydirt_test::id(1, 800);
+    let request = || -> NotificationListenRequest {
+        serde_json::from_value(json!({"tenantId":STANDARD.encode(tenant),"topics":[{"name":"jobs"}]})).unwrap()
+    };
+    let mut wrong = Vec::new();
+    for case in ["another reader", "no reader", "lost", "ended"] {
+        let fixture = paydirt_test::Fixture::new().unwrap();
+        let reader = Arc::new(std::sync::Mutex::new(Some(readers[0])));
+        let mut store = Case::store(&fixture).with_notification_policy(Delegated(reader.clone()));
+        store.seed(vec![("app.Tenant".into(), json!({"id":STANDARD.encode(tenant),"alias":"acme"}))]).unwrap();
+        let hex = |id: [u8; 16]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let member = json!({"member":{"tenant":hex(tenant),"actor":hex(readers[0]),"topics":{"read":["n:jobs"]}}});
+        let ends = Arc::new(Ends::default());
+        let db = Database::from_store(store, &member.to_string()).unwrap().with_broker(Some(ends.clone()));
+        let (transport, config) = paydirt_test::client(fleet::router(db, "listen".into()));
+        let config: ClientConfig = config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member"));
+        let inbox = NotificationServiceClient::new(transport, config);
+        let mut stream = inbox.listen(request()).await.unwrap();
+        let first: NotificationListenResponse = due("ready", stream.message()).await.unwrap().unwrap().to_owned_message();
+        assert_eq!(serde_json::to_value(first).unwrap()["ready"]["readerId"], STANDARD.encode(readers[0]), "{case}");
+        let (code, reason) = match case {
+            "another reader" => {
+                *reader.lock().unwrap() = Some(readers[1]);
+                (ErrorCode::PermissionDenied, None)
+            }
+            "no reader" => {
+                *reader.lock().unwrap() = None;
+                (ErrorCode::PermissionDenied, None)
+            }
+            "lost" => {
+                // More than waits for one, at once, as a broker cuts it off.
+                let change = paydirt::watch::Change { by: "/x/y".into(), ..Default::default() };
+                let event = Event { changes: vec![change; paydirt::watch::BACKLOG], ..Default::default() };
+                for _ in 0..100 {
+                    ends.0.publish(event.clone()).await.unwrap();
+                }
+                (ErrorCode::ResourceExhausted, Some(Reason::FellBehind))
+            }
+            _ => {
+                ends.1.notify_one();
+                (ErrorCode::ResourceExhausted, Some(Reason::FellBehind))
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(10), stream.message()).await {
+            Err(_) => wrong.push(format!("{case}: the stream went on")),
+            Ok(Ok(v)) => wrong.push(format!("{case}: was sent {:?}", v.map(|v| v.to_owned_message()))),
+            Ok(Err(e)) if (e.code, reason_of(&e)) != (code, reason) => wrong.push(format!("{case}: {e:?}")),
+            Ok(Err(_)) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

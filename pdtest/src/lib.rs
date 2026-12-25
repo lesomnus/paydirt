@@ -32,17 +32,23 @@ pub fn id(domain: u8, counter: u64) -> [u8; 16] {
 pub struct Fixture {
     dir: tempfile::TempDir,
     sequence: Arc<AtomicU64>,
+    /// The table of the app's access record, once a store was opened.
+    accesses: std::sync::OnceLock<String>,
 }
 impl Fixture {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
             dir: tempfile::tempdir()?,
             sequence: Default::default(),
+            accesses: Default::default(),
         })
     }
     pub fn store(&self, model: &str, policies: &str) -> paydirt_store::Result<Store> {
         let path = self.dir.path().join("app.sqlite3");
         let sequence = self.sequence.clone();
+        if let Some(table) = accesses(model, policies) {
+            let _ = self.accesses.set(table);
+        }
         Ok(Store::open(
             path.to_str()
                 .ok_or_else(|| paydirt_store::Fault::invalid("database path is not UTF-8"))?,
@@ -54,9 +60,21 @@ impl Fixture {
         })))
     }
 }
+/// The table `model` keeps the access record in, which `policies` says is one.
+fn accesses(model: &str, policies: &str) -> Option<String> {
+    let model = paydirt_store::paydirt_model::Model::parse(model.as_bytes()).ok()?;
+    let policies: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(policies).ok()?;
+    let (name, _) = policies
+        .iter()
+        .find(|(_, p)| p["entity"]["own"] == "OWN_ACCESS")?;
+    Some(model.entity(name).ok()?.table())
+}
 impl Fixture {
-    /// How many rows the fixture's database holds, of every table: what a
-    /// call that wrote nothing leaves as it was.
+    /// How many rows the fixture's database holds, of every table but the
+    /// access record's: what a call that wrote nothing leaves as it was. A
+    /// server writes who read what on a timer of its own, so those rows are of
+    /// the calls before this one, and come whenever it is due.
     pub fn rows(&self) -> usize {
         use diesel::{Connection, RunQueryDsl, sql_types::BigInt, sql_types::Text};
         #[derive(diesel::QueryableByName)]
@@ -77,8 +95,10 @@ impl Fixture {
         )
         .load(&mut c)
         .expect("the fixture's tables");
+        let left_out = self.accesses.get();
         tables
             .iter()
+            .filter(|t| Some(&t.name) != left_out)
             .map(|t| {
                 let q = format!(
                     "SELECT COUNT(*) AS n FROM \"{}\"",

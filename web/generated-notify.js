@@ -36,5 +36,54 @@ export async function notificationCases(service,account,tenant,actor,opts){
   const as=opts("noMember");
   eq((await account.read({topics:[group]},as)).items.length,0,"account read tenant notices");
   await rejected(account.read({topics:[group],tenantId:tenant},as),3);
+  await requestCases(svc,tenant,actor,opts);
+}
+
+// What payday's `notify` holds a request to: each is told on its own.
+async function requestCases(svc,tenant,actor,opts){
+  const named=name=>({key:{case:"name",value:name}}),jobs=named("jobs");
+  const as=opts("manyTopics"),reader=opts("notices"),service=opts("noReader");
+  const same=(a,b,why)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(why+": "+JSON.stringify(a)+", not "+JSON.stringify(b))};
+  const refused=async(call,code,why,field)=>{
+    let e;try{await call}catch(v){e=v}
+    if(!e)throw Error(why+": was taken");
+    same(e.code,code,why+": "+e);
+    if(field){
+      const at=(e.details??[]).filter(d=>d.type==="google.rpc.BadRequest").map(d=>new TextDecoder().decode(d.value));
+      if(!at.some(v=>v.includes(field)))throw Error(why+": names no "+field+": "+e);
+    }
+  };
+  const failed=[];
+  const holds=async(what,run)=>{try{await run()}catch(e){failed.push(what+": "+(e.message??e))}};
+  await holds("a count is of the topic asked for in its place",async()=>{
+    const topics=[named("zero"),jobs,named("empty")];
+    const got=await svc.count({tenantId:tenant,topics},as);
+    same(got.topics.map(t=>t.topic.key.value),["zero","jobs","empty"],"order");
+    same(got.topics.map(t=>t.count>0n),[false,true,false],"counts");
+  });
+  await holds("too many topics are refused at topics",async()=>{
+    const topics=Array.from({length:101},(_,i)=>named("t"+i));
+    for(const method of ["list","read","count"])await refused(svc[method]({tenantId:tenant,topics},as),3,method,"topics");
+    await refused(svc.count({tenantId:tenant,topics:[...topics.slice(1),named("t1")]},reader),3,"twice, and not one's to read");
+  });
+  await holds("a publisher needs no reader",async()=>{
+    const add=()=>svc.add({tenantId:tenant,topic:jobs,kind:"job.done",idempotencyKey:"of-a-service"},service);
+    const made=await add();same(String((await add()).id),String(made.id),"published again");
+    await refused(svc.read({tenantId:tenant,topics:[jobs]},service),9,"Read");
+    await refused(svc.get({ref:{id:made.id}},service),9,"Get");
+    await refused(svc.mark({tenantId:tenant,refs:[{id:made.id}]},service),9,"Mark");
+  });
+  await holds("a filter names each once",async()=>{
+    for(const method of ["read","count"])for(const filter of [{kinds:["job.done","job.lost","job.done"]},{sourceIds:[actor,actor]}])
+      await refused(svc[method]({tenantId:tenant,topics:[jobs],filter},reader),3,method+" of "+Object.keys(filter));
+  });
+  await holds("a cursor is its credential's",async()=>{
+    const req={tenantId:tenant,topics:[jobs],size:1},few=opts("fewNotices");
+    const {next}=await svc.read(req,reader);
+    await svc.read({...req,cursor:next},reader);
+    await refused(svc.read({...req,cursor:next},few),3,"of one that may call less");
+    await svc.read({...req,cursor:(await svc.read(req,few)).next},few);
+  });
+  if(failed.length)throw Error(failed.length+" of the notification requests:\n"+failed.join("\n"));
 }
 

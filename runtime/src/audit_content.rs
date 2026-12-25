@@ -1,6 +1,8 @@
 //! Audited protobuf documents use the same patch wire format as Apply.
 use crate::{Fault, Result, Store, value};
-use buffa_reflect::{DescriptorPool, DynamicMessage, MapKey, Value as Proto};
+use buffa_reflect::{
+    DescriptorPool, DynamicMessage, Kind, MapKey, MessageDescriptor, Value as Proto,
+};
 use paydirt_model::Entity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -218,6 +220,59 @@ fn literal(v: &Proto) -> Value {
         }
     }
 }
+/// `doc`, a message of `desc` as the store holds one, with each `Any` in it as
+/// a message is read of JSON: the store keeps the bytes of what one holds
+/// ([`paydirt::any`]), which as JSON would be a message with none of its fields.
+pub(crate) fn unpack(desc: &MessageDescriptor, doc: &mut Value) {
+    const ANY: &str = "google.protobuf.Any";
+    if desc.full_name() == ANY {
+        let Some(url) = doc["@type"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let name = url.rsplit('/').next().unwrap_or(&url);
+        let Some(held) = desc.parent_file().parent_pool().get_message_by_name(name) else {
+            return;
+        };
+        let bytes = match doc.as_object() {
+            Some(o) if o.len() == 2 => o.get("value").and_then(|v| value::bytes(v).ok()),
+            _ => None,
+        };
+        let read = bytes
+            .and_then(|b| DynamicMessage::decode(held.clone(), b.as_slice()).ok())
+            .and_then(|m| serde_json::to_value(m).ok());
+        match read {
+            Some(Value::Object(mut fields)) if !name.starts_with("google.protobuf.") => {
+                fields.insert("@type".into(), url.into());
+                *doc = fields.into();
+            }
+            Some(v) => doc["value"] = v,
+            None => unpack(&held, doc),
+        }
+        return;
+    }
+    let Some(doc) = doc.as_object_mut() else {
+        return;
+    };
+    for f in desc.fields() {
+        let Kind::Message(of) = f.kind() else {
+            continue;
+        };
+        let Some(v) = doc.get_mut(f.json_name()) else {
+            continue;
+        };
+        if f.is_map() {
+            if let Some(Kind::Message(of)) = of.get_field_by_number(2).map(|f| f.kind()) {
+                let values = v.as_object_mut().into_iter().flat_map(|m| m.values_mut());
+                values.for_each(|v| unpack(&of, v));
+            }
+        } else if f.is_list() {
+            let values = v.as_array_mut().into_iter().flatten();
+            values.for_each(|v| unpack(&of, v));
+        } else {
+            unpack(&of, v);
+        }
+    }
+}
 fn message(pool: &DescriptorPool, name: &str, doc: Value) -> Result<DynamicMessage> {
     let desc = pool
         .get_message_by_name(name)
@@ -225,7 +280,16 @@ fn message(pool: &DescriptorPool, name: &str, doc: Value) -> Result<DynamicMessa
     DynamicMessage::deserialize(desc, doc).map_err(|e| Fault::internal(e.to_string()))
 }
 impl Recorder {
-    pub(crate) fn message(&self, name: &str, doc: Value) -> Result<DynamicMessage> {
+    pub(crate) fn message(&self, name: &str, mut doc: Value) -> Result<DynamicMessage> {
+        if let Some(desc) = self.pool.get_message_by_name(name) {
+            unpack(&desc, &mut doc);
+        }
+        message(&self.pool, name, doc)
+    }
+    /// [`Self::message`] as a line of the trail is sealed over it: what an
+    /// `Any` holds is not read, as it was not when the lines there are were
+    /// sealed, and a line is checked by the bytes it was sealed by.
+    pub(crate) fn sealed(&self, name: &str, doc: Value) -> Result<DynamicMessage> {
         message(&self.pool, name, doc)
     }
     /// Clear annotations before snapshot or nested patch literals are encoded.
@@ -325,5 +389,57 @@ impl Recorder {
             audit["patch"] = value::encoded(&message(&PATCH, "patch.Patch", doc)?.encode_to_vec());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_any_holds_in_the_store_is_read_whole() {
+        let pool = DescriptorPool::decode(
+            include_bytes!("../../generated/storage/descriptors.binpb").as_slice(),
+        )
+        .unwrap();
+        let schema =
+            crate::secrets::Schema::new(include_str!("../../generated/storage/admission.json"))
+                .unwrap();
+        let of = |name: &str| pool.get_message_by_name(name).unwrap();
+        let url = |name: &str| format!("type.googleapis.com/{name}");
+        let read = |name: &str, mut doc: Value| {
+            unpack(&of(name), &mut doc);
+            message(&pool, name, doc).unwrap()
+        };
+        let robot = message(&pool, "app.Robot", json!({"alias":"arm"}))
+            .unwrap()
+            .encode_to_vec();
+        // As its bytes, as its fields, and one held by one held.
+        let bytes = json!({"@type":url("app.Robot"),"value":value::encoded(&robot)});
+        let fields = json!({"@type":url("app.Robot"),"alias":"arm"});
+        for held in [&bytes, &fields] {
+            let event = read("payday.WatchEvent", json!({"method":"m","value":held}));
+            let outer = json!({"@type":url("payday.WatchEvent"),"method":"m","value":held});
+            let nested = read("payday.WatchEvent", json!({"previous":outer}));
+            for (msg, at) in [(&event, "/value"), (&nested, "/previous/value")] {
+                let v = serde_json::to_value(msg).unwrap();
+                assert_eq!(v.pointer(at), Some(&fields), "{v}");
+                let wire = msg.encode_to_vec();
+                let none = |ty: &str| ty != url("app.Robot") && ty != url("payday.WatchEvent");
+                let found = |f: &dyn Fn(&str) -> bool| {
+                    schema.unknown("payday.WatchEvent", &wire, f).unwrap()
+                };
+                assert_eq!(found(&none), None);
+                assert_eq!(found(&|ty| ty.contains("Robot")), Some(url("app.Robot")));
+            }
+        }
+        // A well-known type has a JSON of its own, and an unknown one none.
+        let mut at = json!({"value":{"@type":url("google.protobuf.Timestamp"),"value":"CAc="}});
+        unpack(&of("payday.WatchEvent"), &mut at);
+        assert_eq!(at["value"]["value"], "1970-01-01T00:00:07Z");
+        let mut nothing = json!({"value":{"@type":url("app.Nothing"),"value":"CAc="}});
+        let as_was = nothing.clone();
+        unpack(&of("payday.WatchEvent"), &mut nothing);
+        assert_eq!(nothing, as_was);
     }
 }

@@ -199,6 +199,7 @@ pub(crate) fn deployment(tenant: Vec<u8>, action: &str) -> Frame {
         action: action.into(),
         delegated: false,
         nobody: false,
+        methods: None,
     }
 }
 impl Transaction<'_> {

@@ -671,3 +671,110 @@ fn notification_routing_survives_removal_and_publications_share_the_business_tra
 fn free() -> &'static mut paydirt_store::outbox::Pace {
     Box::leak(Box::default())
 }
+
+/// What payday's `notify` holds a request to (`notify_test.go`,
+/// `reader_state_test.go`): the answer is in the request's order, and what is
+/// refused is refused as there.
+#[test]
+fn notification_requests_are_answered_and_refused_as_paydays() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let t = provision(&mut db);
+        let mut who = notice_frame(t, paydirt::mint(2));
+        who.topics.read = vec!["*".into()];
+        let tenant = STANDARD.encode(t);
+        let ask = |db: &mut Store, who: &Frame, m: &str, q: Value| {
+            let mut q = q;
+            q["tenantId"] = json!(tenant);
+            super::walls::invoke(db, who, call("Notification", m, q))
+        };
+        let named =
+            |names: &[&str]| json!(names.iter().map(|n| json!({"name":n})).collect::<Vec<_>>());
+        let add = |k: &str| json!({"topic":{"name":"jobs"},"kind":"work.done","idempotencyKey":k});
+
+        // A publisher is no reader: it has a producer, and no receipts.
+        let mut service = who.clone();
+        service.actor = None;
+        let made = ask(&mut db, &service, "Add", add("one")).unwrap();
+        assert_eq!(ask(&mut db, &service, "Add", add("one")).unwrap(), made);
+        let e = ask(
+            &mut db,
+            &service,
+            "Read",
+            json!({"topics":named(&["jobs"])}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "failed_precondition");
+        ask(&mut db, &who, "Add", add("two")).unwrap();
+
+        let got = ask(
+            &mut db,
+            &who,
+            "Count",
+            json!({"topics":named(&["zero","jobs","empty"])}),
+        )
+        .unwrap();
+        let per: Vec<_> = got["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| (&v["topic"]["name"], &v["count"]))
+            .collect();
+        assert_eq!(
+            json!(per),
+            json!([["zero", "0"], ["jobs", "2"], ["empty", "0"]])
+        );
+
+        let many: Vec<_> = (0..101).map(|i| format!("t{i}")).collect();
+        let many: Vec<_> = many.iter().map(String::as_str).collect();
+        for method in ["List", "Read", "Count"] {
+            let e = ask(&mut db, &who, method, json!({"topics":named(&many)})).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("invalid_argument", Some("topics")),
+                "{method}"
+            );
+        }
+        // The request is read before anybody is asked who may read it.
+        let mut nobody = who.clone();
+        nobody.topics.read.clear();
+        let e = ask(
+            &mut db,
+            &nobody,
+            "Count",
+            json!({"topics":named(&["jobs","jobs"])}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "invalid_argument");
+        nobody.topics.publish.clear();
+        let mut undeclared = add("undeclared");
+        undeclared["payload"] = json!({"@type":"type.googleapis.com/app.Nothing","value":""});
+        assert_eq!(
+            ask(&mut db, &nobody, "Add", undeclared).unwrap_err().code,
+            "invalid_argument"
+        );
+        assert_eq!(
+            ask(&mut db, &nobody, "Add", add("refused"))
+                .unwrap_err()
+                .code,
+            "permission_denied"
+        );
+
+        let source = STANDARD.encode(paydirt::mint(2));
+        for method in ["Read", "Count"] {
+            for filter in [
+                json!({"kinds":["a","b","a"]}),
+                json!({"sourceIds":[source,source]}),
+            ] {
+                let e = ask(
+                    &mut db,
+                    &who,
+                    method,
+                    json!({"topics":named(&["jobs"]),"filter":filter}),
+                )
+                .unwrap_err();
+                assert_eq!(e.code, "invalid_argument", "{method} of {filter}");
+            }
+        }
+    });
+}

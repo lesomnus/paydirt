@@ -777,7 +777,7 @@ impl Page {
         let rows = items
             .iter()
             .map(|m| {
-                let json = serde_json::to_value(m)
+                let json = paydirt::any::to_value(m)
                     .map_err(|_| ConnectError::internal("search: a row found cannot be encoded"))?;
                 let any = Any {
                     type_url: format!("type.googleapis.com/{entity}"),

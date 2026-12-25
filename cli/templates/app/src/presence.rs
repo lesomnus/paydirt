@@ -120,17 +120,19 @@ impl Database {
     ) -> Result<RequestContext, ConnectError> {
         if ctx.header("payday-presence").is_some() {
             ctx.extensions_mut()
-                .insert(Request(serde_json::to_value(req()).map_err(|_| denied())?));
+                .insert(Request(paydirt::any::to_value(&req()).map_err(|_| denied())?));
         }
         Ok(ctx)
     }
     pub(super) fn represented(
         &self,
         ctx: &mut RequestContext,
-        device: Principal,
+        mut device: Principal,
         method: &str,
         direct: bool,
     ) -> Result<(Principal, Bound), ConnectError> {
+        // Every credential passes here, and its own list stays on the call.
+        device.frame.methods = device.methods.clone();
         let mut auth = Authentication {
             method: "credential".into(),
             at: None,
@@ -277,6 +279,7 @@ impl Database {
         }
         frame.presence = presence;
         frame.delegated = who.delegated;
+        frame.methods = device.frame.methods;
         frame.caller = device.frame.actor;
         frame.caller_row = device.frame.row;
         frame.caller_tenant = Some(device.frame.tenant);

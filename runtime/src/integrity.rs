@@ -332,7 +332,7 @@ impl Store {
 }
 impl crate::audit_content::Recorder {
     fn covered_wire(&self, name: &str, row: &Value, fields: &[u32]) -> Result<Vec<u8>> {
-        let mut m = self.message(name, row.clone())?;
+        let mut m = self.sealed(name, row.clone())?;
         let desc = m.descriptor().clone();
         for f in desc.fields() {
             if !fields.contains(&f.number()) {

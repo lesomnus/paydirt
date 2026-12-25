@@ -62,6 +62,10 @@ pub(super) fn pretty(v: &mut Value, ty: &str, schema: &Value) {
         }
         return;
     }
+    // An Any is the fields of the message it names, beside its name.
+    let held = v["@type"].as_str().filter(|_| ty == "google.protobuf.Any");
+    let held = held.map(|t| t.rsplit('/').next().unwrap_or(t).to_owned());
+    let ty = held.as_deref().unwrap_or(ty);
     let Some(o) = v.as_object_mut() else { return };
     let Some(fields) = schema[ty]["fields"].as_array() else {
         return;

@@ -19,7 +19,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.AccessService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#AccessGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Access, _>(reply)
         }
@@ -38,7 +38,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.AccessService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#AccessListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#AccessListResponse, _>(reply)
         }
@@ -62,7 +62,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.AuditService/Add", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#AuditAddRequest>(request.bytes())?;
             let reply = next.add(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Audit, _>(reply)
         }
@@ -79,7 +79,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.AuditService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#AuditGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Audit, _>(reply)
         }
@@ -98,7 +98,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.AuditService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#AuditListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#AuditListResponse, _>(reply)
         }
@@ -119,7 +119,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.TenantService/Add", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#TenantAddRequest>(request.bytes())?;
             let reply = next.add(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Tenant, _>(reply)
         }
@@ -136,7 +136,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.TenantService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#TenantGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Tenant, _>(reply)
         }
@@ -153,7 +153,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.TenantService/Patch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#TenantPatchRequest>(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Tenant, _>(reply)
         }
@@ -172,7 +172,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.TenantService/Erase", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#TenantRef>(request.bytes())?;
             let reply = next.erase(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#TenantEraseResponse, _>(reply)
         }
@@ -191,7 +191,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.TenantService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#TenantListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#TenantListResponse, _>(reply)
         }
@@ -212,7 +212,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/Add", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderAddRequest>(request.bytes())?;
             let reply = next.add(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Holder, _>(reply)
         }
@@ -229,7 +229,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Holder, _>(reply)
         }
@@ -246,7 +246,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/Patch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderPatchRequest>(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Holder, _>(reply)
         }
@@ -265,7 +265,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/Erase", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderRef>(request.bytes())?;
             let reply = next.erase(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#HolderEraseResponse, _>(reply)
         }
@@ -284,7 +284,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#HolderListResponse, _>(reply)
         }
@@ -305,7 +305,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.HolderService/Watch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#HolderWatchRequest>(request.bytes())?;
             let reply = next.watch(call.ctx.clone(), request).await;
             call.stream::<crate::proto::r#app::r#HolderWatchResponse, _>(reply)
         }
@@ -336,7 +336,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/app.CellService/Add", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#CellAddRequest>(request.bytes())?;
             let reply = next.add(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Cell, _>(reply)
         }
@@ -353,7 +353,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/app.CellService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#CellGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Cell, _>(reply)
         }
@@ -370,7 +370,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/app.CellService/Patch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#CellPatchRequest>(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Cell, _>(reply)
         }
@@ -387,7 +387,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/app.CellService/Apply", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#CellApplyRequest>(request.bytes())?;
             let reply = next.apply(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Cell, _>(reply)
         }
@@ -406,7 +406,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/app.CellService/Erase", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#CellRef>(request.bytes())?;
             let reply = next.erase(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#CellEraseResponse, _>(reply)
         }
@@ -427,7 +427,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Add", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotAddRequest>(request.bytes())?;
             let reply = next.add(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Robot, _>(reply)
         }
@@ -446,7 +446,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/AddMany", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotAddManyRequest>(request.bytes())?;
             let reply = next.add_many(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#RobotAddManyResponse, _>(reply)
         }
@@ -463,7 +463,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Get", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotGetRequest>(request.bytes())?;
             let reply = next.get(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Robot, _>(reply)
         }
@@ -480,7 +480,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Patch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotPatchRequest>(request.bytes())?;
             let reply = next.patch(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Robot, _>(reply)
         }
@@ -497,7 +497,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Apply", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotApplyRequest>(request.bytes())?;
             let reply = next.apply(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Robot, _>(reply)
         }
@@ -516,7 +516,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Erase", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotRef>(request.bytes())?;
             let reply = next.erase(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#RobotEraseResponse, _>(reply)
         }
@@ -535,7 +535,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#RobotListResponse, _>(reply)
         }
@@ -556,7 +556,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Watch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotWatchRequest>(request.bytes())?;
             let reply = next.watch(call.ctx.clone(), request).await;
             call.stream::<crate::proto::r#app::r#RobotWatchResponse, _>(reply)
         }
@@ -573,7 +573,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/app.RobotService/Move", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#app::r#RobotMoveRequest>(request.bytes())?;
             let reply = next.r#move(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#app::r#Robot, _>(reply)
         }
@@ -601,7 +601,9 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/payday.GrantService/Watch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<
+                    crate::proto::r#payday::r#GrantWatchRequest,
+                >(request.bytes())?;
             let reply = next.watch(call.ctx.clone(), request).await;
             call.stream::<crate::proto::r#payday::r#GrantWatchResponse, _>(reply)
         }
@@ -620,7 +622,7 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/payday.GrantService/List", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#payday::r#GrantListRequest>(request.bytes())?;
             let reply = next.list(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#payday::r#GrantListResponse, _>(reply)
         }
@@ -646,7 +648,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/payday.ResourceService/Watch", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#payday::r#WatchRequest>(request.bytes())?;
             let reply = next.watch(call.ctx.clone(), request).await;
             call.stream::<crate::proto::r#payday::r#WatchEvent, _>(reply)
         }
@@ -665,7 +667,7 @@ for crate::storage::intercept::Layer {
     > + Send {
         async move {
             let mut call = self.enter("/payday.ResourceService/Search", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<crate::proto::r#payday::r#SearchRequest>(request.bytes())?;
             let reply = next.search(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#payday::r#SearchResponse, _>(reply)
         }
@@ -691,7 +693,9 @@ impl<
     > + Send {
         async move {
             let mut call = self.enter("/payday.TokenService/Introspect", ctx)?;
-            call.receive(request.bytes())?;
+            call.receive::<
+                    crate::proto::r#payday::r#TokenIntrospectRequest,
+                >(request.bytes())?;
             let reply = next.introspect(call.ctx.clone(), request).await;
             call.unary::<crate::proto::r#payday::r#TokenIntrospectResponse, _>(reply)
         }
@@ -4652,6 +4656,192 @@ pub fn mount_with(
     );
     crate::resource::mount(router, db, layers.public_methods(), search)
 }
+/// Tells this process every message of the schema, so that in JSON what an
+/// `Any` holds is written and read as its fields ([paydirt::any]). Once is
+/// enough, and more does nothing.
+#[allow(dead_code)]
+pub fn register_types() {
+    static ONCE: ::std::sync::Once = ::std::sync::Once::new();
+    ONCE.call_once(|| {
+        ::paydirt::any::Types::default()
+            .message::<crate::proto::r#orm::Ref>()
+            .message::<crate::proto::r#orm::Index>()
+            .message::<crate::proto::r#orm::RpcAdd>()
+            .message::<crate::proto::r#orm::RpcAddMany>()
+            .message::<crate::proto::r#orm::RpcGet>()
+            .message::<crate::proto::r#orm::RpcPatch>()
+            .message::<crate::proto::r#orm::RpcApply>()
+            .message::<crate::proto::r#orm::RpcErase>()
+            .message::<crate::proto::r#orm::RpcOptions>()
+            .message::<crate::proto::r#orm::MessageOptions>()
+            .message::<crate::proto::r#orm::FieldOptions>()
+            .message::<crate::proto::r#orm::EdgeOptions>()
+            .message::<crate::proto::r#orm::VersionOptions>()
+            .message::<crate::proto::r#orm::ErasedOptions>()
+            .message::<crate::proto::r#payday::Entity>()
+            .message::<crate::proto::r#payday::entity::Tenant>()
+            .message::<crate::proto::r#payday::entity::Tenanted>()
+            .message::<crate::proto::r#payday::entity::Trail>()
+            .message::<crate::proto::r#payday::entity::trail::Recorded>()
+            .message::<crate::proto::r#payday::entity::trail::Off>()
+            .message::<crate::proto::r#payday::entity::Closed>()
+            .message::<crate::proto::r#payday::entity::closed::Verb>()
+            .message::<crate::proto::r#payday::entity::Search>()
+            .message::<crate::proto::r#payday::entity::Column>()
+            .message::<crate::proto::r#payday::entity::Former>()
+            .message::<crate::proto::r#payday::entity::Global>()
+            .message::<crate::proto::r#payday::entity::global::Writes>()
+            .message::<crate::proto::r#payday::entity::Erase>()
+            .message::<crate::proto::r#payday::entity::Hard>()
+            .message::<crate::proto::r#payday::entity::List>()
+            .message::<crate::proto::r#payday::entity::NamedOrder>()
+            .message::<crate::proto::r#payday::entity::Watch>()
+            .message::<crate::proto::r#payday::entity::Order>()
+            .message::<crate::proto::r#payday::Field>()
+            .message::<crate::proto::r#payday::Meter>()
+            .message::<crate::proto::r#payday::meter::Count>()
+            .message::<crate::proto::r#payday::meter::Sum>()
+            .message::<crate::proto::r#payday::meter::Where>()
+            .message::<crate::proto::r#payday::App>()
+            .message::<crate::proto::r#payday::Search>()
+            .message::<crate::proto::r#payday::Accounts>()
+            .message::<crate::proto::r#payday::Past>()
+            .message::<crate::proto::r#payday::Domains>()
+            .message::<crate::proto::r#payday::Notify>()
+            .message::<crate::proto::r#payday::notify::Accounts>()
+            .message::<crate::proto::r#payday::notify::Keep>()
+            .message::<crate::proto::r#payday::notify::keep::Forever>()
+            .message::<crate::proto::r#payday::Entitlements>()
+            .message::<crate::proto::r#payday::Method>()
+            .message::<crate::proto::r#payday::method::Direct>()
+            .message::<crate::proto::r#payday::method::Account>()
+            .message::<crate::proto::r#payday::NotificationPayload>()
+            .message::<crate::proto::r#payday::EventMessage>()
+            .message::<crate::proto::r#payday::ReadResource>()
+            .message::<crate::proto::r#app::Access>()
+            .message::<crate::proto::r#app::AccessGetRequest>()
+            .message::<crate::proto::r#app::AccessRef>()
+            .message::<crate::proto::r#app::AccessSelect>()
+            .message::<crate::proto::r#app::AccessListRequest>()
+            .message::<crate::proto::r#app::AccessListResponse>()
+            .message::<crate::proto::r#app::AccessFilter>()
+            .message::<crate::proto::r#app::Archived>()
+            .message::<crate::proto::r#app::Audit>()
+            .message::<crate::proto::r#app::AuditAddRequest>()
+            .message::<crate::proto::r#app::AuditGetRequest>()
+            .message::<crate::proto::r#app::AuditRef>()
+            .message::<crate::proto::r#app::AuditSelect>()
+            .message::<crate::proto::r#app::AuditListRequest>()
+            .message::<crate::proto::r#app::AuditListResponse>()
+            .message::<crate::proto::r#app::AuditFilter>()
+            .message::<crate::proto::r#app::Tenant>()
+            .message::<crate::proto::r#app::Holder>()
+            .message::<crate::proto::r#app::TenantAddRequest>()
+            .message::<crate::proto::r#app::TenantGetRequest>()
+            .message::<crate::proto::r#app::TenantRef>()
+            .message::<crate::proto::r#app::TenantSelect>()
+            .message::<crate::proto::r#app::TenantPatchRequest>()
+            .message::<crate::proto::r#app::TenantEraseResponse>()
+            .message::<crate::proto::r#app::TenantListRequest>()
+            .message::<crate::proto::r#app::TenantListResponse>()
+            .message::<crate::proto::r#app::TenantFilter>()
+            .message::<crate::proto::r#app::HolderAddRequest>()
+            .message::<crate::proto::r#app::HolderGetRequest>()
+            .message::<crate::proto::r#app::HolderRef>()
+            .message::<crate::proto::r#app::HolderRefBySlug>()
+            .message::<crate::proto::r#app::HolderSelect>()
+            .message::<crate::proto::r#app::HolderPatchRequest>()
+            .message::<crate::proto::r#app::HolderEraseResponse>()
+            .message::<crate::proto::r#app::HolderListRequest>()
+            .message::<crate::proto::r#app::HolderListResponse>()
+            .message::<crate::proto::r#app::HolderFilter>()
+            .message::<crate::proto::r#app::HolderWatchRequest>()
+            .message::<crate::proto::r#app::HolderWatchResponse>()
+            .message::<crate::proto::r#app::HolderWatchItem>()
+            .message::<crate::proto::r#app::Outbox>()
+            .message::<crate::proto::r#app::Owed>()
+            .message::<crate::proto::r#app::RowSeal>()
+            .message::<crate::proto::r#app::StoreMark>()
+            .message::<crate::proto::r#app::Cell>()
+            .message::<crate::proto::r#app::Robot>()
+            .message::<crate::proto::r#patch::Key>()
+            .message::<crate::proto::r#patch::Field>()
+            .message::<crate::proto::r#patch::MapKey>()
+            .message::<crate::proto::r#patch::Path>()
+            .message::<crate::proto::r#patch::Selector>()
+            .message::<crate::proto::r#patch::EveryEntry>()
+            .message::<crate::proto::r#patch::Oneof>()
+            .message::<crate::proto::r#patch::Range>()
+            .message::<crate::proto::r#patch::Append>()
+            .message::<crate::proto::r#patch::Location>()
+            .message::<crate::proto::r#patch::SameContainer>()
+            .message::<crate::proto::r#patch::Value>()
+            .message::<crate::proto::r#patch::MessageValue>()
+            .message::<crate::proto::r#patch::FieldValue>()
+            .message::<crate::proto::r#patch::ListValue>()
+            .message::<crate::proto::r#patch::MapValue>()
+            .message::<crate::proto::r#patch::MapEntry>()
+            .message::<crate::proto::r#patch::Patch>()
+            .message::<crate::proto::r#patch::Delta>()
+            .message::<crate::proto::r#patch::Entry>()
+            .message::<crate::proto::r#patch::Targets>()
+            .message::<crate::proto::r#patch::Container>()
+            .message::<crate::proto::r#patch::Remove>()
+            .message::<crate::proto::r#patch::Test>()
+            .message::<crate::proto::r#patch::Insert>()
+            .message::<crate::proto::r#patch::Assign>()
+            .message::<crate::proto::r#patch::Move>()
+            .message::<crate::proto::r#patch::Copy>()
+            .message::<crate::proto::r#patch::Nest>()
+            .message::<crate::proto::r#app::CellAddRequest>()
+            .message::<crate::proto::r#app::CellGetRequest>()
+            .message::<crate::proto::r#app::CellRef>()
+            .message::<crate::proto::r#app::CellSelect>()
+            .message::<crate::proto::r#app::CellPatchRequest>()
+            .message::<crate::proto::r#app::CellApplyRequest>()
+            .message::<crate::proto::r#app::CellEraseResponse>()
+            .message::<crate::proto::r#app::RobotAddRequest>()
+            .message::<crate::proto::r#app::RobotAddManyRequest>()
+            .message::<crate::proto::r#app::RobotAddManyResponse>()
+            .message::<crate::proto::r#app::RobotGetRequest>()
+            .message::<crate::proto::r#app::RobotRef>()
+            .message::<crate::proto::r#app::RobotRefBySlug>()
+            .message::<crate::proto::r#app::RobotSelect>()
+            .message::<crate::proto::r#app::RobotPatchRequest>()
+            .message::<crate::proto::r#app::RobotApplyRequest>()
+            .message::<crate::proto::r#app::RobotEraseResponse>()
+            .message::<crate::proto::r#app::RobotListRequest>()
+            .message::<crate::proto::r#app::RobotListResponse>()
+            .message::<crate::proto::r#app::RobotFilter>()
+            .message::<crate::proto::r#app::RobotWatchRequest>()
+            .message::<crate::proto::r#app::RobotWatchResponse>()
+            .message::<crate::proto::r#app::RobotWatchItem>()
+            .message::<crate::proto::r#app::RobotMoveRequest>()
+            .message::<crate::proto::r#payday::AccessDetail>()
+            .message::<crate::proto::r#payday::Asset>()
+            .message::<crate::proto::r#payday::asset::Ref>()
+            .message::<crate::proto::r#payday::EntitlementGrant>()
+            .message::<crate::proto::r#payday::entitlement_grant::Unlimited>()
+            .message::<crate::proto::r#payday::GrantWatchRequest>()
+            .message::<crate::proto::r#payday::GrantWatchResponse>()
+            .message::<crate::proto::r#payday::GrantWatchReady>()
+            .message::<crate::proto::r#payday::GrantListRequest>()
+            .message::<crate::proto::r#payday::GrantListResponse>()
+            .message::<crate::proto::r#payday::EditableImage>()
+            .message::<crate::proto::r#payday::Image>()
+            .message::<crate::proto::r#payday::ImageCrop>()
+            .message::<crate::proto::r#payday::WatchRequest>()
+            .message::<crate::proto::r#payday::WatchEvent>()
+            .message::<crate::proto::r#payday::SearchRequest>()
+            .message::<crate::proto::r#payday::SearchResponse>()
+            .message::<crate::proto::r#payday::SearchHit>()
+            .message::<crate::proto::r#payday::SearchIncomplete>()
+            .message::<crate::proto::r#payday::TokenIntrospectRequest>()
+            .message::<crate::proto::r#payday::TokenIntrospectResponse>()
+            .message::<crate::proto::r#payday::Grant>()
+            .register()
+    });
+}
 /// A generated write `closed` names (payday's `grpcx.ErrClosed`): what writes
 /// the row is an operation of the app's own, beneath the gate, and `why` says it.
 #[allow(dead_code)]
@@ -4755,7 +4945,7 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                     use ::buffa::Message;
                     message.encode_to_bytes()
                 };
-                if let Err(e) = c.receive(&bytes) {
+                if let Err(e) = c.receive::<crate::proto::payday::Asset>(&bytes) {
                     return Err(attempt.failed(&self.db, e).await);
                 }
                 let admitted = {

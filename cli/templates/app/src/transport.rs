@@ -179,6 +179,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                         address: None,
                         delegated: false,
                         nobody: false,
+                        methods: None,
                         row: None,
                         caller_row: None,
                         counterpart: None,
@@ -388,6 +389,7 @@ impl Database {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_store(mut store: paydirt_store::Store, config: &str) -> Result<Self, String> {
+        crate::storage::register_types();
         let capture_origin = store.has_admission();
         let principals = Arc::new(tokens(config)?);
         let (queue, events) = std::sync::mpsc::channel::<(
@@ -427,6 +429,7 @@ impl Database {
     }
     #[cfg(target_arch = "wasm32")]
     pub fn worker(config: &str) -> Result<Self, String> {
+        crate::storage::register_types();
         Ok(Self {
             capture_origin: true,
             principals: Arc::new(tokens(config)?),
@@ -754,7 +757,7 @@ impl Database {
         let mut event = first;
         loop {
             event
-                .ok_or_else(|| ConnectError::unavailable("watch ended"))?
+                .ok_or_else(|| refuse(Reason::FellBehind, paydirt::watch::BEHIND))?
                 .map_err(|e| broken(ctx, e))?;
             match stream.next().now_or_never() {
                 Some(next) => event = next,
@@ -1207,7 +1210,7 @@ impl Database {
             Some(Call {
                 entity: entity.to_owned(),
                 method: method.to_owned(),
-                request: serde_json::to_value(request())
+                request: paydirt::any::to_value(&request())
                     .map_err(|e| ConnectError::internal(e.to_string()))?,
             })
         } else {
@@ -1398,7 +1401,7 @@ impl Database {
         };
         if let Some(guard) = &self.relations {
             let out = self.decided(guard, ctx, id, call).await?;
-            return serde_json::from_value(out)
+            return paydirt::any::from_value(out)
                 .map_err(|_| ConnectError::internal("invalid response from storage"));
         }
         let packet = match ctx.extensions().get::<paydirt_store::AccountReads>() {
@@ -1413,7 +1416,7 @@ impl Database {
             },
         };
         let out = self.send(packet).await?;
-        serde_json::from_value(out)
+        paydirt::any::from_value(out)
             .map_err(|_| ConnectError::internal("invalid response from storage"))
     }
     /// `call` asked about first, sent with what was decided, and its answer
@@ -1499,7 +1502,7 @@ impl Database {
             ctx,
             entity,
             "$event",
-            &serde_json::json!({"kind":kind,"value":value,"cause":past::cause(ctx),"before":before,"after":after}),
+            &paydirt::any::stored(|| serde_json::json!({"kind":kind,"value":value,"cause":past::cause(ctx),"before":before,"after":after})),
         )
         .await
     }
@@ -1695,7 +1698,7 @@ impl Database {
         entity: &'static str,
         req: &I,
     ) -> connectrpc::ServiceResult<connectrpc::ServiceStream<O>> {
-        let request = serde_json::to_value(req)
+        let mut request = serde_json::to_value(req)
             .map_err(|_| ConnectError::invalid_argument("invalid listen request"))?;
         let routes = serde_json::from_value(
             self.read(&ctx, entity, "$listen_interest", &request)
@@ -1713,6 +1716,8 @@ impl Database {
             )
             .await?;
         let start = self.read(&ctx, entity, "$listen", &request).await?;
+        // The reader it began with is its reader: one that is another by now ends it.
+        request["readerId"] = start["readerId"].clone();
         let db = self.clone();
         let stream = async_stream::try_stream! {
             let mut old=start["revisions"].clone();
@@ -1787,7 +1792,7 @@ impl Database {
             let mut seen=std::collections::HashSet::new();
             for page in start["pages"].as_array().into_iter().flatten(){
                 for item in page["items"].as_array().into_iter().flatten(){seen.insert(item["id"].as_str().unwrap().to_owned());}
-                yield serde_json::from_value(page.clone()).map_err(|_|ConnectError::internal("invalid watch snapshot"))?;
+                yield paydirt::any::from_value(page.clone()).map_err(|_|ConnectError::internal("invalid watch snapshot"))?;
             }
             let mut poll=serde_json::json!({"ids":watching.unwrap_or_else(||start["ids"].clone()),"revision":start["revision"]});
             loop {
@@ -1802,7 +1807,7 @@ impl Database {
                     items.push(item);
                 }
                 if !items.is_empty(){
-                    yield serde_json::from_value(serde_json::json!({"items":items})).map_err(|_|ConnectError::internal("invalid watch response"))?;
+                    yield paydirt::any::from_value(serde_json::json!({"items":items})).map_err(|_|ConnectError::internal("invalid watch response"))?;
                 }
             }
         };

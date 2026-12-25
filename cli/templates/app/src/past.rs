@@ -66,6 +66,7 @@ impl Database {
                 .get::<super::presence::Parties>()
                 .and_then(|p| p.recorded)
         });
+        let packed=paydirt::any::to_value(&packed).map_err(|e|ConnectError::internal(e.to_string()))?;
         let row:Value=self.rpc(ctx,subject_entity,"$begin_event",&json!({"id":opt.id.map(|v|STANDARD.encode(v)),"subject":opt.subject.map(|v|STANDARD.encode(v)),"kind":opt.kind,"reason":opt.reason,"dateStart":at.map(|d|d.to_rfc3339()),"cause":cause(ctx),"value":packed})).await?;
         let id = STANDARD
             .decode(
@@ -121,7 +122,7 @@ impl Database {
                 &json!({"ref":{"id":STANDARD.encode(subject)},"at":at,"known":known}),
             )
             .await?;
-        serde_json::from_value(doc["values"].clone())
+        paydirt::any::from_value(doc["values"].clone())
             .map_err(|e| ConnectError::internal(e.to_string()))
     }
     pub async fn redact_event(
@@ -150,8 +151,9 @@ pub fn event_types() -> &'static BTreeMap<String, String> {
     });
     &TYPES
 }
-/// Decode the payload using the event's declared kind.
-pub fn payload<M: buffa::MessageName + serde::de::DeserializeOwned>(
+/// Decode the payload using the event's declared kind, of an event as its
+/// message's JSON or as the store answers one.
+pub fn payload<M: buffa::Message + buffa::MessageName + serde::Serialize + serde::de::DeserializeOwned>(
     event: &Value,
 ) -> Result<M, ConnectError> {
     let kind = event["kind"].as_str().unwrap_or_default();
@@ -170,7 +172,7 @@ pub fn payload<M: buffa::MessageName + serde::de::DeserializeOwned>(
             "event payload type differs from its kind",
         ));
     }
-    serde_json::from_value(value).map_err(|e| ConnectError::invalid_argument(e.to_string()))
+    paydirt::any::payload(value).map_err(ConnectError::invalid_argument)
 }
 pub enum Knowledge {
     Current,
@@ -191,7 +193,7 @@ impl Child {
             format!("type.googleapis.com/{}", M::FULL_NAME),
         );
         Self {
-            request: json!({"entity":entity,"subject":opt.subject.map(|v|STANDARD.encode(v)),"id":opt.id.map(|v|STANDARD.encode(v)),"value":value,"kind":opt.kind,"dateStart":opt.occurred,"reason":opt.reason}),
+            request: paydirt::any::stored(|| json!({"entity":entity,"subject":opt.subject.map(|v|STANDARD.encode(v)),"id":opt.id.map(|v|STANDARD.encode(v)),"value":value,"kind":opt.kind,"dateStart":opt.occurred,"reason":opt.reason})),
         }
     }
     pub fn facts<M: serde::Serialize>(
@@ -199,9 +201,9 @@ impl Child {
         before: Option<&M>,
         after: &M,
     ) -> Result<Self, ConnectError> {
-        self.request["before"] = serde_json::to_value(before)
+        self.request["before"] = paydirt::any::to_value(&before)
             .map_err(|e| ConnectError::invalid_argument(e.to_string()))?;
-        self.request["after"] = serde_json::to_value(after)
+        self.request["after"] = paydirt::any::to_value(after)
             .map_err(|e| ConnectError::invalid_argument(e.to_string()))?;
         Ok(self)
     }
@@ -284,7 +286,8 @@ impl Operation {
         after: &M,
         valid_from: Option<DateTime<Utc>>,
     ) -> Result<(), ConnectError> {
-        let _:Value=self.db.rpc(&self.ctx,entity,"$event_facts",&json!({"event":STANDARD.encode(self.id),"before":before,"after":after,"dateStart":valid_from.map(|t|t.to_rfc3339())})).await?;
+        let request=paydirt::any::stored(||json!({"event":STANDARD.encode(self.id),"before":before,"after":after,"dateStart":valid_from.map(|t|t.to_rfc3339())}));
+        let _:Value=self.db.rpc(&self.ctx,entity,"$event_facts",&request).await?;
         Ok(())
     }
 }

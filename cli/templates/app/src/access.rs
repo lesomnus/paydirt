@@ -191,7 +191,7 @@ impl Attempt {
         let doc = OPTIONS
             .access
             .then(|| {
-                serde_json::from_slice(&body.encode(CodecFormat::Json)?)
+                serde_json::from_slice(&paydirt::any::stored(|| body.encode(CodecFormat::Json))?)
                     .map_err(|_| ConnectError::internal("invalid access response"))
             })
             .transpose();

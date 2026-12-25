@@ -77,6 +77,7 @@ async fn publication_is_confirmed_before_deletion() {
             action: "/app.CellService/Add".into(),
             delegated: false,
             nobody: false,
+            methods: None,
         };
         store
             .handle(Packet::Begin {

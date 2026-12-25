@@ -43,6 +43,9 @@ serde_path_to_error = "0.1"
 # answered with.
 flob = { git = "https://github.com/lesomnus/flob.rs", rev = "f7f718936e980961a6ab7b930289cf6135f7ac36", default-features = false, features = ["mem", "fs"] }
 connectrpc = { version = "=0.8.2", default-features = false }
+# The messages an `Any` holds, by their types (`any`): the codec's own registry.
+buffa = { version = "=0.8.1", features = ["json"] }
+buffa-types = { version = "=0.8.1", features = ["json"] }
 # The file handler's core, of no server (`asset::handler`).
 http = "1"
 httpdate = "1"

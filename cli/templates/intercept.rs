@@ -22,6 +22,10 @@ pub trait Hook: Send + Sync + 'static {
     fn forward_stream(&self,_:&str,_:&RequestContext,_:&[u8])->Result<bool,ConnectError>{Ok(true)}
     fn leave(&self, _: &'static str, _: &RequestContext, _: Option<&ConnectError>) {}
 }
+static SCHEMA: LazyLock<paydirt_store::secrets::Schema> = LazyLock::new(|| {
+    paydirt_store::secrets::Schema::new(crate::transport::ADMISSION_SCHEMA)
+        .expect("generated field rules")
+});
 /// The application's hooks around every call. Whatever the hooks are, no
 /// answer leaves a layer with a field the schema declares secret, at any
 /// depth of the answer.
@@ -58,6 +62,31 @@ impl Layer {
         })
     }
 }
+/// The type an `Any` of `wire`, a message `ty`, holds that this server does not
+/// know, where the call `ctx` is of is in JSON: protojson neither reads one nor
+/// writes it, and in binary it goes by as its bytes.
+fn unknown(ctx: &RequestContext, ty: &str, wire: &[u8]) -> Result<Option<String>, ConnectError> {
+    let json = ctx
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("json"));
+    if !json {
+        return Ok(None);
+    }
+    SCHEMA
+        .unknown(ty, wire, &paydirt::any::unknown)
+        .map_err(crate::transport::error)
+}
+/// Refuses a request that could not be read, in the codec's words for one.
+fn readable<M: buffa::MessageName>(ctx: &RequestContext, wire: &[u8]) -> Result<(), ConnectError> {
+    match unknown(ctx, M::FULL_NAME, wire)? {
+        Some(url) => Err(ConnectError::invalid_argument(format!(
+            "failed to decode JSON: an Any holds {url}, which this server does not know"
+        ))),
+        None => Ok(()),
+    }
+}
 enum Delivery<M>{Forward(Option<M>),Consumed}
 pub(crate) struct Call {
     layer: Layer,
@@ -77,7 +106,11 @@ impl Call {
             h.leave(self.method, &self.ctx, err);
         }
     }
-    pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ConnectError> {
+    pub fn receive<M: buffa::MessageName>(&mut self, bytes: &[u8]) -> Result<(), ConnectError> {
+        if let Err(error) = readable::<M>(&self.ctx, bytes) {
+            self.finish(Some(&error));
+            return Err(error);
+        }
         for hook in &self.layer.hooks {
             if let Err(error) = hook.receive(self.method, &self.ctx, bytes) {
                 self.finish(Some(&error));
@@ -86,11 +119,11 @@ impl Call {
         }
         Ok(())
     }
-    pub fn stream_input<M: buffa::HasMessageView + Send + 'static>(
+    pub fn stream_input<M: buffa::HasMessageView + buffa::MessageName + Send + 'static>(
         &mut self,
         incoming: connectrpc::InboundStream<M>,
     ) -> connectrpc::InboundStream<M> {
-        if self.layer.hooks.is_empty() {
+        if self.layer.hooks.is_empty() && !SCHEMA.protects(M::FULL_NAME) {
             return incoming;
         }
         let hooks = self.layer.hooks.clone();
@@ -98,6 +131,7 @@ impl Call {
         let method = self.method;
         Box::pin(incoming.map(move |item| {
             let msg = item?;
+            readable::<M>(&ctx, msg.bytes())?;
             for hook in &hooks {
                 hook.receive(method, &ctx, msg.bytes())?;
             }
@@ -109,10 +143,6 @@ impl Call {
         body: &R,
         stream:bool,
     ) -> Result<Delivery<M>, ConnectError> {
-        static SCHEMA: LazyLock<paydirt_store::secrets::Schema> = LazyLock::new(|| {
-            paydirt_store::secrets::Schema::new(crate::transport::ADMISSION_SCHEMA)
-                .expect("generated field rules")
-        });
         let redact = SCHEMA.protects(M::FULL_NAME);
         if self.layer.hooks.is_empty() && !redact {
             return Ok(Delivery::Forward(None));
@@ -126,6 +156,11 @@ impl Call {
             wire = SCHEMA
                 .clean(M::FULL_NAME, &wire)
                 .map_err(crate::transport::error)?;
+            if let Some(url) = unknown(&self.ctx, M::FULL_NAME, &wire)? {
+                return Err(ConnectError::internal(format!(
+                    "failed to encode JSON: an Any holds {url}, which this server does not know"
+                )));
+            }
         }
         Ok(Delivery::Forward(Some(M::decode_from_slice(&wire).map_err(|_| {
             ConnectError::internal("invalid interceptor response")
