@@ -101,7 +101,7 @@ content_test.go	231	TestATenantIsNobody	verified	store/sqlite+postgres	runtime/t
 content_test.go	261	TestADocumentThatNamesAFieldByNameIsWithheldAllTheSame	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 content_test.go	305	TestAContentLevelIsAWordTheTrailKnows	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 cost_test.go	60	TestAnAddManyCostsItsItems	verified	connect/tls-sqlite	web/generated-serving.mjs#L81	-	
-cost_test.go	100	TestAStreamIsCountedWithTheCalls	tracked	connect/sqlite	tests/fleet/streams.rs#L273	205	counted and refused; RATE_LIMITED and the time to wait come with the refusals
+cost_test.go	100	TestAStreamIsCountedWithTheCalls	verified	connect/sqlite	tests/fleet/streams.rs#L279	-	
 cursor_test.go	325	TestACheckOfTheRowsReadsTheTrailFromWhereItLeftOff	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L448	-	
 cursor_test.go	361	TestAPassReadsTheTrailFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
 cursor_test.go	395	TestAPassReadsTheAccessRecordFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
@@ -389,7 +389,7 @@ reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgr
 reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-	
 reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-	
 reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-	
-recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	tracked			205	
+recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	verified	connect/sqlite	tests/fleet/streams.rs#L454	-	an entity's Watch and the resource stream, neither with anything to say; a method anybody may call goes on
 recordcause_test.go	141	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
@@ -478,7 +478,7 @@ representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	v
 resource_callers_test.go	155	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
 resource_callers_test.go	267	TestResourceWatchServesNobodyWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/nobody.rs#L151	-	
 resource_callers_test.go	318	TestThePublicSetIsOneValueForTheChainAndTheGuard	verified	connect/sqlite	tests/fleet/nobody.rs#L186	-	
-resource_callers_test.go	365	TestATypeRefusedIsLeftOutAndNotTheEndOfTheStream	tracked			205	
+resource_callers_test.go	365	TestATypeRefusedIsLeftOutAndNotTheEndOfTheStream	verified	connect/sqlite	tests/fleet/streams.rs#L335	-	the policy is the tenant one; what is a download is set in trail.json and is not a subcase here; an error with no status is a ConnectError in Rust, so Unavailable stands for it
 resource_test.go	38	TestResourceWatchImages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-resource.js#L41	-	
 resource_test.go	106	TestResourceWatchPreviousOptIn	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 resource_test.go	174	TestResourceCELAndTenantScope	verified	connect/sqlite+postgres	web/generated-resource.js#L48	-	
@@ -676,9 +676,9 @@ via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
 wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
-watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L168	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
-watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L184	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
-watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L204	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
+watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L174	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L190	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L210	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
 watch_backlog_test.go	222	TestTheDrainPublishesAtARate	verified	store/sqlite	runtime/tests/outbox.rs#L172	-	
 watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	verified	store/sqlite	runtime/tests/outbox.rs#L219	-	the wait is a parameter and short here, where payday's test moves the clock; the generated server gives it outbox::LATE
 watch_ref_test.go	27	TestAWatchTakesARefAndNothingBeside	tracked			199	

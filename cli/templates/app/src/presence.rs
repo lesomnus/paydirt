@@ -12,6 +12,8 @@ pub struct Authentication {
     pub method: String,
     pub at: Option<DateTime<Utc>>,
 }
+/// How often an open stream's caller is asked about.
+const EVERY: Duration = Duration::from_millis(100);
 impl Authentication {
     pub fn fresh(&self, now: DateTime<Utc>, window: Duration) -> bool {
         !window.is_zero()
@@ -303,20 +305,82 @@ impl Database {
         let _ = ctx;
         credential.tenants.clone()
     }
+    /// Ends an open stream whose caller may not have it any more: whose
+    /// presence was withdrawn, or whose credential is refused when it is asked
+    /// about again, with what a call made now would be answered (payday's
+    /// `gate.Recheck`). A store that could not be asked ends nothing.
     pub fn enforce_presence<T: Send + 'static>(
         ctx: &RequestContext,
         mut upstream: ServiceStream<T>,
     ) -> ServiceStream<T> {
-        let Some(lease) = ctx.extensions().get::<Lease>().cloned() else {
+        let lease = ctx.extensions().get::<Lease>().cloned();
+        let standing = ctx.extensions().get::<super::Standing>().cloned();
+        if lease.is_none() && !standing.as_ref().is_some_and(|s| s.db.asks_again(ctx)) {
             return upstream;
-        };
-        Box::pin(async_stream::try_stream! {loop{
-            lease.check()?;
-            let next=upstream.next().fuse();
-            let tick=futures_timer::Delay::new(Duration::from_millis(100)).fuse();
-            futures_util::pin_mut!(next,tick);
-            let message=futures_util::select_biased! {v=next=>v,_=tick=>continue};
-            match message{None=>break,Some(v)=>{lease.check()?;yield v?;}}
-        }})
+        }
+        let ctx = ctx.clone();
+        let present = move || lease.as_ref().map_or(Ok(()), Lease::check);
+        Box::pin(async_stream::try_stream! {
+            // Asked beside the stream, so that an answer that is long in coming
+            // holds nothing up.
+            let refused = async {
+                match standing {
+                    Some(s) => s.db.refused(&ctx).await,
+                    None => std::future::pending().await,
+                }
+            }.fuse();
+            futures_util::pin_mut!(refused);
+            loop{
+                present()?;
+                let next=upstream.next().fuse();
+                let tick=futures_timer::Delay::new(EVERY).fuse();
+                futures_util::pin_mut!(next,tick);
+                let message=futures_util::select_biased! {
+                    e=refused=>Some(Err(e)),
+                    v=next=>v,
+                    _=tick=>continue,
+                };
+                match message{None=>break,Some(v)=>{present()?;yield v?;}}
+            }
+        })
+    }
+    /// Whether anything about the caller of `ctx` can change while a stream
+    /// is open.
+    fn asks_again(&self, ctx: &RequestContext) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let verified = self.evidence(ctx).is_some();
+        #[cfg(target_arch = "wasm32")]
+        let verified = false;
+        verified
+            || self.policy.is_some()
+            || ctx.extensions().get::<super::ResolvedKey>().is_some()
+    }
+    /// Asks about the caller of `ctx` again and again, and answers with the
+    /// first refusal. That nobody could say is said on the log once, and once
+    /// more when somebody could.
+    async fn refused(&self, ctx: &RequestContext) -> ConnectError {
+        let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
+        let mut unanswered = false;
+        loop {
+            futures_timer::Delay::new(EVERY).await;
+            match self.check_credential(ctx, true).await {
+                Err(e) if super::stands_refused(&e) => return e,
+                Err(e) if !unanswered => {
+                    unanswered = true;
+                    paydirt::log::say(&format!(
+                        "level=ERROR msg=\"could not say whether an open stream's caller may still have it; it is left open\" method={method} cause={:?}",
+                        e.message.as_deref().unwrap_or_default()
+                    ));
+                }
+                Err(_) => {}
+                Ok(()) if unanswered => {
+                    unanswered = false;
+                    paydirt::log::say(&format!(
+                        "level=INFO msg=\"an open stream's caller could be asked about again\" method={method}"
+                    ));
+                }
+                Ok(()) => {}
+            }
+        }
     }
 }

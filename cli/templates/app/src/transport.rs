@@ -329,6 +329,29 @@ struct Session(String);
 struct PolicyRevision(u64);
 #[derive(Clone)]
 struct ResolvedKey(String);
+/// What an open stream's caller is asked about again with, put on every call
+/// that was let in (payday's `gate.Recheck`). A method anybody may call is asked
+/// only whether the credential ran out: nobody can be stopped from calling it.
+#[derive(Clone)]
+struct Standing {
+    db: Database,
+    public: bool,
+}
+/// The call is made inside a stream that is open, as whom it was opened by:
+/// its credential is not asked about again here, but beside the stream, where
+/// a store that cannot answer ends nothing.
+#[derive(Clone)]
+pub(crate) struct Opened;
+/// Whether `e`, of asking about a credential again, says that it is no good
+/// any more, rather than that nobody could say (payday's `gate.IsRefusal`).
+/// Unimplemented is a server asked that has no such method.
+pub(crate) fn stands_refused(e: &ConnectError) -> bool {
+    use connectrpc::ErrorCode::*;
+    matches!(
+        e.code,
+        PermissionDenied | Unauthenticated | NotFound | FailedPrecondition | InvalidArgument
+    )
+}
 /// The call came in by the sandbox's `dev` door (`src/worker.rs`): general
 /// writes are not closed to it, and everything else is as it is on any other.
 /// A native server has no such door, and no such type.
@@ -700,23 +723,18 @@ impl Database {
         stream: &mut Subscription,
         reconcile_topics: bool,
     ) -> Result<(), ConnectError> {
-        let first = loop {
+        // Whether the caller may still have the stream is asked beside it
+        // (`enforce_presence`), however long nothing changes.
+        let first = if reconcile_topics {
             let read = stream.next().fuse();
-            futures_util::pin_mut!(read);
-            #[cfg(not(target_arch = "wasm32"))]
-            let external = ctx.extensions().get::<providers::Verified>().is_some();
-            #[cfg(target_arch = "wasm32")]
-            let external = false;
-            if reconcile_topics || external || self.resolve.is_some() || self.policy.is_some() {
-                let tick = futures_timer::Delay::new(std::time::Duration::from_millis(if reconcile_topics {1_000} else {100})).fuse();
-                futures_util::pin_mut!(tick);
-                futures_util::select_biased! {
-                    event=read=>break event,
-                    _=tick=>{self.check_credential(ctx).await?; if reconcile_topics { return Ok(()); }},
-                }
-            } else {
-                break read.await;
+            let tick = futures_timer::Delay::new(std::time::Duration::from_secs(1)).fuse();
+            futures_util::pin_mut!(read, tick);
+            futures_util::select_biased! {
+                event=read=>event,
+                _=tick=>return Ok(()),
             }
+        } else {
+            stream.next().await
         };
         // And whatever else is already queued, as payday's `watch.Next`: the
         // caller reads every row once for all of them, so a stream that fell
@@ -814,12 +832,16 @@ impl Database {
         let shut = !self.general_writes && matches!(method, "Patch" | "Apply");
         #[cfg(target_arch = "wasm32")]
         let shut = shut && ctx.extensions().get::<Dev>().is_none();
-        let resolved = self
-            .resolve
-            .as_ref()
-            .map(|r| r(&ctx))
-            .transpose()?
-            .flatten();
+        let opened = ctx.extensions().get::<Opened>().is_some();
+        let resolved = if opened {
+            ctx.extensions().get::<ResolvedKey>().map(|k| k.0.clone())
+        } else {
+            self.resolve
+                .as_ref()
+                .map(|r| r(&ctx))
+                .transpose()?
+                .flatten()
+        };
         if ctx.headers().get_all("authorization").iter().count() > 1 {
             return Err(ConnectError::unauthenticated(
                 "multiple authorization headers",
@@ -840,7 +862,11 @@ impl Database {
         #[cfg(not(target_arch = "wasm32"))]
         if principal.is_none()
             && let Some(auth) = &self.providers
-            && let Some(e) = auth.verify(&ctx).await?
+            && let Some(e) = if opened {
+                self.evidence(&ctx).cloned()
+            } else {
+                auth.verify(&ctx).await?
+            }
         {
             let selected=auth.principal(&e,&action)?;
             if auth.uses_session(&ctx)? && let Some(actor)=selected.frame.actor.as_ref().filter(|a|paydirt::has_domain(a,2)) {
@@ -894,6 +920,9 @@ impl Database {
         }
         if let Some(key) = resolved {
             ctx.extensions_mut().insert(ResolvedKey(key));
+        }
+        if !opened {
+            ctx.extensions_mut().insert(Standing { db: self.clone(), public });
         }
         if let Some(remote)=ctx.extensions().get::<std::net::SocketAddr>(){principal.frame.address=Some(remote.ip().to_string());}
         access::Attempt::frame(&ctx,&principal.frame,&action);
@@ -1439,7 +1468,14 @@ impl Database {
         )
         .await
     }
-    async fn check_credential(&self, ctx: &RequestContext) -> Result<(), ConnectError> {
+    /// Whether the caller of `ctx`, which was let in, may still have it: what
+    /// it was let in with is what it is now. Whoever is not in this process
+    /// (an introspection endpoint) is asked only with `remote`. A session is
+    /// looked up and nothing more: being asked is not use of it.
+    pub(crate) async fn check_credential(&self, ctx: &RequestContext, remote: bool) -> Result<(), ConnectError> {
+        let public = ctx.extensions().get::<Standing>().is_some_and(|s| s.public);
+        #[cfg(target_arch = "wasm32")]
+        let _ = remote;
         #[cfg(not(target_arch = "wasm32"))]
         if let (Some(auth), Some(original)) = (
             &self.providers,
@@ -1451,12 +1487,18 @@ impl Database {
                     "the credential this stream was opened with has expired",
                 ));
             }
-            if auth.verify(ctx).await?.as_ref() != Some(&original.0) {
+            if !public
+                && (remote || auth.uses_session(ctx)?)
+                && auth.verify(ctx).await?.as_ref() != Some(&original.0)
+            {
                 return Err(refuse(
                     Reason::CredentialChanged,
                     "credential changed; reconnect",
                 ));
             }
+        }
+        if public {
+            return Ok(());
         }
         if let (Some(resolve), Some(original)) =
             (&self.resolve, ctx.extensions().get::<ResolvedKey>())
@@ -1483,7 +1525,11 @@ impl Database {
         op: &str,
         request: &Value,
     ) -> Result<Value, ConnectError> {
-        self.check_credential(ctx).await?;
+        if let Err(e) = self.check_credential(ctx, false).await
+            && stands_refused(&e)
+        {
+            return Err(e);
+        }
         if let Some(frame) = Database::caller(ctx)
             && let Some(account) = &frame.account
             && !frame.tenant.is_empty()
