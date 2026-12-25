@@ -82,8 +82,7 @@ impl Built {
     /// robot when there is one.
     fn serve(&self, e: Option<&Engine>) -> (Transport, ClientConfig) {
         // Every method, said: the trail is read by a caller granted it.
-        let principals =
-            json!({"member":{"tenant":hex::encode(self.tenant),"actor":hex::encode(self.holder),"methods":["/*.*/*"]}});
+        let principals = json!({"member":{"tenant":hex::encode(self.tenant),"actor":hex::encode(self.holder),"methods":["/*.*/*"]}});
         let mut db = Database::from_store(self.store(), &principals.to_string()).unwrap();
         if let Some(e) = e {
             let options = Options {
@@ -94,7 +93,10 @@ impl Built {
         }
         let (transport, config) = paydirt_test::client(router(db, "range".into()));
         let member = http::HeaderValue::from_static("Bearer member");
-        (transport, config.with_default_header("authorization", member))
+        (
+            transport,
+            config.with_default_header("authorization", member),
+        )
     }
 }
 
@@ -156,7 +158,11 @@ async fn a_range_is_a_narrowing_the_relations_do_not_widen() {
         }
         request.after = next;
     }
-    assert_eq!(got, ["a", "c", "e"], "the Lister's rows, all in the interval");
+    assert_eq!(
+        got,
+        ["a", "c", "e"],
+        "the Lister's rows, all in the interval"
+    );
     assert!(!d.take_listings().is_empty());
     assert!(d.take().is_empty());
 
@@ -189,8 +195,16 @@ async fn a_guarded_watch_takes_a_ref_and_nothing_beside() {
     let (transport, config) = b.serve(Some(&d));
     let c = RobotServiceClient::new(transport, config);
     for (filters, at, says) in [
-        (json!([{"ref":one,"tenant":key(b.tenant)}]), "filters[0]", "also sets tenant,"),
-        (json!([{"ref":one,"runsUntil":"0"}]), "filters[0]", "also sets runs_until,"),
+        (
+            json!([{"ref":one,"tenant":key(b.tenant)}]),
+            "filters[0]",
+            "also sets tenant,",
+        ),
+        (
+            json!([{"ref":one,"runsUntil":"0"}]),
+            "filters[0]",
+            "also sets runs_until,",
+        ),
         // By a name, and after a filter that is taken.
         (
             json!([{"ref":{"slug":{"tenant":{"alias":"acme"},"alias":"a"}}},{"ref":two,"runsFrom":"0"}]),
@@ -218,7 +232,10 @@ async fn a_refused_list_or_watch_says_which_field() {
     let short = json!({"id":STANDARD.encode([1, 2, 3])});
 
     let mut no_time = asked(json!([fine, {"dateAttestedFrom":hour(0)}]));
-    no_time.filters[1].date_attested_from.get_or_insert_default().nanos = -1;
+    no_time.filters[1]
+        .date_attested_from
+        .get_or_insert_default()
+        .nanos = -1;
     let mut order = asked(json!([]));
     order.order = buffa::EnumValue::from(99);
     let after = serde_json::from_value(json!({"after":"not one"})).unwrap();
@@ -229,7 +246,10 @@ async fn a_refused_list_or_watch_says_which_field() {
         (order, "order"),
         (many, "filters"),
         (asked(json!([fine, {}])), "filters[1]"),
-        (asked(json!([fine, {"tenant":short}])), "filters[1].tenant.id"),
+        (
+            asked(json!([fine, {"tenant":short}])),
+            "filters[1].tenant.id",
+        ),
         (no_time, "filters[1].date_attested_from"),
         (asked(nothing), "filters[0].date_created_until"),
     ] {
@@ -292,7 +312,9 @@ async fn the_trail_is_listed_for_a_client_that_knows_five_filters() {
             "actorTenantId":STANDARD.encode(b.tenant),"actorId":STANDARD.encode(paydirt_test::id(2, 901)),
             "action":"/app.RobotService/Patch","domain":7,"objectId":STANDARD.encode(paydirt_test::id(7, 901)),
             "dateCreated":hour(i as usize)});
-        row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        row.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
         ("app.Audit".to_owned(), row)
     };
     b.store()
