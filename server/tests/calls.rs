@@ -1,5 +1,7 @@
 //! What the listener makes of a request before and after a handler has it: a
-//! handler that panics (payday's `grpcx/recover_test.go`).
+//! handler that panics (payday's `grpcx/recover_test.go`), and a method an
+//! app's own route does not take (`web/web_test.go`).
+use axum::routing::{any, post};
 use buffa_types::google::protobuf::{Empty, EmptyView};
 use connectrpc::{
     ErrorCode, Protocol, Response, Router,
@@ -256,4 +258,50 @@ async fn a_call_that_panics_leaves_what_shares_its_connection() {
         .await
         .unwrap();
     }
+}
+
+/// payday's TestWhatNoRouteTakesIsJson: a method a route of the app's does not
+/// take is said in the JSON every other failure is, and what the route itself
+/// answers, a 405 among it, is the route's.
+#[tokio::test]
+async fn a_method_an_apps_route_does_not_take_is_json() {
+    use axum::http::StatusCode;
+    let routes = axum::Router::new()
+        .route(
+            "/login",
+            post(|| async { (StatusCode::UNAUTHORIZED, "the app's own words") }),
+        )
+        .route("/both", post(|| async {}).get(|| async {}))
+        .route("/own", any(|| async { StatusCode::METHOD_NOT_ALLOWED }));
+    let at = served(service(Default::default()), routes, Serving::default()).await;
+    let mut c = Wire::to(&at).await;
+    for (method, path, takes) in [
+        ("GET", "/login", "POST"),
+        ("PUT", "/both", "POST, GET, HEAD"),
+    ] {
+        let got = c.ask(method, path, "", b"").await.unwrap();
+        assert_eq!(got.status, 405, "{path}");
+        assert!(
+            got.head.contains("content-type: application/json"),
+            "{}",
+            got.head
+        );
+        assert!(got.head.contains("allow: "), "{}", got.head);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&got.body).unwrap_or_default(),
+            serde_json::json!({
+                "code": "unimplemented",
+                "message": format!("{path} does not take {method}; it takes {takes}"),
+            }),
+            "{:?}",
+            got.body
+        );
+    }
+    let own = c.ask("POST", "/login", "", b"").await.unwrap();
+    assert_eq!(
+        (own.status, own.body.as_str()),
+        (401, "the app's own words")
+    );
+    let own = c.ask("GET", "/own", "", b"").await.unwrap();
+    assert_eq!((own.status, own.body.as_str()), (405, ""));
 }

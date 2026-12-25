@@ -372,7 +372,7 @@ impl Host {
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
             .transpose()?;
-        let mut routes = app.fallback_service(service);
+        let mut routes = edge::told(app, service);
         let telemetry = if let Some(endpoint) = spec.otlp_traces_endpoint {
             if service_name.is_empty() {
                 return Err("telemetry requires a service name".into());

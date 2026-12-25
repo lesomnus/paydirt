@@ -8,11 +8,12 @@
 //! It stands in front of the Connect service alone: a route of the app's own
 //! answers what it answers. A gRPC call is answered by gRPC's own rules.
 use axum::{
+    Router,
     body::{Body, Bytes},
     extract::State,
     http::{HeaderValue, Method, Request, StatusCode, header},
-    middleware::Next,
-    response::Response,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
 };
 use connectrpc::{Dispatcher, MethodKind};
 use futures_util::{StreamExt, stream};
@@ -134,6 +135,41 @@ fn measured(edge: &Edge, route: &str, mut req: Request<Body>) -> Request<Body> {
         };
         Body::from_stream(stream::once(whole).flatten())
     })
+}
+
+/// A 405 the router made, and not a handler of the app's.
+#[derive(Clone)]
+struct Untaken(String);
+
+/// `app`, and `calls` where it has no route, with a method one of its routes
+/// does not take said in the JSON every other failure is. What the route
+/// answers itself, a 405 among it, is its own.
+pub(crate) fn told(app: Router, calls: Router) -> Router {
+    let app = app.method_not_allowed_fallback(|req: Request<Body>| async move {
+        let mut res = StatusCode::METHOD_NOT_ALLOWED.into_response();
+        let what = format!("{} does not take {}", req.uri().path(), req.method());
+        res.extensions_mut().insert(Untaken(what));
+        res
+    });
+    // Around the whole of it: the router says what a route takes only once
+    // everything within the route has answered.
+    let all = Router::new().fallback_service(app.fallback_service(calls));
+    all.layer(middleware::map_response(|mut res: Response| async move {
+        let Some(Untaken(mut message)) = res.extensions_mut().remove() else {
+            return res;
+        };
+        let allow = res.headers().get(header::ALLOW).cloned();
+        if let Some(allow) = allow.as_ref().and_then(|v| v.to_str().ok()) {
+            let takes: Vec<_> = allow.split(',').map(str::trim).collect();
+            message.push_str("; it takes ");
+            message.push_str(&takes.join(", "));
+        }
+        let mut res = fail(res.status(), "unimplemented", message);
+        if let Some(allow) = allow {
+            res.headers_mut().insert(header::ALLOW, allow);
+        }
+        res
+    }))
 }
 
 pub(crate) async fn edge(State(edge): State<Edge>, req: Request<Body>, next: Next) -> Response {
