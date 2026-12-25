@@ -2,6 +2,32 @@ use crate::Result;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
+/// Why the generated write `rpc` of the entity `name` is refused to every
+/// caller, as the schema has it: `closed`, with its `why`, or `global`, a write
+/// of a row in no tenant that `global: {writes: {}}` does not open. A method an
+/// overlay declares under a write's name takes another request, and is none.
+fn refused(name: &str, entity: &Value, rpc: &str, input: &Value) -> Option<(&'static str, Value)> {
+    let (verb, request) = match rpc {
+        "Add" => ("add", "AddRequest"),
+        // `add` closes both, as it is both in the entity's `rpc`.
+        "AddMany" => ("add", "AddManyRequest"),
+        "Patch" => ("patch", "PatchRequest"),
+        "Apply" => ("apply", "ApplyRequest"),
+        "Erase" => ("erase", "Ref"),
+        _ => return None,
+    };
+    if input.as_str() != Some(&format!(".{name}{request}")) {
+        return None;
+    }
+    if let Some(closed) = entity["closed"].get(verb) {
+        return Some(("closed", json!(closed["why"].as_str().unwrap_or_default())));
+    }
+    // The notification service adds its own record through the gate.
+    let global = entity.get("global")?;
+    (global.get("writes").is_none() && entity["own"] != "OWN_NOTIFICATION")
+        .then_some(("global", json!(true)))
+}
+
 pub fn generate(work: &Path) -> Result<()> {
     let dest = work.join("resolved.json");
     let status = crate::project::buf()
@@ -154,16 +180,24 @@ pub fn generate(work: &Path) -> Result<()> {
                     json!({"notification":true,"methods":{}}),
                 );
             }
-            let Some(entity) = service["name"]
+            let Some(short) = service["name"]
                 .as_str()
                 .and_then(|s| s.strip_suffix("Service"))
-                .and_then(|s| policies.get_mut(&format!("{package}.{s}")))
             else {
+                continue;
+            };
+            let full = format!("{package}.{short}");
+            let Some(entity) = policies.get_mut(&full) else {
                 continue;
             };
             for method in service["method"].as_array().into_iter().flatten() {
                 let name = method["name"].as_str().ok_or("missing method name")?;
                 entity["methods"][name] = json!({"input":method["inputType"],"output":method["outputType"],"policy":method["options"]["[payday.method]"],"client_stream":method["clientStreaming"]==true,"server_stream":method["serverStreaming"]==true});
+                if let Some((how, said)) =
+                    refused(&full, &entity["entity"], name, &method["inputType"])
+                {
+                    entity["methods"][name][how] = said;
+                }
             }
         }
     }
@@ -266,4 +300,46 @@ pub fn generate(work: &Path) -> Result<()> {
         serde_json::to_string_pretty(&policies)? + "\n",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_generated_write_is_refused_as_the_schema_says() {
+        let of = |entity: Value, rpc: &str, request: &str| {
+            refused("app.Bolt", &entity, rpc, &json!(format!(".app.{request}")))
+        };
+        let closed = json!({"closed":{"add":{"why":"a release makes one"},"erase":{}}});
+        for (rpc, request) in [("Add", "BoltAddRequest"), ("AddMany", "BoltAddManyRequest")] {
+            let want = Some(("closed", json!("a release makes one")));
+            assert_eq!(of(closed.clone(), rpc, request), want);
+        }
+        let erase = of(closed.clone(), "Erase", "BoltRef");
+        assert_eq!(erase, Some(("closed", json!(""))));
+        assert_eq!(of(closed.clone(), "Patch", "BoltPatchRequest"), None);
+        assert_eq!(of(closed, "Get", "BoltGetRequest"), None);
+
+        let shut = Some(("global", json!(true)));
+        let global = |v: Value| json!({"global":v});
+        for (rpc, request) in [
+            ("Add", "BoltAddRequest"),
+            ("AddMany", "BoltAddManyRequest"),
+            ("Patch", "BoltPatchRequest"),
+            ("Apply", "BoltApplyRequest"),
+            ("Erase", "BoltRef"),
+        ] {
+            assert_eq!(of(global(json!({})), rpc, request), shut, "{rpc}");
+            assert_eq!(of(global(json!({"writes":{}})), rpc, request), None);
+            assert_eq!(of(json!({}), rpc, request), None, "{rpc}");
+        }
+        // An RPC of the app's own is no generated write.
+        assert_eq!(of(global(json!({})), "Patch", "BoltFixRequest"), None);
+        // `writes` opens them all, and `closed` closes one of them.
+        let one = json!({"global":{"writes":{}},"closed":{"erase":{}}});
+        assert_eq!(of(one, "Erase", "BoltRef"), Some(("closed", json!(""))));
+        let record = json!({"global":{},"own":"OWN_NOTIFICATION"});
+        assert_eq!(of(record, "Add", "BoltAddRequest"), None);
+    }
 }

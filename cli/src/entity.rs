@@ -136,7 +136,36 @@ pub fn add(args: &[String]) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     temp.write_all(source.as_bytes())?;
     temp.persist(&path)?;
+    stream(&root, &format!("{}.{name}", schema.package))?;
     println!("{}", path.display());
+    Ok(())
+}
+
+/// Names `entity` among those the resource stream carries, as `paydirt new`
+/// names the tenant and the holder. An app that names none streams nothing,
+/// and stays so.
+fn stream(root: &Path, entity: &str) -> Result<()> {
+    let path = root.join("resources.json");
+    if !path.exists() {
+        return Ok(());
+    }
+    let source = fs::read_to_string(&path)?;
+    let mut options: Value = serde_json::from_str(&source)?;
+    let Some(entities) = options["entities"].as_array_mut() else {
+        return Ok(());
+    };
+    if entities.is_empty() || entities.iter().any(|e| e == entity) {
+        return Ok(());
+    }
+    entities.push(entity.into());
+    let text = if source.trim().contains('\n') {
+        serde_json::to_string_pretty(&options)?
+    } else {
+        options.to_string()
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    writeln!(temp, "{text}")?;
+    temp.persist(&path)?;
     Ok(())
 }
 

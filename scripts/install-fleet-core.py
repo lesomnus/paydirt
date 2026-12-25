@@ -17,7 +17,7 @@ for rel in ["app/computed_reading.proto", "ext/app/computed_reading_svc.ext.prot
 robot = app / "proto/app/robot.proto"
 source = robot.read_text()
 header = source.split("// This package", 1)[0]
-entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group() for name in ["Cell", "Robot", "Picture", "Pairing", "Reading","RobotMoved"]]
+entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group() for name in ["Cell", "Robot", "Picture", "Pairing", "Reading","RobotMoved","Fleet"]]
 robot.write_text(header + "option (payday.app) = {accounts: {field: {name: \"account\", number: 12}} past: {event:17, fact:18} entitlements:{domain:43} meters:[{key:\"apptest.robots\" unit:\"{robot}\" count:{of:\"Robot\"}},{key:\"apptest.seats\" unit:\"{seat}\" count:{of:\"Holder\"}},{key:\"apptest.robots.attested\" unit:\"{robot}\" count:{of:\"Robot\" where:[{field:{name:\"date_attested\" number:31} set:true}]}}] notify:{notification:40 receipt:41 accounts:{} keep:{days:90 retry_days:1}} search:{queue:44}};\n" + "\n\n".join(entities) + "\n")
 with robot.open("a") as source:
     source.write("\nmessage StreamNumber { int32 value = 1; }\n")
@@ -36,6 +36,11 @@ for rel in ["ext/app/payday/holder_svc.ext.proto", "ext/payday/holder.ext.proto"
     dest=app / "proto" / rel
     dest.parent.mkdir(exist_ok=True,parents=True)
     copyfile(proto / rel,dest)
+# A row whose Add the schema closes to callers. The receipt declared beside it would be
+# recorded by every expiry of the past.
+stint = (proto / "app/stint.proto").read_text()
+(app / "proto/app/stint.proto").write_text(stint.split("// PastExpired is", 1)[0])
+copyfile(repo / "tests/fleet/closed.rs", app / "tests/closed.rs")
 copyfile(repo / "tests/fleet/readings.rs", app / "src/readings.rs")
 copyfile(repo / "tests/fleet/commands.rs", app / "src/commands.rs")
 copyfile(repo / "tests/fleet/routes.rs", app / "src/routes.rs")

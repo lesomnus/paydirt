@@ -12,7 +12,7 @@ account_test.go	173	TestAnAccountIsServedAsTheMembershipItNames	verified	connect
 account_test.go	219	TestATenantTheAccountIsNotInIsRefusedAndNotRepointed	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L49	-	
 account_test.go	245	TestACallThatNamesNoTenantIsTheAccountsOnlyOne	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L46	-	
 account_test.go	259	TestAnAccountsOwnMethodIsServedAsTheAccount	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L38	-	
-account_test.go	385	TestAnAccountFrameReadsNoTenantsRowsThroughAnyMethod	tracked	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	202	the fixture holds an account to every method; since b5302d0 the Add its schema closes is Unimplemented, before who is calling is asked
+account_test.go	385	TestAnAccountFrameReadsNoTenantsRowsThroughAnyMethod	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	the fixture holds an account to every method; the Add its schema closes is Unimplemented to an account too, once it is one of its memberships (tests/fleet/closed.rs), and Paydirt has no gate without the credential in front of it
 account_test.go	459	TestAnAccountReadsNothingItDidNotDeclare	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
 account_test.go	559	TestTheAccessRecordNamesTheAccount	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
 account_test.go	587	TestWhichAccountAMembershipIsOfIsTheDeployments	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
@@ -84,7 +84,7 @@ audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	tracked			199
 broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L259	-	
 broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
-closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	tracked			202	
+closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	verified	connect/sqlite	tests/fleet/closed.rs#L168	-	
 cmd_test.go	20	TestConfigEnvIsReadFromTheStruct	verified	cli/native	web/generated-config.mjs#L20	-	
 cmd_test.go	50	TestConfigEnvSaysWhetherAndNeverWhat	verified	cli/native	web/generated-config.mjs#L22	-	
 columns_test.go	14	TestGeneratedColumnsReachThePrinter	verified	connect/sqlite+postgres	web/generated-operator.mjs#L60	-	
@@ -148,7 +148,7 @@ files_test.go	472	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sql
 files_test.go	497	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-	
 files_test.go	522	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L83	-	
 files_test.go	552	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-	
-files_test.go	584	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-	
+files_test.go	584	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L180	-	
 files_test.go	606	TestTheFilesAreKeptInOnePlace	verified	connect/sqlite	tests/fleet/assets.rs#L1990	-	
 files_test.go	619	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	verified	connect/sqlite	tests/fleet/assets.rs#L2008	-	
 files_test.go	661	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
@@ -156,9 +156,9 @@ filter_refused_test.go	19	TestARefusedListOrWatchSaysWhichField	tracked			199
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	
 formerly_earlier_test.go	308	TestAStoreOfARenamedEntityIsMovedWhole	verified	store/sqlite+postgres	runtime/tests/upgrade.rs#L162	-	
-global_test.go	134	TestAGlobalEntitysWritesAreClosedUntilTheSchemaOpensThem	tracked			202	
-global_test.go	251	TestAGlobalEntityThatOpensItsWritesIsWrittenByAnyTenant	tracked			202	
-global_test.go	285	TestNoGlobalEntityOfPaydaysHasAGeneratedWrite	tracked			202	
+global_test.go	134	TestAGlobalEntitysWritesAreClosedUntilTheSchemaOpensThem	verified	connect/sqlite	tests/fleet/closed.rs#L216	-	
+global_test.go	251	TestAGlobalEntityThatOpensItsWritesIsWrittenByAnyTenant	verified	connect/sqlite	tests/fleet/closed.rs#L286	-	
+global_test.go	285	TestNoGlobalEntityOfPaydaysHasAGeneratedWrite	verified	unit	tests/fleet/closed.rs#L306	-	
 handed_test.go	95	TestTheTrailIsTheRowTheWriteRead	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1915	-	
 header_test.go	25	TestTheTrailCanSayWhatTheThingWasCalled	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L5	-	
 header_test.go	58	TestOneReadWorksOnEveryEntity	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L5	-	
