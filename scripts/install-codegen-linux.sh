@@ -15,5 +15,5 @@ download protoc-gen-buffa-packaging anthropics/buffa 0.8.1 e7f1fbddbd3ac413679bc
 download protoc-gen-connect-rust connectrpc/connect-rust 0.8.2 8990729f7a881026d4bbe04be0aea8710a01488af2659361bcca6728a65cb1d9
 GOBIN="$dest" go install github.com/protobuf-orm/protoc-gen-orm-service@v0.0.0-20261203111537-fbd22dfecfd7
 GOBIN="$dest" go install github.com/protobuf-orm/protoc-gen-orm-rust@f3fb8838eee7959f164ee5935331dcf7cb4d435b
-GOBIN="$dest" go install github.com/lesomnus/payday/cmd/protoc-gen-pd@v0.0.0-20261224232838-b5302d0e38f9
+GOBIN="$dest" go install github.com/lesomnus/payday/cmd/protoc-gen-pd@v0.0.0-20261225055049-714a1431fa88
 GOBIN="$dest" go install github.com/protobuf-orm/protobuf-merge@v0.0.0-20261125032619-9acf880182c7

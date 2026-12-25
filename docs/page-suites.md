@@ -47,10 +47,13 @@ Nothing of payday's is patched, replaced or skipped, and the sandbox is started 
 | Imports that Vite resolves from where the script lies | holds |
 | `PAYDAY_SANDBOX_DIR`: absent, in memory; set, all under it, seeded once, waited for | holds |
 | `/payday.AssetBridge/Fetch`, 64 MiB, 413 | holds |
+| The `app` door closes `Patch` and `Apply`, `dev` serves them over the same rows, in every tab of a shared sandbox; a verb the schema closes (`Stint`'s `Add`) is closed on both; another door gets the goodbye | holds |
+| Two servers in one page, of different names, in both modes | holds |
+| A refusal's field and reason, read off the dRPC transport | holds, with `@lesomnus/grpc-dgram` 0.1.4 |
 | `authorization: Plain @acme/<holder>`; one that is not there is `Unauthenticated` | holds |
 | First rows with the same ids each time: `acme`, `admin`, `op-000` to `op-199` | fixture: `tests/fleet/first.rs`, in the place an app writes its own (`sandbox/database/src/first.rs`) |
 
-Every case of the browser suite passes. One of them passes by failing: payday marks the field and the reason of a refusal as expected to fail (`it.fails`), since the transport a page has drops a refusal's details (lesomnus/grpc-dgram#54). It asks something of paydirt once payday takes that mark off.
+Every case of the browser suite passes.
 
 A Chromium that Playwright installs is all the browser part needs beside the build tools, so it runs outside CI too.
 
