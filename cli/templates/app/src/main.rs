@@ -214,6 +214,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("{}",serde_json::to_string(&f)?);
         return Ok(());
     }
+    // A pass runs with an archive, a digest key, or both: with no window it still
+    // pays the erasures owed.
+    if args.first().map(String::as_str)==Some("trail-pass")
+        && [paydirt::environment::PAYDIRT_ARCHIVE_DIR,paydirt::environment::PAYDIRT_ARCHIVE_KEY].iter().all(|v|std::env::var_os(v).is_none())
+    {
+        if std::env::var_os(paydirt::environment::PAYDIRT_AUDIT_KEY).is_none() {
+            return Err("trail-pass needs an archive (PAYDIRT_ARCHIVE_DIR and PAYDIRT_ARCHIVE_KEY) or a digest key (PAYDIRT_AUDIT_KEY)".into());
+        }
+        if args.len()>1 && args[1..]!=["--dry-run"] {return Err("expected trail-pass [--dry-run]".into())}
+        let mut store=open(&url,names_engine()?)?;
+        println!("{}",serde_json::to_string(&store.sweep_trail_without_archive(args.len()==2)?)?);
+        return Ok(());
+    }
     if matches!(args.first().map(String::as_str),Some("trail-pass"|"trail-receipts")) {
         let vault=paydirt_store::archive_files::Archive::from_environment(paydirt::environment::PAYDIRT_ARCHIVE_DIR,paydirt::environment::PAYDIRT_ARCHIVE_KEY)?;
         let result=match args.as_slice(){
