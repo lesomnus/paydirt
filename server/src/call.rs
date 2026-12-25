@@ -50,12 +50,20 @@ impl Over {
     }
 }
 
+/// What was said ([say]) to the caller of a call, for its answer.
 #[derive(Clone, Default)]
-struct Told(Arc<Mutex<HeaderMap>>);
+pub struct Told(Arc<Mutex<HeaderMap>>);
 impl Told {
+    /// Of the call of `ctx`, which what serves it answers with
+    /// [before](Told::before).
+    pub fn of(ctx: &mut RequestContext) -> Self {
+        let told = Self::default();
+        ctx.extensions_mut().insert(told.clone());
+        told
+    }
     /// `headers` after what was said: a cookie the handler sets is set after
     /// the same one is cleared.
-    fn before(&self, headers: &mut HeaderMap) {
+    pub fn before(&self, headers: &mut HeaderMap) {
         let mut all = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
         if all.is_empty() {
             return;
@@ -87,8 +95,8 @@ impl Told {
 }
 
 /// Sends `headers` with the answer of the call of `ctx`, whatever it is, and
-/// before the handler's own. Nothing where no server of [crate::connect_service]
-/// has the call.
+/// before the handler's own. Nothing where what serves the call has no [Told] of
+/// it, as [crate::connect_service] and the file route have.
 pub fn say(ctx: &RequestContext, headers: &HeaderMap) {
     if let Some(told) = ctx.extensions().get::<Told>() {
         let mut all = told.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -114,9 +122,7 @@ impl Around {
         {
             return Err(larger(self.limit));
         }
-        let told = Told::default();
-        ctx.extensions_mut().insert(told.clone());
-        Ok(told)
+        Ok(Told::of(ctx))
     }
 }
 
