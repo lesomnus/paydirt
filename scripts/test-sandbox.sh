@@ -19,10 +19,44 @@ sink = Path("src/sink.rs")
 source, found = sink.read_text(), 'Some(setting_ref::Key::Alias(alias)) => alias == "service",'
 assert found in source
 sink.write_text(source.replace(found, 'Some(setting_ref::Key::Alias(alias)) if alias == "panic" => panic!("asked to panic"),\n            ' + found))
+# What it serves to nobody: the stream, and with it the notes, whose Get is named too.
+lib = Path("src/lib.rs")
+source, found = lib.read_text(), '&["/app.SettingService/Get"]'
+assert found in source
+lib.write_text(source.replace(found, '&["/app.SettingService/Get", "/payday.ResourceService/Watch", "/app.NoteService/Get"]'))
 PY
-# An entity of the app's own, with a verb its schema closes.
-"$bin" entity add Gauge
-sed -i 's/option (payday.entity)={/option (payday.entity)={closed:{erase:{why:"a gauge is retired"}} /' proto/app/gauge.proto
+# An entity of the app's own, with a verb its schema closes, found by its alias, and with files: one
+# of its own, a list of them, and those inside a message. And one in no tenant.
+"$bin" entity add --watch Gauge
+"$bin" entity add --watch --global Note
+python3 - <<'PY'
+from pathlib import Path
+for name, options, fields in [
+    ("gauge", 'closed:{erase:{why:"a gauge is retired"}} search:{fields:["alias"]}', """
+  payday.Asset manual = 20 [(orm.field) = {nullable: true}, (payday.field) = {personal: false}];
+  Picture picture = 21 [(orm.field) = {nullable: true}, (payday.field) = {personal: false}];
+  repeated payday.Asset photos = 22 [(payday.field) = {personal: false}];"""),
+    ("note", 'search:{fields:["alias"]}', ""),
+]:
+    path = Path(f"proto/app/{name}.proto")
+    source = path.read_text()
+    for found, more in [("option (payday.entity)={", options + " "), ("  string alias=4;", fields)]:
+        assert source.count(found) == 1, found
+        source = source.replace(found, found + more)
+    source = source.replace("global: {}", "global: {writes: {}}")
+    if fields:
+        source = source.replace('import "payday.proto";', 'import "payday.proto";\nimport "payday/asset.proto";')
+        source += """
+message Picture {
+  Image original = 1;
+  repeated Image variants = 2;
+  message Image {
+    payday.Asset file = 1;
+  }
+}
+"""
+    path.write_text(source)
+PY
 "$bin" gen
 "$bin" sandbox init
 (cd sandbox && bash build.sh)

@@ -731,3 +731,61 @@ fn a_call_admission_is_not_asked_about_is_admitted_as_one_let_through() {
         assert_eq!(cells(url), 1, "a transaction already refused committed");
     });
 }
+
+/// payday's TestMint (`pdid/pdid_test.go`) and the cases of the app's own
+/// minter: an Add that names no identifier is given one of its entity's
+/// domain, one that names its own of the right kind keeps it, and any other is
+/// refused before the store is written: of another kind, saying both, a
+/// version 4, the one that names nobody, and the one that names no row, of
+/// this entity or of another.
+#[test]
+fn an_add_keeps_an_identifier_of_its_kind_and_no_other() {
+    backends(|f, url, _| {
+        let mut db = f.open(url, &f.policies, false);
+        let t = provision(&mut db);
+        let add = |db: &mut Store, id: Option<&[u8]>, alias: &str| {
+            let mut q = json!({"tenant":owner(t),"alias":alias});
+            if let Some(id) = id {
+                q["id"] = json!(STANDARD.encode(id));
+            }
+            db.call(&Scope::Internal, call("Robot", "Add", q))
+        };
+        let minted = add(&mut db, None, "minted").unwrap();
+        let robot = id(&minted["id"])[9];
+        assert!(paydirt::has_domain(&id(&minted["id"]), robot));
+        let own = paydirt::mint(robot);
+        let kept = add(&mut db, Some(&own), "kept").unwrap();
+        assert_eq!(id(&kept["id"]), own);
+
+        let none = |domain: u8| {
+            let mut v = [0u8; 16];
+            (v[6], v[8], v[9]) = (0x80, 0x80, domain);
+            v
+        };
+        // Sixteen good bytes, whose tenth says nothing.
+        let mut other = paydirt::mint(robot);
+        other[6] = 0x40 | (other[6] & 0x0f);
+        let before = table_rows(&mut db, "app.Robot").len();
+        for (what, bad) in [
+            ("a tenant's", paydirt::mint(1)),
+            ("a version 4", other),
+            ("nobody's", [0; 16]),
+            ("no robot's", none(robot)),
+            ("no tenant's", none(1)),
+        ] {
+            let e = add(&mut db, Some(&bad), "refused").unwrap_err();
+            assert_eq!(e.code, "invalid_argument", "{what}: {e:?}");
+            if what == "a tenant's" {
+                let said = e.message.to_lowercase();
+                assert!(said.contains("tenant") && said.contains("robot"), "{said}");
+            }
+        }
+        assert_eq!(table_rows(&mut db, "app.Robot").len(), before);
+        let mut nowhere = json!({"alias":"nowhere"});
+        nowhere["id"] = json!(STANDARD.encode(none(1)));
+        let e = db
+            .call(&Scope::Internal, call("Tenant", "Add", nowhere))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_argument", "{e:?}");
+    });
+}

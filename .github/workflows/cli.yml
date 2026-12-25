@@ -85,6 +85,10 @@ jobs:
         run: cargo test --locked -p paydirt-server --test cors -- --ignored
         env:
           PAYDAY_CHECKOUT: ${{ github.workspace }}/upstream-go
+      - name: Answer the statuses and the reasons the pinned guide and page package list
+        run: cargo test --locked -p paydirt-server --test contract -- --ignored
+        env:
+          PAYDAY_CHECKOUT: ${{ github.workspace }}/upstream-go
       - name: Check both upstream Rekor witnesses against the Rust notary
         run: python3 scripts/test-rekor.py upstream-go
       # The S3 service the file store's S3 cases run on: versitygw, a release

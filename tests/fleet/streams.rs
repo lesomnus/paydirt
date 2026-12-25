@@ -672,3 +672,132 @@ async fn a_listen_ends_with_its_reader_and_with_its_broker() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Reads as the caller until it is told what to fail with.
+struct Fails(Arc<std::sync::Mutex<Option<paydirt_store::Fault>>>);
+impl paydirt_store::notify::Policy for Fails {
+    fn resolve(
+        &self,
+        _: &mut paydirt_store::notify::Rows<'_, '_>,
+        frame: &Frame,
+        _: &[u8],
+        _: &str,
+        _: &Value,
+    ) -> paydirt_store::Result<(Vec<u8>, paydirt_store::TopicGrants)> {
+        match self.0.lock().unwrap().clone() {
+            Some(e) => Err(e),
+            None => Ok((frame.actor.clone().unwrap_or_default(), frame.topics.clone())),
+        }
+    }
+}
+
+/// payday's TestListenPreservesOperationalPolicyErrors
+/// (`notify/binder_test.go`): a policy that could not answer ends the `Listen`
+/// with what it failed with, and not as a refusal, and nothing is told first.
+/// payday asks for the reader and the topics apart; here one answer is both.
+/// And its TestListenReportsBacklogAndDisabledBroker: a `Listen` of a
+/// deployment with no broker is told so as it opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listen_ends_with_what_its_policy_failed_with() {
+    use fleet::{proto::app::NotificationListenRequest, services::app::NotificationServiceClient};
+    use paydirt_store::Fault;
+    let tenant = paydirt_test::id(1, 800);
+    let reader = paydirt_test::id(2, 801);
+    let hex = |id: [u8; 16]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let member = json!({"member":{"tenant":hex(tenant),"actor":hex(reader),"topics":{"read":["n:jobs"]}}}).to_string();
+    let request = || -> NotificationListenRequest {
+        serde_json::from_value(json!({"tenantId":STANDARD.encode(tenant),"topics":[{"name":"jobs"}]})).unwrap()
+    };
+    let inbox = |fault: Arc<std::sync::Mutex<Option<Fault>>>, broker: Option<Arc<dyn Broker>>| {
+        let fixture = paydirt_test::Fixture::new().unwrap();
+        let mut store = Case::store(&fixture).with_notification_policy(Fails(fault));
+        store.seed(vec![("app.Tenant".into(), json!({"id":STANDARD.encode(tenant),"alias":"acme"}))]).unwrap();
+        let db = Database::from_store(store, &member).unwrap().with_broker(broker);
+        let (transport, config) = paydirt_test::client(fleet::router(db, "listen".into()));
+        let config: ClientConfig = config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member"));
+        (NotificationServiceClient::new(transport, config), fixture)
+    };
+    let mut wrong = Vec::new();
+    for (fault, code) in [
+        (Fault::unavailable("policy dependency failed"), ErrorCode::Unavailable),
+        (Fault::internal("policy dependency failed"), ErrorCode::Internal),
+        (Fault::deadline("policy dependency failed"), ErrorCode::DeadlineExceeded),
+    ] {
+        let fails = Arc::new(std::sync::Mutex::new(None));
+        let (inbox, _fixture) = inbox(fails.clone(), Some(Arc::new(Memory::default())));
+        let mut stream = inbox.listen(request()).await.unwrap();
+        assert!(due("ready", stream.message()).await.unwrap().is_some());
+        *fails.lock().unwrap() = Some(fault);
+        match due("the end", stream.message()).await {
+            Ok(v) => wrong.push(format!("{code:?}: was sent {:?}", v.map(|v| v.to_owned_message()))),
+            Err(e) if e.code != code => wrong.push(format!("{code:?}: {e:?}")),
+            Err(_) => {}
+        }
+    }
+    let (inbox, _fixture) = inbox(Default::default(), None);
+    let e = match inbox.listen(request()).await {
+        Ok(mut s) => due("the refusal", s.message()).await.err().expect("a stream of nothing opened"),
+        Err(e) => e,
+    };
+    if (e.code, reason_of(&e)) != (ErrorCode::Unimplemented, Some(Reason::NoBroker)) {
+        wrong.push(format!("no broker: {e:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// payday's TestBacklogIsAnError, TestDisabledBroker and
+/// TestATooLargeFilterIsRefusedWhateverItIsWrittenIn of `ResourceService.Watch`
+/// (`resource/resource_test.go`): one that fell behind is told so, with no time
+/// to wait since a fresh one may be opened at once; a deployment with no broker
+/// says that there is nothing to watch; and a filter over 16 KiB is refused
+/// before it is read, a blank one too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resource_stream_says_why_it_ends_or_never_opened() {
+    let watch = |case: &Case, request: WatchRequest| {
+        let client = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), case.config());
+        async move {
+            match client.watch(request).await {
+                Ok(mut s) => match due("the first answer", s.message()).await {
+                    Ok(v) => panic!("sent {:?}", v.map(|v| v.to_owned_message())),
+                    Err(e) => e,
+                },
+                Err(e) => e,
+            }
+        }
+    };
+
+    let ends = Arc::new(Ends::default());
+    let case = Case::new(ends.clone()).await;
+    let client = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), case.config());
+    let mut stream = client.watch(WatchRequest::default()).await.unwrap();
+    // As many as may wait for one, and then more before it has taken them. The
+    // stream may be quick enough to take them between, so again until it is not.
+    let change = paydirt::watch::Change { by: "/x/y".into(), ..Default::default() };
+    let whole = Event { changes: vec![change.clone(); paydirt::watch::BACKLOG], ..Default::default() };
+    let more = Event { changes: vec![change], ..Default::default() };
+    let floods = async {
+        loop {
+            for event in [&whole, &more, &more] {
+                ends.0.publish(event.clone()).await.unwrap();
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let ended = due("the end", async {
+        tokio::select! { e = stream.message() => e.map(|v| v.map(|v| v.to_owned_message())), () = floods => unreachable!() }
+    });
+    let e = ended.await.err().expect("a stream that fell behind went on");
+    assert_eq!((e.code, reason_of(&e)), (ErrorCode::ResourceExhausted, Some(Reason::FellBehind)), "{e:?}");
+    assert_eq!(retry_after(&e), None, "a fresh stream may be opened at once");
+
+    let blank = WatchRequest { filter: " ".repeat((16 << 10) + 1), ..Default::default() };
+    let e = watch(&case, blank).await;
+    assert_eq!(e.code, ErrorCode::InvalidArgument, "{e:?}");
+    assert!(e.message.as_deref().unwrap_or_default().contains("16 KiB"), "{e:?}");
+    case.close().await;
+
+    let case = Case::serving(Arc::new(Memory::default()), fleet::PUBLIC, |db| db.with_broker(None)).await;
+    let e = watch(&case, WatchRequest::default()).await;
+    assert_eq!((e.code, reason_of(&e)), (ErrorCode::Unimplemented, Some(Reason::NoBroker)), "{e:?}");
+    case.close().await;
+}

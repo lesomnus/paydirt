@@ -69,7 +69,7 @@ export async function resourceCases(registry,resources,cell,robot,opts,foreign,t
       if(unpack((await next()).value.value).alias!=="picked-resource")throw Error("public CEL filter");
     });
   }
-  for(const [filter,code] of cel?[["42",Code.InvalidArgument],["event.",Code.InvalidArgument],["event.method",Code.InvalidArgument]]:[[expression,Code.Unimplemented]]){
+  for(const [filter,code] of [[" ".repeat((16<<10)+1),Code.InvalidArgument],...(cel?[["42",Code.InvalidArgument],["event.",Code.InvalidArgument],["event.method",Code.InvalidArgument]]:[[expression,Code.Unimplemented]])]){
     try{await resources.watch({filter},{...opts,timeoutMs:3000})[Symbol.asyncIterator]().next();throw Error("accepted invalid resource filter")}catch(e){if(e.code!==code)throw e}
   }
 }

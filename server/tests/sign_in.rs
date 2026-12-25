@@ -63,7 +63,10 @@ async fn app() -> App {
         post_logout: format!("{url}/"),
     });
     issuer.sign_in_as("alice");
-    let cookies = Cookies::new(Sessions::default()).origins(&["http://named.example".into()]);
+    let cookies = Cookies::new(Sessions::default()).origins(&[
+        "http://named.example".into(),
+        "http://slashed.example/".into(),
+    ]);
     let form = routes(cookies.clone(), |_, body| async move {
         match std::str::from_utf8(&body).unwrap() {
             "" => Err(ConnectError::unauthenticated("the reason")),
@@ -497,4 +500,95 @@ fn a_configuration_that_cannot_hold_is_refused_as_it_is_read() {
         bad[key] = json!(value);
         assert!(page(bad).unwrap_err().contains(key));
     }
+}
+
+/// payday's TestOnlyGetPostAndDelete.
+#[tokio::test]
+async fn a_session_is_got_posted_and_deleted_and_nothing_else() {
+    let app = app().await;
+    let mut b = Browser::default();
+    b.send("POST", &app.at("/session"), &[], "alice").await;
+    for method in ["PUT", "PATCH", "HEAD"] {
+        let r = b.send(method, &app.at("/session"), &[], "").await;
+        assert_eq!(r.status, 405, "{method}");
+        assert_eq!(r.headers["allow"], "GET, POST, DELETE", "{method}");
+    }
+    assert_eq!(app.holds(&mut b).await.as_deref(), Some("alice"));
+}
+
+/// payday's TestASignInEndsTheSessionTheBrowserHeldBefore, of two sign-ins
+/// through the issuer.
+#[tokio::test]
+async fn a_sign_in_ends_the_session_the_browser_held_before() {
+    let app = app().await;
+    let mut b = Browser::default();
+    let login = app.at("/oidc/login");
+    b.visit(&login).await;
+    assert_eq!(app.holds(&mut b).await.as_deref(), Some("alice"));
+    let before = b.cookies[SESSION].clone();
+    assert!(app.cookies.sessions().open(&before, []).is_ok());
+
+    app.issuer.sign_in_as("bob");
+    b.visit(&login).await;
+    assert_eq!(app.holds(&mut b).await.as_deref(), Some("bob"));
+    assert_ne!(b.cookies[SESSION], before);
+    assert!(app.cookies.sessions().open(&before, []).is_err());
+}
+
+/// payday's TestWhereASignOutIsPostedFrom: this app's own page, one of an
+/// origin the app named, and `null` where the browser says it is this origin.
+#[tokio::test]
+async fn a_sign_out_is_posted_from_an_origin_of_the_apps() {
+    let app = app().await;
+    let mut wrong = Vec::new();
+    for (what, origin, site, ok) in [
+        (
+            "one the app named",
+            "http://named.example",
+            "same-site",
+            true,
+        ),
+        (
+            "another, named with a slash",
+            "http://slashed.example",
+            "",
+            true,
+        ),
+        (
+            "one it did not name",
+            "http://other.example",
+            "same-site",
+            false,
+        ),
+        (
+            "a named host under another scheme",
+            "https://named.example",
+            "",
+            false,
+        ),
+        ("null of this origin", "null", "same-origin", true),
+        ("null, and nothing said", "null", "", false),
+        (
+            "null of another host of the site",
+            "null",
+            "same-site",
+            false,
+        ),
+        ("null of another site", "null", "cross-site", false),
+        ("another, whatever it says", ELSEWHERE, "same-origin", false),
+    ] {
+        let mut b = Browser::default();
+        b.send("POST", &app.at("/session"), &[], "alice").await;
+        let key = b.cookies[SESSION].clone();
+        let mut headers = vec![("origin", origin)];
+        if !site.is_empty() {
+            headers.push(("sec-fetch-site", site));
+        }
+        let r = b.send("POST", &app.at("/oidc/logout"), &headers, "").await;
+        let held = app.cookies.sessions().open(&key, []).is_ok();
+        if (r.status, held) != if ok { (303, false) } else { (403, true) } {
+            wrong.push(format!("{what}: {}, and held: {held}", r.status));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

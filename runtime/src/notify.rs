@@ -156,6 +156,32 @@ fn topics(v: &Value) -> Result<Vec<(String, Value)>> {
         })
         .collect()
 }
+/// What an `Add` publishes, by the columns it is kept in: all of it but whose it
+/// is, which the policy says once this has been read.
+fn publication(req: &Value, payloads: &Value) -> Result<Value> {
+    let key = topic(&req["topic"])?;
+    let kind = text(&req["kind"], 128)?;
+    let idem = text(&req["idempotencyKey"], 256)?;
+    let mut row = json!({"topicKey":key,"kind":kind,"idempotencyKey":idem,"payloadPresent":false});
+    if let Some(v) = req.get("sourceId").filter(|v| v.as_str() != Some("")) {
+        id(v)?;
+        row["sourceId"] = v.clone()
+    }
+    if let Some(any) = req.get("payload").filter(|v| !v.is_null()) {
+        let url = text(&any["@type"], 1024)?;
+        if !seq(payloads)
+            .iter()
+            .any(|v| v.as_str() == url.rsplit('/').next())
+        {
+            return Err(Fault::invalid("undeclared notification payload"));
+        }
+        value::bytes(&any["value"])?;
+        row["payloadType"] = json!(url);
+        row["payloadValue"] = any["value"].clone();
+        row["payloadPresent"] = json!(true);
+    }
+    Ok(row)
+}
 /// The reader an open `Listen` began with, which the transport says each time
 /// it asks again. No caller can: the request has no such field.
 fn listening<'a>(method: &str, req: &'a Value) -> Option<&'a Value> {
@@ -205,6 +231,10 @@ impl Transaction<'_> {
         {
             return Err(Fault::denied("account namespace requires an account frame"));
         }
+        // One that is not the caller's to read is answered in the words of one
+        // that is not there.
+        let record = self.owned_entity("OWN_NOTIFICATION")?.name.clone();
+        let unseen = || Fault::no_row(&record);
         let found = if !global && method == "Get" {
             let key = &req["ref"]["id"];
             id(key)?;
@@ -229,13 +259,16 @@ impl Transaction<'_> {
                 .ok_or_else(|| Fault::invalid("tenant ID required"))?)?;
             if !paydirt::has_domain(&t, 1) {
                 return Err(if found.is_some() {
-                    Fault::missing()
+                    unseen()
                 } else {
                     Fault::invalid("not a tenant ID")
                 });
             }
             if self.scope.tenants().is_some_and(|ids| !ids.contains(&t)) {
-                return Err(Fault::denied("outside tenant scope"));
+                return Err(match found.is_some() {
+                    true => unseen(),
+                    false => Fault::denied("outside tenant scope"),
+                });
             }
             t
         };
@@ -244,10 +277,20 @@ impl Transaction<'_> {
             _ => Vec::new(),
         };
         let publishes = method == "Add";
+        let published = match publishes {
+            true => publication(req, &cfg["notificationPayloads"])?,
+            false => Value::Null,
+        };
         let (actor, grants) = match (frame, self.topic_policy) {
             (None, _) if internal && method == "Add" => (vec![0; 16], host),
             (Some(f), Some(policy)) => {
-                let (reader, grants) = policy.resolve(&mut Rows(self), f, &tenant, method, req)?;
+                let told = policy.resolve(&mut Rows(self), f, &tenant, method, req);
+                let (reader, grants) = told.map_err(|e| match e.code.as_str() {
+                    // A caller told that a notification is not theirs to read
+                    // is told that there is one.
+                    "permission_denied" | "not_found" if method == "Get" => unseen(),
+                    _ => e,
+                })?;
                 let nobody = reader.len() != 16 || reader.iter().all(|&b| b == 0);
                 if nobody && !publishes && listening(method, req).is_none() {
                     return Err(Fault::precondition("topic policy returned an empty reader"));
@@ -275,7 +318,7 @@ impl Transaction<'_> {
         }
         if let Some(row) = found {
             if !visible(&grants.read, row["topicKey"].as_str().unwrap_or(""), &actor) {
-                return Err(Fault::missing());
+                return Err(unseen());
             }
             return notice(&row);
         }
@@ -321,7 +364,7 @@ impl Transaction<'_> {
         let record = db.owned_entity("OWN_NOTIFICATION")?.clone();
         let receipts = db.owned_entity("OWN_NOTIFICATION_RECEIPT")?.clone();
         match method {
-            "Add" => db.publish(&record, &r, req, &cfg["notificationPayloads"]),
+            "Add" => db.publish(&record, &r, published),
             "Get" => notice(&db.visible_notice(&record, &r, &req["ref"]["id"])?),
             "Mark" => db.mark(&record, &receipts, &r, req),
             "Read" | "List" | "Count" | "$listen" | "$listen_interest" => {
@@ -341,39 +384,16 @@ impl Transaction<'_> {
         }
         Ok(())
     }
-    fn publish(
-        &mut self,
-        e: &Entity,
-        r: &Reader<'_>,
-        req: &Value,
-        payloads: &Value,
-    ) -> Result<Value> {
-        let key = topic(&req["topic"])?;
-        let kind = text(&req["kind"], 128)?;
-        let idem = text(&req["idempotencyKey"], 256)?;
+    fn publish(&mut self, e: &Entity, r: &Reader<'_>, mut row: Value) -> Result<Value> {
         let producer = r
             .grants
             .producer
             .as_deref()
             .filter(|s| !s.is_empty() && s.len() <= 256);
-        let mut row = json!({"tenantId":r.tenant,"topicKey":key,"kind":kind,"producer":producer,"idempotencyKey":idem,"payloadPresent":false});
-        if let Some(v) = req.get("sourceId").filter(|v| v.as_str() != Some("")) {
-            id(v)?;
-            row["sourceId"] = v.clone()
-        }
-        if let Some(any) = req.get("payload").filter(|v| !v.is_null()) {
-            let url = text(&any["@type"], 1024)?;
-            if !seq(payloads)
-                .iter()
-                .any(|v| v.as_str() == url.rsplit('/').next())
-            {
-                return Err(Fault::invalid("undeclared notification payload"));
-            }
-            value::bytes(&any["value"])?;
-            row["payloadType"] = json!(url);
-            row["payloadValue"] = any["value"].clone();
-            row["payloadPresent"] = json!(true);
-        }
+        row["tenantId"] = r.tenant.clone();
+        row["producer"] = json!(producer);
+        let key = text(&row["topicKey"], 280)?.to_owned();
+        let idem = text(&row["idempotencyKey"], 256)?.to_owned();
         if !visible(&r.grants.publish, &key, &r.actor) {
             return Err(Fault::denied("topic publication denied"));
         }
@@ -416,7 +436,7 @@ impl Transaction<'_> {
                 &r.actor,
             )
         {
-            return Err(Fault::missing());
+            return Err(Fault::no_row(&e.name));
         }
         Ok(row)
     }

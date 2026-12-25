@@ -313,6 +313,74 @@ mod tests {
         assert_eq!(degree(Exact, "", ""), Missed);
     }
 
+    /// payday's TestFoldJoinsWhatTheNormalFormDoes, pair by pair.
+    #[test]
+    fn fold_joins_what_the_normal_form_does() {
+        let decomposed = "\u{1112}\u{116c}\u{110b}\u{1174}\u{1109}\u{1175}\u{11af}";
+        for (name, a, b, same) in [
+            ("full-width", "ＡＢＣ", "abc", true),
+            ("half-width katakana", "ｶﾒﾗ", "カメラ", true),
+            ("half-width voiced katakana", "ｶﾞﾗｽ", "ガラス", true),
+            ("Hangul in NFD and NFC", decomposed, "회의실", true),
+            ("upper case beyond ASCII", "ÉCOLE", "école", true),
+            ("a circled digit", "①", "1", true),
+            ("a ligature", "\u{fb01}le", "file", true),
+            ("a capital sharp s", "ẞ", "ß", true),
+            (
+                "a capital sigma is the medial one",
+                "ΣΟΦΙΑΣ",
+                "σοφιασ",
+                true,
+            ),
+            ("ASCII I", "I", "i", true),
+            ("hiragana and katakana", "ひらがな", "ヒラガナ", false),
+            ("simplified and traditional Chinese", "说话", "說話", false),
+            ("sharp s and ss", "ß", "ss", false),
+            ("the final sigma", "ΣΟΦΙΑΣ", "σοφιας", false),
+            ("the dotless i", "ı", "i", false),
+            ("Turkish upper case", "ILIK", "ılık", false),
+            ("the dotted capital I", "\u{130}", "i", true),
+        ] {
+            assert_ne!(a, b, "{name}: they are two to begin with");
+            let (a, b) = (fold(a), fold(b));
+            assert_eq!(a == b, same, "{name}: {a:?} and {b:?}");
+            // Folded once is folded.
+            assert_eq!((fold(&a), fold(&b)), (a, b), "{name}");
+        }
+        for (s, want) in [("\u{130}", "i"), ("ILIK", "ilik"), ("ı", "ı"), ("ß", "ß")] {
+            assert_eq!(fold(s), want);
+        }
+    }
+
+    /// payday's TestMatchCountsLetters: a Hangul syllable, of three bytes, is
+    /// one letter, matched at the start alone, and two are found anywhere.
+    #[test]
+    fn a_letter_is_a_character_and_not_a_byte() {
+        use Degree::*;
+        for (query, want) in [
+            ("회", Prefixed),
+            ("의", Missed),
+            ("자", Missed),
+            ("의자", Contained),
+            ("회의", Prefixed),
+            ("회의실의자", Equal),
+        ] {
+            for mode in [Mode::Contains, Mode::Unspecified] {
+                assert_eq!(degree(mode, "회의실의자", query), want, "{query} {mode:?}");
+            }
+        }
+    }
+
+    /// payday's TestMatchNeverMatchesAnEmptyQuery.
+    #[test]
+    fn an_empty_query_matches_nothing() {
+        for mode in [Mode::Unspecified, Mode::Exact, Mode::Prefix, Mode::Contains] {
+            for text in ["", "abc"] {
+                assert_eq!(degree(mode, text, ""), Degree::Missed, "{mode:?} {text:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_identifier_is_compared_with_eight_letters_or_more() {
         let line = Line {
