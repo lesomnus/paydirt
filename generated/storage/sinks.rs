@@ -4676,3 +4676,24 @@ pub fn asset_routes(
 ) -> ::paydirt_server::axum::Router {
     ::paydirt_server::assets::router(handler)
 }
+
+/// Every table of this schema, payday's own among them, each with whose its rows
+/// are: a table before every table it refers to, but for ones that refer to each
+/// other. Delete rows in this order and write them in the other. A table made
+/// beside the schema is not here.
+pub const TABLES: &[::paydirt_store::paydirt_model::Table] = {
+    use ::paydirt_store::paydirt_model::{Of, Table};
+    &[
+        Table { name: "pd_app__Access", entity: "app.Access", domain: 6, of: Of::Payday },
+        Table { name: "pd_app__Archived", entity: "app.Archived", domain: 5, of: Of::Payday },
+        Table { name: "pd_app__Audit", entity: "app.Audit", domain: 3, of: Of::Payday },
+        Table { name: "pd_app__Holder", entity: "app.Holder", domain: 2, of: Of::Tenant },
+        Table { name: "pd_app__Outbox", entity: "app.Outbox", domain: 4, of: Of::Payday },
+        Table { name: "pd_app__Owed", entity: "app.Owed", domain: 254, of: Of::Payday },
+        Table { name: "pd_app__Robot", entity: "app.Robot", domain: 7, of: Of::Tenant },
+        Table { name: "pd_app__Cell", entity: "app.Cell", domain: 10, of: Of::Tenant },
+        Table { name: "pd_app__RowSeal", entity: "app.RowSeal", domain: 255, of: Of::Payday },
+        Table { name: "pd_app__StoreMark", entity: "app.StoreMark", domain: 253, of: Of::Payday },
+        Table { name: "pd_app__Tenant", entity: "app.Tenant", domain: 1, of: Of::Tenant },
+    ]
+};

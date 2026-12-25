@@ -38,5 +38,13 @@ pub fn configure(tree: &mut Tree) -> Result<()> {
         "app.Cell".into(),
         vec![("NAME", "/alias"), ("RESOURCE", "/id")],
     );
+    // The formats and the default `tests/operator_output.rs` builds this tree with.
+    let set = |name| std::env::var(name).ok();
+    for name in set("FLEET_TEST_FORMATS").iter().flat_map(|v| v.split(',')) {
+        tree.formats.insert(name.into(), |_| Ok("mine".into()));
+    }
+    if let Some(v) = set("FLEET_TEST_DEFAULT") {
+        tree.default = v;
+    }
     Ok(())
 }

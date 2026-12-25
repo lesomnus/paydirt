@@ -113,6 +113,7 @@ pub(crate) fn build(root: &Path, work: &Path) -> Result<()> {
         crate::layers::generate(&work.join("generated/services"))?;
         crate::server::generate(work)?;
         crate::sinks::generate(work)?;
+        crate::tables::generate(work, &model)?;
     }
     fs::write(work.join("generated").join(MARKER), STAMP)?;
     Ok(())
