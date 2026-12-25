@@ -2122,6 +2122,7 @@ fn a_server_whose_bucket_signs_no_upload_does_not_start() {
             .env("DATABASE_URL", dir.join("app.db"))
             .env("PAYDIRT_LISTEN", port.to_string())
             .env("FLEET_S3", bucket(status))
+            .env("PAYDIRT_PRINCIPALS", "{}")
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();

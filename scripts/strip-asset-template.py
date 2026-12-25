@@ -52,6 +52,8 @@ async fn migrate_files(url: &str) -> Result<(), Box<dyn Error>> {
     // are as it opens the database, and connected to as the app's are.
     let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
 """,
+    """    if let Some(files) = &assets { files.check().await?; }
+""",
     """        .with_assets(assets)
 """,
 ]

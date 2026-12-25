@@ -195,6 +195,8 @@ async fn a_server_that_drains_still_answers_and_is_not_ready() {
     })
     .await;
     assert_eq!(get(&v.url, "/readyz").await.status, 200);
+    // Made before the clock starts: reading its certificates takes a while.
+    let client = reqwest::Client::new();
     let began = Instant::now();
     v.stop.send(()).unwrap();
     while get(&v.url, "/readyz").await.status == 200 {
@@ -208,7 +210,7 @@ async fn a_server_that_drains_still_answers_and_is_not_ready() {
         (got.status.as_u16(), got.body.as_str()),
         (503, "stopping\n")
     );
-    let call = reqwest::Client::new()
+    let call = client
         .post(format!("{}/app.TenantService/Get", v.url))
         .header("content-type", "application/json")
         .body("{}")
