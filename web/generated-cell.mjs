@@ -39,7 +39,7 @@ const clients = [primary,other];
 const searcher=(()=>{const id=randomBytes(16); id[6]=(id[6]&15)|128; id[8]=(id[8]&63)|128; id[9]=1; return {id,token:randomBytes(24).toString("hex")};})();
 const sandbox=await createServer({server:{middlewareMode:true},appType:"custom"});
 const services=await sandbox.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/robot_svc_pb.ts");
-const {CellService, RobotService}=services;
+const {CellService, RobotService, RobotListOrder}=services;
 const schema="pd_accept_"+randomBytes(10).toString("hex");
 const ddl=sql=>execFileSync("psql",[process.env.DATABASE_URL,"-Xq","-v","ON_ERROR_STOP=1","-c",sql],{stdio:"pipe"});
 const tenantRef=id=>({key:{case:"id",value:id}});
@@ -137,7 +137,7 @@ try {
           : execFileSync("python3",["-c","import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])",url,sql],{encoding:"utf8"}).trim();
         await pairCommitted({resources,own,sqlCount,pair:()=>runPair(typed,own,primary.id,true)});
         assert.equal(sqlCount(`SELECT count(*) FROM "pd_app__Audit" WHERE f10='/app.RobotService/RenamePair'`),"2","Audit must contain exactly the committed pair");
-        const report=await queryScenario(robots,primary.id,own);
+        const report=await queryScenario(robots,RobotListOrder,primary.id,own);
         const owned=name=>createClient(createFileRegistry(descriptors).getService("app."+name+"Service"),createConnectTransport({baseUrl,useBinaryFormat:true}));
         await notificationCases(owned("Notification"),owned("NotificationAccount"),primary.id,actor,opts);
         const bytesSql=id=>engine==="postgres" ? `decode('${Buffer.from(id).toString("hex")}','hex')` : `X'${Buffer.from(id).toString("hex")}'`;

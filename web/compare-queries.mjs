@@ -18,10 +18,10 @@ export async function goReference(vite) {
     });
     const transport=createGrpcTransport({baseUrl:"http://"+addr});
     const {TenantService}=await vite.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/payday/tenant_svc_pb.ts");
-    const {RobotService,CellService}=await vite.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/robot_svc_pb.ts");
+    const {RobotService,CellService,RobotListOrder}=await vite.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/robot_svc_pb.ts");
     const options={headers:{authorization:"Plain @acme/admin"}};
     const acme=await createClient(TenantService,transport).get({ref:{key:{case:"alias",value:"acme"}}},options);
-    const report=await queryScenario(createClient(RobotService,transport),acme.id,options);
+    const report=await queryScenario(createClient(RobotService,transport),RobotListOrder,acme.id,options);
     assert.deepEqual(report.alias,["query-a","query-b","query-c"]);
     assert.deepEqual(report.removal,[[false,"/app.RobotService/Erase"]]);
     const owned=async name=>createClient((await vite.ssrLoadModule("/upstream/internal/apptest/ts/gen/app/payday/"+name.toLowerCase()+"_svc_pb.ts"))[name+"Service"],transport);
