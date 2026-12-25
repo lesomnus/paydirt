@@ -1,0 +1,5 @@
+server	suite	case	owner	why
+native	files.test.ts	a refusal of a file is a ConnectError > for another tenant, which the server takes no file for from this caller	#204	a file is taken for any tenant the path names
+native	query.test.ts	a list a Watch does not take is not watched > opens no stream for a list that bounds a range beside its ref	#199	list.range is not served, so the filter is undeclared
+native	query.test.ts	a list a Watch does not take is not watched > which the server does refuse, of an edge beside a ref	#199	a Watch takes a filter that sets a field beside its ref
+native	query.test.ts	a list a Watch does not take is not watched > which the server does refuse, of a range	#199	list.range is not served, so the filter is undeclared
