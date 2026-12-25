@@ -602,6 +602,10 @@ impl Transaction<'_> {
     }
     fn collect_gc(&mut self, files: &Archive) -> Result<()> {
         self.collect_keys(files)?;
+        if files.is_none() {
+            // Receipts wait for an archive to be written beside.
+            return Ok(());
+        }
         for item in self.trail_docs::<SignedReceipt>("paydirt_trail_receipt")? {
             files.check_receipt(&item)?;
             let id = uuid(&item.receipt.id)?;
@@ -625,6 +629,24 @@ impl Transaction<'_> {
                 files.remove(&digest)?;
             }
             self.trail_clear("paydirt_trail_gc", &digest)?;
+        }
+        Ok(())
+    }
+}
+impl Archive {
+    /// No archive at all, for a pass of a deployment that keeps none.
+    fn none() -> Self {
+        Self::without_decryption_key("")
+    }
+    fn is_none(&self) -> bool {
+        self.root.as_os_str().is_empty()
+    }
+    /// Refuses to move a row where there is nowhere to move it.
+    fn required(&self) -> Result<()> {
+        if self.is_none() {
+            return Err(bad(
+                "this trail policy moves rows to an archive, and none is configured",
+            ));
         }
         Ok(())
     }
@@ -653,7 +675,27 @@ impl Store {
         };
         self.manage_filing(files, recipient, request, tenant, false)
     }
-    /// Applies the deployment policy and per-tenant overrides, once per filing tenant.
+    /// [`Self::sweep_trail`] in a deployment with no archive, where a digest key
+    /// alone is a reason to run one: what [`Transaction::forget_trail_in`] owes
+    /// the rows' seals is paid. Rows on a window that discards are discarded,
+    /// but for held ones, which stay in the database. A window that would move a
+    /// row to an archive is refused, and so is a database that has archived rows:
+    /// what is owed their half is not paid without them.
+    pub fn sweep_trail_without_archive(&mut self, dry: bool) -> Result<BTreeMap<String, Report>> {
+        let archived = self.transaction(&Scope::Internal, |tx| {
+            tx.lock_trail()?;
+            Ok(!tx.trail_docs::<Entry>("paydirt_trail_archive")?.is_empty())
+        })?;
+        if archived {
+            return Err(bad(
+                "this database has archived trail rows: a pass needs their archive",
+            ));
+        }
+        self.sweep_trail(&Archive::none(), dry)
+    }
+    /// Applies the deployment policy and per-tenant overrides, once per filing
+    /// tenant. With no window it moves and destroys nothing by age, but for what
+    /// a tenant that retired left, and pays the erasures owed.
     pub fn sweep_trail(&mut self, files: &Archive, dry: bool) -> Result<BTreeMap<String, Report>> {
         let tenants = self.transaction(&Scope::Internal, |tx| {
             tx.lock_trail()?;
@@ -956,6 +998,9 @@ fn run_pass(
                 _ if !archived && discard => ("discard", "database"),
                 _ => ("destroy", "archive"),
             };
+            if act == "destroy" && !archived {
+                files.required()?;
+            }
             *counts.entry((act, place, e.kind.clone())).or_default() += 1;
             if act == "destroy" && !archived && !dry {
                 tx.store_blob(files, &mut e, &row)?;
@@ -1006,8 +1051,10 @@ fn run_pass(
                 request.action,
                 Action::Collect | Action::Retire | Action::Purge
             )
-            && (collect || state.retired || target && held);
+            && (collect || state.retired || target && held)
+            && !(held && files.is_none());
         if transfer {
+            files.required()?;
             out.archived.push(e.id.clone());
         }
         if !dry && (transfer || archived && blank) {

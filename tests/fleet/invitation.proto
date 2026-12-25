@@ -9,4 +9,7 @@ message Invitation {
   option (payday.entity) = {domain:81 global:{} list:{max:100 order:[{field:{name:"id"}}]} erase:{hard:{}}};
   bytes id = 1 [(orm.field)={type:TYPE_UUID,key:true}];
   bytes recipient = 8 [(orm.field)={type:TYPE_UUID}];
+  // A list of the row's own under the word a list response keeps its rows in.
+  repeated Item items = 9 [(payday.field)={personal:false}];
+  message Item { string what = 1; }
 }

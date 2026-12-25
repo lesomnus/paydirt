@@ -9,6 +9,7 @@ mod sandbox;
 mod search;
 mod server;
 mod sinks;
+mod tables;
 use std::{env, path::PathBuf, process::ExitCode};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
