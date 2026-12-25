@@ -107,7 +107,7 @@ fn exercise(url: &str) {
         )
         .unwrap_err();
     assert_eq!(stale.code, "failed_precondition");
-    assert!(stale.message.contains("a test in the patch did not hold"));
+    assert_eq!(stale.reason.unwrap().as_str(), "PATCH_TEST_FAILED");
     // The same patch holding the version as it is now lands: the refusal was
     // the premise, not the patch.
     let now = db

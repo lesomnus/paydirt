@@ -1,6 +1,7 @@
 //! What the file store refuses with, as payday's `asset` package words it
 //! (`asset/errors.go`), and its translation to a Connect error.
-use connectrpc::{ConnectError, ErrorCode, ErrorDetail};
+use crate::refusal::{self, Reason};
+use connectrpc::{ConnectError, ErrorCode};
 use std::fmt;
 use std::sync::Arc;
 
@@ -39,8 +40,7 @@ pub struct Error {
     pub message: String,
     pub violations: Vec<Violation>,
     cause: Option<Arc<dyn std::error::Error + Send + Sync>>,
-    too_large: bool,
-    unclaimable: bool,
+    reason: Option<Reason>,
     connect: Option<Box<ConnectError>>,
 }
 
@@ -69,8 +69,7 @@ impl Error {
             message: message.into(),
             violations: Vec::new(),
             cause: None,
-            too_large: false,
-            unclaimable: false,
+            reason: None,
             connect: None,
         }
     }
@@ -105,7 +104,7 @@ impl Error {
     /// a handler answers as 413 (payday's `ErrTooLarge`).
     pub fn too_large(limit: u64) -> Self {
         Self {
-            too_large: true,
+            reason: Some(Reason::TooLarge),
             ..Self::new(
                 ErrorCode::ResourceExhausted,
                 format!("the upload is larger than the {limit} bytes the server takes"),
@@ -114,13 +113,13 @@ impl Error {
     }
 
     pub fn is_too_large(&self) -> bool {
-        self.too_large
+        self.reason == Some(Reason::TooLarge)
     }
 
     /// A digest neither the namespace nor the store's pool holds (payday's
     /// `errUnclaimable`): what an ask is answered with an upload for.
     pub(crate) fn is_unclaimable(&self) -> bool {
-        self.unclaimable
+        self.reason == Some(Reason::FileNotUploaded)
     }
 
     /// The store's own error, which is not quoted: a directory store's names
@@ -139,47 +138,21 @@ impl Error {
         if let Some(err) = self.connect {
             return *err;
         }
-        let err = ConnectError::new(self.code, self.message);
-        if self.violations.is_empty() {
-            return err;
+        let mut err = ConnectError::new(self.code, self.message);
+        if !self.violations.is_empty() {
+            let vs = &self.violations;
+            err = refusal::violating(vs.iter().map(|v| (&*v.field, &*v.description)), err);
         }
-        err.with_detail(bad_request(&self.violations))
+        match self.reason {
+            Some(reason) => refusal::because(reason, err),
+            None => err,
+        }
     }
 }
 
 impl From<Error> for ConnectError {
     fn from(err: Error) -> Self {
         err.into_connect()
-    }
-}
-
-/// `google.rpc.BadRequest` with its field violations, as the generated
-/// transport writes the runtime's.
-fn bad_request(violations: &[Violation]) -> ErrorDetail {
-    fn varint(mut v: u64, out: &mut Vec<u8>) {
-        while v >= 0x80 {
-            out.push((v as u8) | 0x80);
-            v >>= 7;
-        }
-        out.push(v as u8);
-    }
-    fn entry(tag: u8, data: &[u8], out: &mut Vec<u8>) {
-        out.push(tag);
-        varint(data.len() as u64, out);
-        out.extend_from_slice(data);
-    }
-    let mut bytes = Vec::new();
-    for v in violations {
-        let mut detail = Vec::new();
-        entry(10, v.field.as_bytes(), &mut detail);
-        entry(18, v.description.as_bytes(), &mut detail);
-        entry(10, &detail, &mut bytes);
-    }
-    use base64::Engine;
-    ErrorDetail {
-        type_url: "google.rpc.BadRequest".into(),
-        value: Some(base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes)),
-        debug: None,
     }
 }
 
@@ -199,7 +172,7 @@ pub(crate) fn failed(err: flob::Error) -> Error {
 /// holds: FailedPrecondition, the request well written and naming nothing.
 pub(crate) fn unclaimable() -> Error {
     Error {
-        unclaimable: true,
+        reason: Some(Reason::FileNotUploaded),
         violations: vec![Violation::new(
             "ref.digest",
             "nothing was uploaded under this digest",
@@ -228,7 +201,8 @@ pub(crate) fn not_found() -> Error {
 
 /// payday's `asset.At`: every field the refusal names moved underneath
 /// `field`, the FailedPrecondition of a digest nothing was uploaded under
-/// included, which keeps its code. What names no field comes back as it was.
+/// included, which keeps its code and its reason. What names no field comes
+/// back as it was.
 pub fn at(field: &str, mut err: Error) -> Error {
     if err.connect.is_some() {
         return err;
@@ -247,9 +221,9 @@ pub fn at(field: &str, mut err: Error) -> Error {
         .into_iter()
         .map(|v| Violation::new(join(field, &v.field), v.description))
         .collect();
-    let code = err.code;
     Error {
-        code,
+        code: err.code,
+        reason: err.reason,
         ..Error::invalid(violations)
     }
 }

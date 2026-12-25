@@ -9,6 +9,7 @@ pub mod presence;
 mod providers;
 use connectrpc::{ConnectError, RequestContext};
 use futures_util::{FutureExt, StreamExt};
+use paydirt::refusal::{Reason, refuse};
 use paydirt::watch::{Broker, Interest, Memory, Subscription};
 use paydirt_store::{Call, Fault, Frame, Packet};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -235,7 +236,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
 fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
     let e = e.into();
     if e == paydirt::watch::BEHIND {
-        return ConnectError::resource_exhausted(e);
+        return refuse(Reason::FellBehind, e);
     }
     let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
     error(Fault::internal(e).within(&method))
@@ -244,49 +245,7 @@ fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
 /// words of the server's own, its cause said on the log, when its words are
 /// not the caller's (`Fault::told`).
 pub fn error(f: Fault) -> ConnectError {
-    let mut f = f.told();
-    if f.code == "invalid_argument" && (!f.violations.is_empty() || f.field.is_some()) {
-        // google.rpc.BadRequest.field_violations with FieldViolation.field and description.
-        fn entry(tag: u8, data: &[u8], out: &mut Vec<u8>) {
-            out.push(tag);
-            buffa::encoding::encode_varint(data.len() as u64, out);
-            out.extend_from_slice(data);
-        }
-        if f.violations.is_empty() {
-            f.violations.push(paydirt_store::Violation::new(
-                f.field.take().unwrap_or_default(),
-                f.message.clone(),
-            ));
-        }
-        let mut bytes = Vec::new();
-        for violation in f.violations {
-            let mut detail = Vec::new();
-            entry(10, violation.field.as_bytes(), &mut detail);
-            entry(18, violation.description.as_bytes(), &mut detail);
-            entry(10, &detail, &mut bytes);
-        }
-        use base64::Engine;
-        return ConnectError::invalid_argument(f.message).with_detail(connectrpc::ErrorDetail {
-            type_url: "google.rpc.BadRequest".into(),
-            value: Some(base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes)),
-            debug: None,
-        });
-    }
-    match f.code.as_str() {
-        "unavailable" => ConnectError::unavailable(f.message),
-        "deadline_exceeded" => ConnectError::deadline_exceeded(f.message),
-        "resource_exhausted" => ConnectError::resource_exhausted(f.message),
-        "invalid_argument" => ConnectError::invalid_argument(f.message),
-        "already_exists" => ConnectError::already_exists(f.message),
-        "failed_precondition" => ConnectError::failed_precondition(f.message),
-        "aborted" => ConnectError::aborted(f.message),
-        "not_found" => ConnectError::not_found(f.message),
-        "permission_denied" => ConnectError::permission_denied(f.message),
-        "unauthenticated" => ConnectError::unauthenticated(f.message),
-        "unimplemented" => ConnectError::unimplemented(f.message),
-        "canceled" => ConnectError::canceled(f.message),
-        _ => ConnectError::internal(f.message),
-    }
+    f.into_connect()
 }
 
 pub type TenantPolicy=dyn Fn(&Frame,&str)->Result<Option<Vec<[u8;16]>>,ConnectError>+Send+Sync;
@@ -383,10 +342,10 @@ struct Believed(Principal);
 /// A general write is how the servers write and not how a caller asks, so it is
 /// refused whoever asks (payday's `grpcx.ErrClosed`).
 fn closed(action: &str) -> ConnectError {
-    // #200: say why, `ErrorInfo{domain: "payday", reason: "METHOD_CLOSED"}`, once a refusal carries one.
-    ConnectError::unimplemented(format!(
-        "{action} is not served; it is how the servers write, not how a caller asks"
-    ))
+    refuse(
+        Reason::MethodClosed,
+        format!("{action} is not served; it is how the servers write, not how a caller asks"),
+    )
 }
 
 impl Database {
@@ -713,7 +672,7 @@ impl Database {
         let broker = self
             .broker
             .as_ref()
-            .ok_or_else(|| ConnectError::unimplemented("nothing to watch: watch.broker is none"))?;
+            .ok_or_else(|| refuse(Reason::NoBroker, "nothing to watch: watch.broker is none"))?;
         let mut changes = broker
             .subscribe(interest)
             .await
@@ -876,6 +835,7 @@ impl Database {
                 .filter(|(s, _)| s.eq_ignore_ascii_case("Bearer"))
                 .map(|(_, v)| v)
         });
+        let presented = token.is_some();
         let mut principal = token.and_then(|t| self.principals.get(t)).cloned();
         #[cfg(not(target_arch = "wasm32"))]
         if principal.is_none()
@@ -917,6 +877,9 @@ impl Database {
                 access::Attempt::frame(&ctx, &frame, &frame.action);
                 ctx.extensions_mut().insert(frame);
                 return Ok(ctx);
+            }
+            if presented {
+                return Err(refuse(Reason::UnknownToken, "no such token"));
             }
             return Err(ConnectError::unauthenticated(
                 "recognized credential required",
@@ -1482,8 +1445,15 @@ impl Database {
             &self.providers,
             ctx.extensions().get::<providers::Verified>(),
         ) {
+            if original.0.live().is_err() {
+                return Err(refuse(
+                    Reason::CredentialExpired,
+                    "the credential this stream was opened with has expired",
+                ));
+            }
             if auth.verify(ctx).await?.as_ref() != Some(&original.0) {
-                return Err(ConnectError::unauthenticated(
+                return Err(refuse(
+                    Reason::CredentialChanged,
                     "credential changed; reconnect",
                 ));
             }
@@ -1492,7 +1462,8 @@ impl Database {
             (&self.resolve, ctx.extensions().get::<ResolvedKey>())
             && resolve(ctx)?.as_deref() != Some(&original.0)
         {
-            return Err(ConnectError::unauthenticated(
+            return Err(refuse(
+                Reason::CredentialChanged,
                 "credential changed; reconnect",
             ));
         }
@@ -1500,7 +1471,7 @@ impl Database {
             (&self.policy, ctx.extensions().get::<PolicyRevision>())
         {
             if policy.pin().0 != revision.0 {
-                return Err(ConnectError::unauthenticated("policy changed; reconnect"));
+                return Err(refuse(Reason::CredentialChanged, "policy changed; reconnect"));
             }
         }
         Ok(())
@@ -1526,7 +1497,7 @@ impl Database {
                 })
                 .await?;
             if serde_json::to_value(&frame.actor).ok().as_ref() != member.get("actor") {
-                return Err(ConnectError::unauthenticated("membership changed"));
+                return Err(refuse(Reason::CredentialChanged, "membership changed"));
             }
         }
         let mut ctx = ctx.clone();

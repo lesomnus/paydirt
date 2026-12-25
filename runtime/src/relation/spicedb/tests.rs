@@ -760,7 +760,7 @@ fn every_identifier_is_an_object_id() {
 /// TestSetsAnswerAStatus: the sets of a caller are the cells the engine says
 /// it may read, asked for the actor alone, by the lookup a List makes and
 /// with what names no cell left out; nobody is no set, asked nothing; an
-/// engine that fails is Unavailable, more than the bound ResourceExhausted,
+/// engine that fails is Unavailable, more than the bound FailedPrecondition,
 /// and an entity the adapter was not made for refused when it is made.
 #[tokio::test]
 async fn sets_are_the_engines_lookup_for_the_actor() {
@@ -827,7 +827,7 @@ async fn sets_are_the_engines_lookup_for_the_actor() {
         .unwrap();
     assert_eq!(
         of(&frame()).await.unwrap_err().code,
-        connectrpc::ErrorCode::ResourceExhausted
+        connectrpc::ErrorCode::FailedPrecondition
     );
 
     let a = Arc::new(adapter(Arc::new(Fake::allowing()), Options::default()));

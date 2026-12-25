@@ -164,7 +164,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     await configure({broker:"none"});await start();
     const service=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
     const stream=service.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:3000});
-    await assert.rejects(stream[Symbol.asyncIterator]().next(),e=>e.code===12 && e.message.includes("nothing to watch"));
+    await assert.rejects(stream[Symbol.asyncIterator]().next(),e=>e.code===12 && e.message.includes("nothing to watch") && e.details.some(d=>d.type==="google.rpc.ErrorInfo" && Buffer.from(d.value).includes("NO_BROKER")));
   }finally{await stop();await rm(folder,{recursive:true,force:true});}
 }
 await checkWorkerDiscovery();

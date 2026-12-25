@@ -62,20 +62,28 @@ impl Transaction<'_> {
                     "watch requires between one and {} filters",
                     crate::MOST_FILTERS
                 ))
+                .at("filters")
             })?;
         let rev = self.watch_clock()?;
         let key = e.key().map_err(Fault::internal)?;
         let mut ids = Vec::new();
         for (i, f) in fs.iter().enumerate() {
-            let row = self.lookup(
-                e,
-                f.get("ref").ok_or_else(|| {
-                    Fault::invalid(format!(
-                        "filters[{i}]: a watch says which rows it is about by naming them"
-                    ))
-                })?,
-                false,
-            )?;
+            let row = self
+                .lookup(
+                    e,
+                    f.get("ref").ok_or_else(|| {
+                        Fault::invalid("a watch says which rows it is about by naming them")
+                            .at(&format!("filters[{i}]"))
+                    })?,
+                    false,
+                )
+                // At the reference, whatever of it is wrong, as payday's.
+                .map_err(|err| match err.code.as_str() {
+                    "invalid_argument" => {
+                        Fault::invalid(err.message).at(&format!("filters[{i}].ref"))
+                    }
+                    _ => err,
+                })?;
             let id = &row[&key.json];
             if !ids.contains(id) {
                 ids.push(id.clone());

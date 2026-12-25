@@ -82,7 +82,7 @@ audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	trac
 audit_range_test.go	29	TestTheTrailIsListedByPeriod	tracked			199	
 audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	tracked			199	
 broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
-broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	tracked	connect/sqlite	web/generated-replicas.mjs#L132	209	the code or the reason moved at b5302d0; the fixture holds the one before
+broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
 closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	tracked	connect/sqlite	tests/fleet/closed.rs#L161	202	all of it but the reason, METHOD_CLOSED, which waits for a refusal that carries one (#209)
 cmd_test.go	20	TestConfigEnvIsReadFromTheStruct	verified	cli/native	web/generated-config.mjs#L20	-	
@@ -100,7 +100,7 @@ content_test.go	207	TestAHolderIsSomebody	verified	store/sqlite+postgres	runtime
 content_test.go	231	TestATenantIsNobody	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 content_test.go	261	TestADocumentThatNamesAFieldByNameIsWithheldAllTheSame	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 content_test.go	305	TestAContentLevelIsAWordTheTrailKnows	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
-cost_test.go	60	TestAnAddManyCostsItsItems	tracked	connect/tls-sqlite	web/generated-serving.mjs#L81	209	the code or the reason moved at b5302d0; the fixture holds the one before
+cost_test.go	60	TestAnAddManyCostsItsItems	verified	connect/tls-sqlite	web/generated-serving.mjs#L81	-	
 cost_test.go	100	TestAStreamIsCountedWithTheCalls	tracked			205	
 cursor_test.go	325	TestACheckOfTheRowsReadsTheTrailFromWhereItLeftOff	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L448	-	
 cursor_test.go	361	TestAPassReadsTheTrailFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
@@ -415,7 +415,7 @@ relation_read_test.go	573	TestARefusedRowIsRefusedBeforeTheRequestIsValidated	ve
 relation_read_test.go	654	TestANameIsReadAsTheCallerWould	verified	connect/sqlite	tests/fleet/relation.rs#L612	-	
 relation_read_test.go	691	TestAFilterSaysNothingOfARefusedRow	verified	connect/sqlite	tests/fleet/relation.rs#L2160	-	
 relation_read_test.go	750	TestABoundedListIsOneCheck	verified	connect/sqlite	tests/fleet/relation.rs#L655	-	
-relation_read_test.go	802	TestAnOpenListIsNarrowedByWhatTheListerSays	tracked	connect/sqlite	tests/fleet/relation.rs#L695	209	the code or the reason moved at b5302d0; the fixture holds the one before
+relation_read_test.go	802	TestAnOpenListIsNarrowedByWhatTheListerSays	verified	connect/sqlite	tests/fleet/relation.rs#L695	-	
 relation_read_test.go	867	TestAWatchIsAskedThroughItsGetAndItsList	verified	connect/sqlite	tests/fleet/relation.rs#L797	-	
 relation_read_test.go	966	TestAWriteNamingARefusedRowIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L880	-	
 relation_read_test.go	1022	TestAnAddIsNotAskedAboutTheRowItMade	verified	connect/sqlite	tests/fleet/relation.rs#L932	-	
@@ -424,7 +424,7 @@ relation_read_test.go	1082	TestARelationCostsWhatItSays	verified	connect/sqlite	
 relation_read_test.go	1173	TestASkipIsByTheOuterMethod	verified	connect/sqlite	tests/fleet/relation.rs#L1265	-	
 relation_read_test.go	1211	TestRelationsAreAskedInsideATransaction	verified	connect/sqlite	tests/fleet/relation.rs#L1889	-	the caller's transaction is an RPC's request transaction
 relation_read_test.go	1245	TestNoPatternSelectsARecordingEntity	verified	unit	runtime/tests/reference_cases/relation.rs#L144	-	
-relation_read_test.go	1279	TestANameCostsTheSameWhetherOrNotItNamesARow	tracked	connect/sqlite	tests/fleet/relation.rs#L2204	209	the code or the reason moved at b5302d0; the fixture holds the one before
+relation_read_test.go	1279	TestANameCostsTheSameWhetherOrNotItNamesARow	verified	connect/sqlite	tests/fleet/relation.rs#L2204	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time; the recorder stack is Go's
 relation_read_test.go	1425	TestANameIsResolvedOnce	verified	connect/sqlite	tests/fleet/relation.rs#L2319	-	held as the store being handed the key the name was decided as; renaming between the reads needs a Go scope hook
 relation_read_test.go	1452	TestAKeyThatIsNoIdentifierIsNotShown	verified	connect/sqlite	tests/fleet/relation.rs#L2356	-	
 relation_read_test.go	1517	TestNoRowHoldsTheIdentifierOfNoRow	verified	connect/sqlite	tests/fleet/relation.rs#L2411	-	
@@ -449,12 +449,12 @@ relation_resource_test.go	290	TestAResourceWatchAsksNothingItNeedNot	verified	co
 relation_resource_test.go	357	TestTheSinksScopeIsWhatTheStreamIsNarrowedBy	verified	connect/sqlite	tests/fleet/relation.rs#L4437	-	
 relation_resource_test.go	391	TestAFilterIsNeverMatchedAgainstARefusedImage	verified	connect/sqlite	tests/fleet/relation.rs#L4111	-	Paydirt's resource filter has no expression that fails on an image; the refused image is one the filter matches, and is not sent
 relation_resource_test.go	420	TestOneWriteSeenByManySubscribersStarvesNothing	verified	connect/sqlite	tests/fleet/relation.rs#L4162	-	
-relation_resource_test.go	498	TestAStreamThatCannotGetASlotEnds	tracked	connect/sqlite	tests/fleet/relation.rs#L4214	209	the code or the reason moved at b5302d0; the fixture holds the one before
-relation_resource_test.go	541	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	tracked	connect/sqlite	tests/fleet/relation.rs#L4239	209	the code or the reason moved at b5302d0; the fixture holds the one before
+relation_resource_test.go	498	TestAStreamThatCannotGetASlotEnds	verified	connect/sqlite	tests/fleet/relation.rs#L4214	-	a check abandoned at its timeout gives its slot back, so a later stream's check is asked and ends at its own timeout, DeadlineExceeded, rather than wait for a slot that does not come back
+relation_resource_test.go	541	TestAStreamThatFallsBehindWhileItsChecksWaitIsEndedAsAnySlowOne	verified	connect/sqlite	tests/fleet/relation.rs#L4239	-	
 relation_resource_test.go	588	TestAStreamServedAsksTheRelationsOfTheSinkItsStackStandsOn	verified	connect/sqlite	tests/fleet/relation.rs#L3964	-	the stream is served from the Database the app serves, so it asks the relations installed on it; Go's search of a stack for its sink has no counterpart
 relation_resource_test.go	651	TestAStreamForNobodyIsSentNothingTheRelationsDecide	verified	connect/sqlite	tests/fleet/nobody.rs#L363	-	
 relation_resource_test.go	704	TestAnImageWithNoIdentifierIsNotSent	verified	connect/sqlite	tests/fleet/relation.rs#L4282	-	
-relation_write_test.go	128	TestAWriteNeedsARead	tracked	connect/sqlite	tests/fleet/relation.rs#L3089	209	the code or the reason moved at b5302d0; the fixture holds the one before
+relation_write_test.go	128	TestAWriteNeedsARead	verified	connect/sqlite	tests/fleet/relation.rs#L3089	-	the slot is held by a Check of the Guard's own, as a Database asks for one call at a time
 relation_write_test.go	230	TestAWriteTheCallerMayReadAndNotMakeIsPermissionDenied	verified	connect/sqlite	tests/fleet/relation.rs#L3208	-	nothing recorded is held as no write reaching the store
 relation_write_test.go	339	TestAnAddIsAskedWithTheEdgesItSets	verified	connect/sqlite	tests/fleet/relation.rs#L3286	-	
 relation_write_test.go	487	TestAMovedEdgeIsAskedWithItsNewTarget	verified	connect/sqlite	tests/fleet/relation.rs#L3428	-	
@@ -603,7 +603,7 @@ spicedb_schema_test.go	111	TestSpiceDBSchemaIsInTheAppsNames	verified	connect/sq
 spicedb_schema_test.go	210	TestSpiceDBSchemaIsTheGuidesAndMore	not-applicable			-	pins two of payday's own files to each other: its test app's schema holds every line of the adapter's
 spicedb_test.go	390	TestSpiceDBAllowsAndRefusesThroughTheServedStack	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L582	-	
 spicedb_test.go	434	TestSpiceDBInheritsThroughParents	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L619	-	this app's Reading stands for payday's Joint
-spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	tracked	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L657	209	the code or the reason moved at b5302d0; the fixture holds the one before
+spicedb_test.go	481	TestSpiceDBListsExactlyWhatGetAllows	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L657	-	
 spicedb_test.go	540	TestSpiceDBDecidesAddsAndMovesByTheParent	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L717	-	
 spicedb_test.go	640	TestSpiceDBDecidesTakingARobotOutOfItsCellByTheRobot	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L788	-	
 spicedb_test.go	708	TestSpiceDBSeesARevocationOnTheNextRequest	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L851	-	
@@ -614,8 +614,8 @@ spicedb_test.go	924	TestSpiceDBUnderAPrefixAndAType	verified	connect/sqlite+spic
 spicedb_test.go	972	TestSpiceDBRefusesToStartOnANameItCannotTake	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1081	-	this app's Reading stands for payday's Joint, and shared.Thing for its Fleet
 spicedb_test.go	1012	TestSpiceDBWatchSendsOnlyWhatTheCallerMayRead	verified	connect/sqlite+spicedb	tests/fleet/spicedb.rs#L1115	-	
 spicedb_walk_test.go	33	TestSpiceDBRefusesEveryGeneratedPath	verified	connect/sqlite+spicedb	tests/fleet/coverage.rs#L204	-	
-stale_test.go	26	TestAPatchWhoseVersionMovedIsRefused	tracked	store/sqlite+postgres	runtime/tests/entity.rs#L109	209	the code or the reason moved at b5302d0; the fixture holds the one before
-stale_test.go	78	TestARowStillNamedIsInUse	tracked			209	
+stale_test.go	26	TestAPatchWhoseVersionMovedIsRefused	verified	store/sqlite+postgres	runtime/tests/entity.rs#L109	-	
+stale_test.go	78	TestARowStillNamedIsInUse	verified	store/sqlite	runtime/tests/refusals.rs#L46	-	the row is a tenant a robot names, and not a job of a table the test makes
 stamp_test.go	23	TestAStampIsWrittenByTheServer	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 stamp_test.go	53	TestAStampIsNotTheCallersToWrite	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L27	-	
 stamp_test.go	82	TestTheWallReadsTheStamp	verified	connect/sqlite+postgres	web/generated-tenancy.mjs#L25	-	
