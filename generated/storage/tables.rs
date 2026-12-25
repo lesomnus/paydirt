@@ -211,6 +211,23 @@
     }
 }
 ::diesel::table! {
+    #[sql_name = "pd_app__StoreMark"]
+    pd_app_store_mark (f1) {
+        /// app.StoreMark.id
+        f1 -> Binary,
+        /// app.StoreMark.format
+        f8 -> BigInt,
+        /// app.StoreMark.app
+        f9 -> Text,
+        /// app.StoreMark.payday
+        f10 -> Text,
+        /// app.StoreMark.date_migrated
+        f11 -> Text,
+        /// app.StoreMark.date_created
+        f15 -> Text,
+    }
+}
+::diesel::table! {
     #[sql_name = "pd_app__Tenant"]
     pd_app_tenant (f1) {
         /// app.Tenant.id

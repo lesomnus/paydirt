@@ -21,8 +21,11 @@ pub struct EntityView<'a> {
     /// carrying the domain at all -- so reusing a number makes an old identifier
     /// start lying about what it was.
     ///
-    /// 1..255. Zero is what an identifier nothing registered reads as, so nothing
-    /// may hold it.
+    /// An app's own entities are 7..247. 1..6 and 248..255 are payday's, for the
+    /// tables every app has and the ones it has yet to add, and `pd gen` refuses
+    /// one of the app's there -- but for 5 or 6 where the app gives the entity
+    /// payday has at it another number (`payday.Domains`). Zero is what an
+    /// identifier nothing registered reads as, so nothing may hold it.
     ///
     /// Field 1: `domain`
     pub domain: u32,
@@ -187,6 +190,31 @@ pub struct EntityView<'a> {
     pub search: ::buffa::MessageFieldView<
         super::super::__buffa::view::entity::SearchView<'a>,
     >,
+    /// Closed says which generated writes of this entity are not for callers:
+    /// what writes the row is an operation of the app's own.
+    ///
+    /// ```text
+    /// closed: {
+    ///  add: {why: "a release makes one"}
+    ///  erase: {why: "a revision is superseded, and never erased"}
+    /// }
+    /// ```
+    ///
+    /// A verb named here is refused with Unimplemented, whoever asks, by the layer
+    /// `pd.ClosedBuild` stacks, and the app's command line has no command for it.
+    /// One not named is as it was.
+    ///
+    /// It is not the same as leaving the verb out of the entity's `rpc`: the
+    /// generated method is there, and the app's operation writes through it, on
+    /// the servers beneath that layer.
+    ///
+    /// `global: {}` closes every write of an entity in no tenant already, at the
+    /// gate; `global: {writes: {}}` opens them all, and this closes one of them.
+    ///
+    /// Field 14: `closed`
+    pub closed: ::buffa::MessageFieldView<
+        super::super::__buffa::view::entity::ClosedView<'a>,
+    >,
     pub tenancy: ::core::option::Option<
         super::super::__buffa::view::oneof::entity::Tenancy<'a>,
     >,
@@ -340,6 +368,27 @@ impl<'a> ::buffa::MessageView<'a> for EntityView<'a> {
                     None => {
                         view.search = ::buffa::MessageFieldView::set(
                             <super::super::__buffa::view::entity::SearchView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.closed.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.closed = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::entity::ClosedView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
@@ -545,6 +594,14 @@ impl<'a> ::buffa::MessageView<'a> for EntityView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            closed: match self.closed.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::entity::Closed,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             tenancy: match self.tenancy.as_ref() {
                 ::core::option::Option::Some(v) => {
                     ::core::option::Option::Some(
@@ -688,6 +745,14 @@ impl<'a> ::buffa::ViewEncode<'a> for EntityView<'a> {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.closed.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.closed.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -767,6 +832,10 @@ impl<'a> ::buffa::ViewEncode<'a> for EntityView<'a> {
             ::buffa::types::put_len_delimited_header(13u32, __cache.consume_next(), buf);
             self.search.write_to(__cache, buf);
         }
+        if self.closed.is_set() {
+            ::buffa::types::put_len_delimited_header(14u32, __cache.consume_next(), buf);
+            self.closed.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -830,6 +899,11 @@ impl<'__a> ::serde::Serialize for EntityView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.search.as_option() {
                 __map.serialize_entry("search", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.closed.as_option() {
+                __map.serialize_entry("closed", __v)?;
             }
         }
         if let ::core::option::Option::Some(ref __ov) = self.tenancy {
@@ -939,8 +1013,11 @@ impl EntityOwnedView {
     /// carrying the domain at all -- so reusing a number makes an old identifier
     /// start lying about what it was.
     ///
-    /// 1..255. Zero is what an identifier nothing registered reads as, so nothing
-    /// may hold it.
+    /// An app's own entities are 7..247. 1..6 and 248..255 are payday's, for the
+    /// tables every app has and the ones it has yet to add, and `pd gen` refuses
+    /// one of the app's there -- but for 5 or 6 where the app gives the entity
+    /// payday has at it another number (`payday.Domains`). Zero is what an
+    /// identifier nothing registered reads as, so nothing may hold it.
     ///
     /// Field 1: `domain`
     #[must_use]
@@ -1140,6 +1217,36 @@ impl EntityOwnedView {
         super::super::__buffa::view::entity::SearchView<'_>,
     > {
         &self.0.reborrow().search
+    }
+    /// Closed says which generated writes of this entity are not for callers:
+    /// what writes the row is an operation of the app's own.
+    ///
+    /// ```text
+    /// closed: {
+    ///  add: {why: "a release makes one"}
+    ///  erase: {why: "a revision is superseded, and never erased"}
+    /// }
+    /// ```
+    ///
+    /// A verb named here is refused with Unimplemented, whoever asks, by the layer
+    /// `pd.ClosedBuild` stacks, and the app's command line has no command for it.
+    /// One not named is as it was.
+    ///
+    /// It is not the same as leaving the verb out of the entity's `rpc`: the
+    /// generated method is there, and the app's operation writes through it, on
+    /// the servers beneath that layer.
+    ///
+    /// `global: {}` closes every write of an entity in no tenant already, at the
+    /// gate; `global: {writes: {}}` opens them all, and this closes one of them.
+    ///
+    /// Field 14: `closed`
+    #[must_use]
+    pub fn closed(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::entity::ClosedView<'_>,
+    > {
+        &self.0.reborrow().closed
     }
     /// Oneof `tenancy`.
     #[must_use]
@@ -2822,6 +2929,781 @@ pub mod entity {
             }
         }
     }
+    /// Closed has a field for each generated write, named as the entity's `rpc`
+    /// names it. See \[Entity.closed\].
+    #[derive(Clone, Debug, Default)]
+    pub struct ClosedView<'a> {
+        /// Add is `AddMany` as well, where the entity has one, as it is in `rpc`:
+        /// an entity whose rows no caller adds is not one whose rows a caller adds
+        /// several at a time.
+        ///
+        /// Field 1: `add`
+        pub add: ::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'a>,
+        >,
+        /// Field 2: `patch`
+        pub patch: ::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'a>,
+        >,
+        /// Field 3: `apply`
+        pub apply: ::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'a>,
+        >,
+        /// Field 4: `erase`
+        pub erase: ::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'a>,
+        >,
+        pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+    }
+    impl<'a> ::buffa::MessageView<'a> for ClosedView<'a> {
+        type Owned = super::super::super::entity::Closed;
+        fn decode_view(
+            buf: &'a [u8],
+        ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+            let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+            <Self as ::buffa::MessageView>::decode_view_ctx(
+                buf,
+                ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+            )
+        }
+        fn decode_view_with_ctx(
+            buf: &'a [u8],
+            ctx: ::buffa::DecodeContext<'_>,
+        ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+            <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+        }
+        fn merge_view_field(
+            &mut self,
+            tag: ::buffa::encoding::Tag,
+            cur: &'a [u8],
+            before_tag: &'a [u8],
+            ctx: ::buffa::DecodeContext<'_>,
+        ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+            let _ = ctx;
+            #[allow(unused_variables)]
+            let view = self;
+            let mut cur = cur;
+            match tag.field_number() {
+                1u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    match view.add.as_mut() {
+                        Some(existing) => {
+                            ::buffa::MessageView::merge_into_view(
+                                existing,
+                                sub,
+                                __sub_ctx,
+                            )?
+                        }
+                        None => {
+                            view.add = ::buffa::MessageFieldView::set(
+                                <super::super::super::__buffa::view::entity::closed::VerbView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            );
+                        }
+                    }
+                }
+                2u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    match view.patch.as_mut() {
+                        Some(existing) => {
+                            ::buffa::MessageView::merge_into_view(
+                                existing,
+                                sub,
+                                __sub_ctx,
+                            )?
+                        }
+                        None => {
+                            view.patch = ::buffa::MessageFieldView::set(
+                                <super::super::super::__buffa::view::entity::closed::VerbView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            );
+                        }
+                    }
+                }
+                3u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    match view.apply.as_mut() {
+                        Some(existing) => {
+                            ::buffa::MessageView::merge_into_view(
+                                existing,
+                                sub,
+                                __sub_ctx,
+                            )?
+                        }
+                        None => {
+                            view.apply = ::buffa::MessageFieldView::set(
+                                <super::super::super::__buffa::view::entity::closed::VerbView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            );
+                        }
+                    }
+                }
+                4u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    match view.erase.as_mut() {
+                        Some(existing) => {
+                            ::buffa::MessageView::merge_into_view(
+                                existing,
+                                sub,
+                                __sub_ctx,
+                            )?
+                        }
+                        None => {
+                            view.erase = ::buffa::MessageFieldView::set(
+                                <super::super::super::__buffa::view::entity::closed::VerbView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                    let span_len = before_tag.len() - cur.len();
+                    view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+                }
+            }
+            ::core::result::Result::Ok(cur)
+        }
+        fn to_owned_message(
+            &self,
+        ) -> ::core::result::Result<
+            super::super::super::entity::Closed,
+            ::buffa::DecodeError,
+        > {
+            self.to_owned_from_source(None)
+        }
+        #[allow(clippy::useless_conversion, clippy::needless_update)]
+        fn to_owned_from_source(
+            &self,
+            __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+        ) -> ::core::result::Result<
+            super::super::super::entity::Closed,
+            ::buffa::DecodeError,
+        > {
+            #[allow(unused_imports)]
+            use ::buffa::alloc::string::ToString as _;
+            let _ = __buffa_src;
+            ::core::result::Result::Ok(super::super::super::entity::Closed {
+                add: match self.add.as_option() {
+                    Some(v) => {
+                        ::buffa::MessageField::<
+                            super::super::super::entity::closed::Verb,
+                        >::some(v.to_owned_from_source(__buffa_src)?)
+                    }
+                    None => ::buffa::MessageField::none(),
+                },
+                patch: match self.patch.as_option() {
+                    Some(v) => {
+                        ::buffa::MessageField::<
+                            super::super::super::entity::closed::Verb,
+                        >::some(v.to_owned_from_source(__buffa_src)?)
+                    }
+                    None => ::buffa::MessageField::none(),
+                },
+                apply: match self.apply.as_option() {
+                    Some(v) => {
+                        ::buffa::MessageField::<
+                            super::super::super::entity::closed::Verb,
+                        >::some(v.to_owned_from_source(__buffa_src)?)
+                    }
+                    None => ::buffa::MessageField::none(),
+                },
+                erase: match self.erase.as_option() {
+                    Some(v) => {
+                        ::buffa::MessageField::<
+                            super::super::super::entity::closed::Verb,
+                        >::some(v.to_owned_from_source(__buffa_src)?)
+                    }
+                    None => ::buffa::MessageField::none(),
+                },
+                __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+                ..::core::default::Default::default()
+            })
+        }
+    }
+    impl<'a> ::buffa::ViewEncode<'a> for ClosedView<'a> {
+        #[allow(clippy::needless_borrow, clippy::let_and_return)]
+        fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            let mut size = 0u32;
+            if self.add.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.add.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.patch.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.patch.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.apply.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.apply.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.erase.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.erase.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            size += self.__buffa_unknown_fields.encoded_len() as u32;
+            size
+        }
+        #[allow(clippy::needless_borrow)]
+        fn write_to(
+            &self,
+            __cache: &mut ::buffa::SizeCache,
+            buf: &mut impl ::buffa::bytes::BufMut,
+        ) {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            if self.add.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    1u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.add.write_to(__cache, buf);
+            }
+            if self.patch.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    2u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.patch.write_to(__cache, buf);
+            }
+            if self.apply.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    3u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.apply.write_to(__cache, buf);
+            }
+            if self.erase.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    4u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.erase.write_to(__cache, buf);
+            }
+            self.__buffa_unknown_fields.write_to(buf);
+        }
+    }
+    /// Serializes this view as protobuf JSON.
+    ///
+    /// Implicit-presence fields with default values are omitted, `required`
+    /// fields are always emitted, explicit-presence (`optional`) fields are
+    /// emitted only when set, bytes fields are base64-encoded, and enum
+    /// values are their proto name strings.
+    ///
+    /// This impl uses `serialize_map(None)` because the number of emitted
+    /// fields depends on default-omission rules; serializers that require
+    /// known map lengths (e.g. `bincode`) will return a runtime error.
+    /// Use the owned message type for those formats.
+    impl<'__a> ::serde::Serialize for ClosedView<'__a> {
+        fn serialize<__S: ::serde::Serializer>(
+            &self,
+            __s: __S,
+        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+            use ::serde::ser::SerializeMap as _;
+            let mut __map = __s.serialize_map(::core::option::Option::None)?;
+            {
+                if let ::core::option::Option::Some(__v) = self.add.as_option() {
+                    __map.serialize_entry("add", __v)?;
+                }
+            }
+            {
+                if let ::core::option::Option::Some(__v) = self.patch.as_option() {
+                    __map.serialize_entry("patch", __v)?;
+                }
+            }
+            {
+                if let ::core::option::Option::Some(__v) = self.apply.as_option() {
+                    __map.serialize_entry("apply", __v)?;
+                }
+            }
+            {
+                if let ::core::option::Option::Some(__v) = self.erase.as_option() {
+                    __map.serialize_entry("erase", __v)?;
+                }
+            }
+            __map.end()
+        }
+    }
+    impl<'a> ::buffa::MessageName for ClosedView<'a> {
+        const PACKAGE: &'static str = "payday";
+        const NAME: &'static str = "Entity.Closed";
+        const FULL_NAME: &'static str = "payday.Entity.Closed";
+        const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed";
+    }
+    ::buffa::impl_default_view_instance!(ClosedView);
+    ::buffa::impl_view_reborrow!(ClosedView);
+    /** Self-contained, `'static` owned view of a `Closed` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ClosedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ClosedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+    #[derive(Clone, Debug)]
+    pub struct ClosedOwnedView(::buffa::OwnedView<ClosedView<'static>>);
+    impl ClosedOwnedView {
+        /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+        ///
+        /// The view borrows directly from the buffer's data; the buffer is
+        /// retained inside the returned handle.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+        /// protobuf data.
+        pub fn decode(
+            bytes: ::buffa::bytes::Bytes,
+        ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+            ::core::result::Result::Ok(
+                ClosedOwnedView(::buffa::OwnedView::decode(bytes)?),
+            )
+        }
+        /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+        /// max message size).
+        ///
+        /// # Errors
+        ///
+        /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+        /// exceeds the configured limits.
+        pub fn decode_with_options(
+            bytes: ::buffa::bytes::Bytes,
+            opts: &::buffa::DecodeOptions,
+        ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+            ::core::result::Result::Ok(
+                ClosedOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+            )
+        }
+        /// Build from an owned message via an encode → decode round-trip.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+        /// somehow invalid (should not happen for well-formed messages).
+        pub fn from_owned(
+            msg: &super::super::super::entity::Closed,
+        ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+            ::core::result::Result::Ok(
+                ClosedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+            )
+        }
+        /// Borrow the full [`ClosedView`] with its lifetime tied to `&self`.
+        #[must_use]
+        pub fn view(&self) -> &ClosedView<'_> {
+            self.0.reborrow()
+        }
+        /// Convert to the owned message type.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if re-materializing preserved unknown fields
+        /// fails (e.g. the unknown-field limit is exceeded).
+        pub fn to_owned_message(
+            &self,
+        ) -> ::core::result::Result<
+            super::super::super::entity::Closed,
+            ::buffa::DecodeError,
+        > {
+            self.0.to_owned_message()
+        }
+        /// The underlying bytes buffer.
+        #[must_use]
+        pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+            self.0.bytes()
+        }
+        /// Consume the handle, returning the underlying bytes buffer.
+        #[must_use]
+        pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+            self.0.into_bytes()
+        }
+        /// Add is `AddMany` as well, where the entity has one, as it is in `rpc`:
+        /// an entity whose rows no caller adds is not one whose rows a caller adds
+        /// several at a time.
+        ///
+        /// Field 1: `add`
+        #[must_use]
+        pub fn add(
+            &self,
+        ) -> &::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'_>,
+        > {
+            &self.0.reborrow().add
+        }
+        /// Field 2: `patch`
+        #[must_use]
+        pub fn patch(
+            &self,
+        ) -> &::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'_>,
+        > {
+            &self.0.reborrow().patch
+        }
+        /// Field 3: `apply`
+        #[must_use]
+        pub fn apply(
+            &self,
+        ) -> &::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'_>,
+        > {
+            &self.0.reborrow().apply
+        }
+        /// Field 4: `erase`
+        #[must_use]
+        pub fn erase(
+            &self,
+        ) -> &::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::closed::VerbView<'_>,
+        > {
+            &self.0.reborrow().erase
+        }
+    }
+    impl ::core::convert::From<::buffa::OwnedView<ClosedView<'static>>>
+    for ClosedOwnedView {
+        fn from(inner: ::buffa::OwnedView<ClosedView<'static>>) -> Self {
+            ClosedOwnedView(inner)
+        }
+    }
+    impl ::core::convert::From<ClosedOwnedView>
+    for ::buffa::OwnedView<ClosedView<'static>> {
+        fn from(wrapper: ClosedOwnedView) -> Self {
+            wrapper.0
+        }
+    }
+    impl ::core::convert::AsRef<::buffa::OwnedView<ClosedView<'static>>>
+    for ClosedOwnedView {
+        fn as_ref(&self) -> &::buffa::OwnedView<ClosedView<'static>> {
+            &self.0
+        }
+    }
+    impl ::buffa::HasMessageView for super::super::super::entity::Closed {
+        type View<'a> = ClosedView<'a>;
+        type ViewHandle = ClosedOwnedView;
+    }
+    impl ::serde::Serialize for ClosedOwnedView {
+        fn serialize<__S: ::serde::Serializer>(
+            &self,
+            __s: __S,
+        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+            ::serde::Serialize::serialize(&self.0, __s)
+        }
+    }
+    pub mod closed {
+        #[allow(unused_imports)]
+        use super::*;
+        #[derive(Clone, Debug, Default)]
+        pub struct VerbView<'a> {
+            /// Why says what writes the row instead, or that nothing does. The
+            /// refusal ends with it, so it is for whoever made the call. It may be
+            /// left out.
+            ///
+            /// Field 1: `why`
+            pub why: &'a str,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> ::buffa::MessageView<'a> for VerbView<'a> {
+            type Owned = super::super::super::super::entity::closed::Verb;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let __limit = ::core::cell::Cell::new(
+                    ::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT,
+                );
+                <Self as ::buffa::MessageView>::decode_view_ctx(
+                    buf,
+                    ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+                )
+            }
+            fn decode_view_with_ctx(
+                buf: &'a [u8],
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+            }
+            fn merge_view_field(
+                &mut self,
+                tag: ::buffa::encoding::Tag,
+                cur: &'a [u8],
+                before_tag: &'a [u8],
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+                let _ = ctx;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur = cur;
+                match tag.field_number() {
+                    1u32 => {
+                        ::buffa::encoding::check_wire_type(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )?;
+                        view.why = ::buffa::types::borrow_str(&mut cur)?;
+                    }
+                    _ => {
+                        ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                        let span_len = before_tag.len() - cur.len();
+                        view.__buffa_unknown_fields
+                            .push_record(before_tag, span_len, ctx)?;
+                    }
+                }
+                ::core::result::Result::Ok(cur)
+            }
+            fn to_owned_message(
+                &self,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::closed::Verb,
+                ::buffa::DecodeError,
+            > {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::closed::Verb,
+                ::buffa::DecodeError,
+            > {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                ::core::result::Result::Ok(super::super::super::super::entity::closed::Verb {
+                    why: self.why.to_string(),
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()?
+                        .into(),
+                    ..::core::default::Default::default()
+                })
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for VerbView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.why.is_empty() {
+                    size += 1u32 + ::buffa::types::string_encoded_len(&self.why) as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.why.is_empty() {
+                    ::buffa::types::put_string_field(1u32, &self.why, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for VerbView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.why) {
+                    __map.serialize_entry("why", self.why)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for VerbView<'a> {
+            const PACKAGE: &'static str = "payday";
+            const NAME: &'static str = "Entity.Closed.Verb";
+            const FULL_NAME: &'static str = "payday.Entity.Closed.Verb";
+            const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed.Verb";
+        }
+        ::buffa::impl_default_view_instance!(VerbView);
+        ::buffa::impl_view_reborrow!(VerbView);
+        /** Self-contained, `'static` owned view of a `Verb` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`VerbView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`VerbView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct VerbOwnedView(::buffa::OwnedView<VerbView<'static>>);
+        impl VerbOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    VerbOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    VerbOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::super::super::entity::closed::Verb,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    VerbOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`VerbView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &VerbView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error if re-materializing preserved unknown fields
+            /// fails (e.g. the unknown-field limit is exceeded).
+            pub fn to_owned_message(
+                &self,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::closed::Verb,
+                ::buffa::DecodeError,
+            > {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Why says what writes the row instead, or that nothing does. The
+            /// refusal ends with it, so it is for whoever made the call. It may be
+            /// left out.
+            ///
+            /// Field 1: `why`
+            #[must_use]
+            pub fn why(&self) -> &'_ str {
+                self.0.reborrow().why
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<VerbView<'static>>>
+        for VerbOwnedView {
+            fn from(inner: ::buffa::OwnedView<VerbView<'static>>) -> Self {
+                VerbOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<VerbOwnedView>
+        for ::buffa::OwnedView<VerbView<'static>> {
+            fn from(wrapper: VerbOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<VerbView<'static>>>
+        for VerbOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<VerbView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView
+        for super::super::super::super::entity::closed::Verb {
+            type View<'a> = VerbView<'a>;
+            type ViewHandle = VerbOwnedView;
+        }
+        impl ::serde::Serialize for VerbOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+    }
     /// Search is the fields a search matches. See \[Entity.search\].
     #[derive(Clone, Debug, Default)]
     pub struct SearchView<'a> {
@@ -3741,8 +4623,33 @@ pub mod entity {
     /// It is written out rather than left unsaid so that it is a decision somebody
     /// made, and so that a reader of the schema can tell "this is shared" from
     /// "somebody forgot".
+    ///
+    /// Its rows are read by callers of every tenant and written by none: the gate
+    /// refuses each generated write of it with PermissionDenied, whoever asks and
+    /// whatever the app's policy says, until \[Global.writes\] opens them. What the
+    /// app writes itself -- through a server the gate is not in front of, or
+    /// beneath the gate in a layer -- is not a caller's write and is not refused.
     #[derive(Clone, Debug, Default)]
     pub struct GlobalView<'a> {
+        /// Writes says the generated writes of this entity are for callers: every
+        /// one its `rpc` has, for a caller of any tenant.
+        ///
+        /// ```text
+        /// global: {writes: {}}
+        /// ```
+        ///
+        /// The wall narrows what a caller changes to the rows it may see, and a row
+        /// in no tenant is one everybody may see. So nothing payday knows says whose
+        /// it is to write, and this is the schema saying it is anybody's whom the
+        /// app's policy does not refuse.
+        ///
+        /// A message and not a bool, as `erase: {hard: {}}` is, so that a narrower
+        /// answer has somewhere to be written.
+        ///
+        /// Field 1: `writes`
+        pub writes: ::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::global::WritesView<'a>,
+        >,
         pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
     }
     impl<'a> ::buffa::MessageView<'a> for GlobalView<'a> {
@@ -3774,6 +4681,31 @@ pub mod entity {
             let view = self;
             let mut cur = cur;
             match tag.field_number() {
+                1u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    match view.writes.as_mut() {
+                        Some(existing) => {
+                            ::buffa::MessageView::merge_into_view(
+                                existing,
+                                sub,
+                                __sub_ctx,
+                            )?
+                        }
+                        None => {
+                            view.writes = ::buffa::MessageFieldView::set(
+                                <super::super::super::__buffa::view::entity::global::WritesView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            );
+                        }
+                    }
+                }
                 _ => {
                     ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                     let span_len = before_tag.len() - cur.len();
@@ -3802,6 +4734,14 @@ pub mod entity {
             use ::buffa::alloc::string::ToString as _;
             let _ = __buffa_src;
             ::core::result::Result::Ok(super::super::super::entity::Global {
+                writes: match self.writes.as_option() {
+                    Some(v) => {
+                        ::buffa::MessageField::<
+                            super::super::super::entity::global::Writes,
+                        >::some(v.to_owned_from_source(__buffa_src)?)
+                    }
+                    None => ::buffa::MessageField::none(),
+                },
                 __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
                 ..::core::default::Default::default()
             })
@@ -3809,21 +4749,37 @@ pub mod entity {
     }
     impl<'a> ::buffa::ViewEncode<'a> for GlobalView<'a> {
         #[allow(clippy::needless_borrow, clippy::let_and_return)]
-        fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
             let mut size = 0u32;
+            if self.writes.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.writes.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
             size += self.__buffa_unknown_fields.encoded_len() as u32;
             size
         }
         #[allow(clippy::needless_borrow)]
         fn write_to(
             &self,
-            _cache: &mut ::buffa::SizeCache,
+            __cache: &mut ::buffa::SizeCache,
             buf: &mut impl ::buffa::bytes::BufMut,
         ) {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
+            if self.writes.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    1u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.writes.write_to(__cache, buf);
+            }
             self.__buffa_unknown_fields.write_to(buf);
         }
     }
@@ -3845,6 +4801,11 @@ pub mod entity {
         ) -> ::core::result::Result<__S::Ok, __S::Error> {
             use ::serde::ser::SerializeMap as _;
             let mut __map = __s.serialize_map(::core::option::Option::None)?;
+            {
+                if let ::core::option::Option::Some(__v) = self.writes.as_option() {
+                    __map.serialize_entry("writes", __v)?;
+                }
+            }
             __map.end()
         }
     }
@@ -3937,6 +4898,30 @@ pub mod entity {
         pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
             self.0.into_bytes()
         }
+        /// Writes says the generated writes of this entity are for callers: every
+        /// one its `rpc` has, for a caller of any tenant.
+        ///
+        /// ```text
+        /// global: {writes: {}}
+        /// ```
+        ///
+        /// The wall narrows what a caller changes to the rows it may see, and a row
+        /// in no tenant is one everybody may see. So nothing payday knows says whose
+        /// it is to write, and this is the schema saying it is anybody's whom the
+        /// app's policy does not refuse.
+        ///
+        /// A message and not a bool, as `erase: {hard: {}}` is, so that a narrower
+        /// answer has somewhere to be written.
+        ///
+        /// Field 1: `writes`
+        #[must_use]
+        pub fn writes(
+            &self,
+        ) -> &::buffa::MessageFieldView<
+            super::super::super::__buffa::view::entity::global::WritesView<'_>,
+        > {
+            &self.0.reborrow().writes
+        }
     }
     impl ::core::convert::From<::buffa::OwnedView<GlobalView<'static>>>
     for GlobalOwnedView {
@@ -3966,6 +4951,246 @@ pub mod entity {
             __s: __S,
         ) -> ::core::result::Result<__S::Ok, __S::Error> {
             ::serde::Serialize::serialize(&self.0, __s)
+        }
+    }
+    pub mod global {
+        #[allow(unused_imports)]
+        use super::*;
+        #[derive(Clone, Debug, Default)]
+        pub struct WritesView<'a> {
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> ::buffa::MessageView<'a> for WritesView<'a> {
+            type Owned = super::super::super::super::entity::global::Writes;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let __limit = ::core::cell::Cell::new(
+                    ::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT,
+                );
+                <Self as ::buffa::MessageView>::decode_view_ctx(
+                    buf,
+                    ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+                )
+            }
+            fn decode_view_with_ctx(
+                buf: &'a [u8],
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+            }
+            fn merge_view_field(
+                &mut self,
+                tag: ::buffa::encoding::Tag,
+                cur: &'a [u8],
+                before_tag: &'a [u8],
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+                let _ = ctx;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur = cur;
+                match tag.field_number() {
+                    _ => {
+                        ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                        let span_len = before_tag.len() - cur.len();
+                        view.__buffa_unknown_fields
+                            .push_record(before_tag, span_len, ctx)?;
+                    }
+                }
+                ::core::result::Result::Ok(cur)
+            }
+            fn to_owned_message(
+                &self,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::global::Writes,
+                ::buffa::DecodeError,
+            > {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::global::Writes,
+                ::buffa::DecodeError,
+            > {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                ::core::result::Result::Ok(super::super::super::super::entity::global::Writes {
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()?
+                        .into(),
+                    ..::core::default::Default::default()
+                })
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for WritesView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for WritesView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for WritesView<'a> {
+            const PACKAGE: &'static str = "payday";
+            const NAME: &'static str = "Entity.Global.Writes";
+            const FULL_NAME: &'static str = "payday.Entity.Global.Writes";
+            const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Global.Writes";
+        }
+        ::buffa::impl_default_view_instance!(WritesView);
+        ::buffa::impl_view_reborrow!(WritesView);
+        /** Self-contained, `'static` owned view of a `Writes` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`WritesView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`WritesView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct WritesOwnedView(::buffa::OwnedView<WritesView<'static>>);
+        impl WritesOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    WritesOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    WritesOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::super::super::entity::global::Writes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    WritesOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`WritesView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &WritesView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error if re-materializing preserved unknown fields
+            /// fails (e.g. the unknown-field limit is exceeded).
+            pub fn to_owned_message(
+                &self,
+            ) -> ::core::result::Result<
+                super::super::super::super::entity::global::Writes,
+                ::buffa::DecodeError,
+            > {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<WritesView<'static>>>
+        for WritesOwnedView {
+            fn from(inner: ::buffa::OwnedView<WritesView<'static>>) -> Self {
+                WritesOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<WritesOwnedView>
+        for ::buffa::OwnedView<WritesView<'static>> {
+            fn from(wrapper: WritesOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<WritesView<'static>>>
+        for WritesOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<WritesView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView
+        for super::super::super::super::entity::global::Writes {
+            type View<'a> = WritesView<'a>;
+            type ViewHandle = WritesOwnedView;
+        }
+        impl ::serde::Serialize for WritesOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
         }
     }
     /// Erase says the row goes. See \[Entity.erase\].
@@ -4583,6 +5808,11 @@ pub mod entity {
         /// ask has a reason, and a reason belongs beside the code that acts on it
         /// rather than in a declaration that can only carry the number.
         ///
+        /// The filter field has the number of the entity's own field or edge, and
+        /// `ref` has the key's, so an entry added, removed or moved moves no other's
+        /// number. The key itself is refused, since `ref` names a row by it, and so
+        /// is a field numbered 1000 or above, where `range` begins.
+        ///
         /// Field 3: `by`
         pub by: ::buffa::RepeatedView<
             'a,
@@ -4594,13 +5824,16 @@ pub mod entity {
         /// Max is required. A page with no cap is an answer with no cap, and the
         /// request that finds that out is the one that reads the whole table.
         ///
+        /// Size is 50 when nothing is said, and one above Max is refused -- so a
+        /// Max under 50 needs a Size said beside it.
+        ///
         /// Field 4: `size`
         pub size: u32,
         /// Field 5: `max`
         pub max: u32,
         /// Filters is how many filters one request may carry. Each is a predicate
         /// in the same query, so this is what says how much of the database a
-        /// request may ask to read.
+        /// request may ask to read. 32 when nothing is said.
         ///
         /// Unlike the size it is **refused** rather than clamped: asking for more
         /// rows than there are is a caller being generous with themselves, and
@@ -4623,10 +5856,36 @@ pub mod entity {
         /// at once (the request's `reverse`), which the same index walks from the
         /// other end; that one needs declaring nowhere.
         ///
+        /// An order's value in the request's enum is made of its name, so an order
+        /// added, removed or moved moves no other's. One renamed is another order:
+        /// a client generated before is refused it, and never answered in one it
+        /// did not ask for.
+        ///
         /// Field 7: `orders`
         pub orders: ::buffa::RepeatedView<
             'a,
             super::super::super::__buffa::view::entity::NamedOrderView<'a>,
+        >,
+        /// Range names the fields a filter may bound: a time or an integer, each
+        /// asked as a half-open interval -- `<field>_from`, which the interval holds,
+        /// and `<field>_until`, which it does not -- so that intervals laid end to
+        /// end neither overlap nor leave a gap. Either side alone bounds that side,
+        /// and a row whose field is NULL is in no interval.
+        ///
+        /// Declared field by field, as `by` is, because a declaration is what says
+        /// the list answers the question. A string or bytes is refused: its order is
+        /// the database's collation, and an answer that differs between deployments
+        /// is not one a declaration can promise.
+        ///
+        /// The two filter fields are numbered from the entity field's own number
+        /// `n`, `1000 + 2n` and `1001 + 2n`, and a field of `by` is `n` itself, below
+        /// 1000: an entry added to, removed from or moved within either list moves
+        /// no other's number.
+        ///
+        /// Field 8: `range`
+        pub range: ::buffa::RepeatedView<
+            'a,
+            super::super::super::super::orm::__buffa::view::RefView<'a>,
         >,
         pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
     }
@@ -4740,6 +5999,21 @@ pub mod entity {
                             )?,
                         );
                 }
+                8u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let __sub_ctx = ctx.descend()?;
+                    let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                    view.range
+                        .push(
+                            <super::super::super::super::orm::__buffa::view::RefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                }
                 _ => {
                     ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                     let span_len = before_tag.len() - cur.len();
@@ -4791,6 +6065,11 @@ pub mod entity {
                     .iter()
                     .map(|v| v.to_owned_from_source(__buffa_src))
                     .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+                range: self
+                    .range
+                    .iter()
+                    .map(|v| v.to_owned_from_source(__buffa_src))
+                    .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
                 __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
                 ..::core::default::Default::default()
             })
@@ -4836,6 +6115,14 @@ pub mod entity {
                 size += 1u32 + ::buffa::types::uint32_encoded_len(self.filters) as u32;
             }
             for v in &self.orders {
+                let __slot = __cache.reserve();
+                let inner_size = v.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            for v in &self.range {
                 let __slot = __cache.reserve();
                 let inner_size = v.compute_size(__cache);
                 __cache.set(__slot, inner_size);
@@ -4895,6 +6182,14 @@ pub mod entity {
                 );
                 v.write_to(__cache, buf);
             }
+            for v in &self.range {
+                ::buffa::types::put_len_delimited_header(
+                    8u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                v.write_to(__cache, buf);
+            }
             self.__buffa_unknown_fields.write_to(buf);
         }
     }
@@ -4948,6 +6243,9 @@ pub mod entity {
             }
             if !self.orders.is_empty() {
                 __map.serialize_entry("orders", &*self.orders)?;
+            }
+            if !self.range.is_empty() {
+                __map.serialize_entry("range", &*self.range)?;
             }
             __map.end()
         }
@@ -5086,6 +6384,11 @@ pub mod entity {
         /// ask has a reason, and a reason belongs beside the code that acts on it
         /// rather than in a declaration that can only carry the number.
         ///
+        /// The filter field has the number of the entity's own field or edge, and
+        /// `ref` has the key's, so an entry added, removed or moved moves no other's
+        /// number. The key itself is refused, since `ref` names a row by it, and so
+        /// is a field numbered 1000 or above, where `range` begins.
+        ///
         /// Field 3: `by`
         #[must_use]
         pub fn by(
@@ -5102,6 +6405,9 @@ pub mod entity {
         /// Max is required. A page with no cap is an answer with no cap, and the
         /// request that finds that out is the one that reads the whole table.
         ///
+        /// Size is 50 when nothing is said, and one above Max is refused -- so a
+        /// Max under 50 needs a Size said beside it.
+        ///
         /// Field 4: `size`
         #[must_use]
         pub fn size(&self) -> u32 {
@@ -5114,7 +6420,7 @@ pub mod entity {
         }
         /// Filters is how many filters one request may carry. Each is a predicate
         /// in the same query, so this is what says how much of the database a
-        /// request may ask to read.
+        /// request may ask to read. 32 when nothing is said.
         ///
         /// Unlike the size it is **refused** rather than clamped: asking for more
         /// rows than there are is a caller being generous with themselves, and
@@ -5140,6 +6446,11 @@ pub mod entity {
         /// at once (the request's `reverse`), which the same index walks from the
         /// other end; that one needs declaring nowhere.
         ///
+        /// An order's value in the request's enum is made of its name, so an order
+        /// added, removed or moved moves no other's. One renamed is another order:
+        /// a client generated before is refused it, and never answered in one it
+        /// did not ask for.
+        ///
         /// Field 7: `orders`
         #[must_use]
         pub fn orders(
@@ -5149,6 +6460,32 @@ pub mod entity {
             super::super::super::__buffa::view::entity::NamedOrderView<'_>,
         > {
             &self.0.reborrow().orders
+        }
+        /// Range names the fields a filter may bound: a time or an integer, each
+        /// asked as a half-open interval -- `<field>_from`, which the interval holds,
+        /// and `<field>_until`, which it does not -- so that intervals laid end to
+        /// end neither overlap nor leave a gap. Either side alone bounds that side,
+        /// and a row whose field is NULL is in no interval.
+        ///
+        /// Declared field by field, as `by` is, because a declaration is what says
+        /// the list answers the question. A string or bytes is refused: its order is
+        /// the database's collation, and an answer that differs between deployments
+        /// is not one a declaration can promise.
+        ///
+        /// The two filter fields are numbered from the entity field's own number
+        /// `n`, `1000 + 2n` and `1001 + 2n`, and a field of `by` is `n` itself, below
+        /// 1000: an entry added to, removed from or moved within either list moves
+        /// no other's number.
+        ///
+        /// Field 8: `range`
+        #[must_use]
+        pub fn range(
+            &self,
+        ) -> &::buffa::RepeatedView<
+            '_,
+            super::super::super::super::orm::__buffa::view::RefView<'_>,
+        > {
+            &self.0.reborrow().range
         }
     }
     impl ::core::convert::From<::buffa::OwnedView<ListView<'static>>> for ListOwnedView {
@@ -5182,7 +6519,8 @@ pub mod entity {
     /// NamedOrder is an order of a list a request names.
     #[derive(Clone, Debug, Default)]
     pub struct NamedOrderView<'a> {
-        /// Name is what a request names it by: lower case, words joined by `_`.
+        /// Name is what a request names it by: lower case, words joined by `_`. It
+        /// is what the order is numbered by as well; see \[List.orders\].
         ///
         /// Field 1: `name`
         pub name: &'a str,
@@ -5443,7 +6781,8 @@ pub mod entity {
         pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
             self.0.into_bytes()
         }
-        /// Name is what a request names it by: lower case, words joined by `_`.
+        /// Name is what a request names it by: lower case, words joined by `_`. It
+        /// is what the order is numbered by as well; see \[List.orders\].
         ///
         /// Field 1: `name`
         #[must_use]

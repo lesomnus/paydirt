@@ -8,8 +8,11 @@ pub struct TokenIntrospectRequestView<'a> {
     /// A secret in a request body, which is what it has to be: the whole question
     /// is what this string means, and the store cannot answer it from a hash the
     /// caller computed -- the parameters would be the caller's, and a store cannot
-    /// vouch for those. It is the same trade `VouchService` makes for a password
-    /// and is why both are refused over cleartext.
+    /// vouch for those.
+    ///
+    /// So whoever can read this connection can be every caller asked about on it.
+    /// Nothing in payday refuses to carry it in the clear: serve and dial the
+    /// store that answers this over TLS.
     ///
     /// Field 1: `token`
     pub token: &'a str,
@@ -231,8 +234,11 @@ impl TokenIntrospectRequestOwnedView {
     /// A secret in a request body, which is what it has to be: the whole question
     /// is what this string means, and the store cannot answer it from a hash the
     /// caller computed -- the parameters would be the caller's, and a store cannot
-    /// vouch for those. It is the same trade `VouchService` makes for a password
-    /// and is why both are refused over cleartext.
+    /// vouch for those.
+    ///
+    /// So whoever can read this connection can be every caller asked about on it.
+    /// Nothing in payday refuses to carry it in the clear: serve and dial the
+    /// store that answers this over TLS.
     ///
     /// Field 1: `token`
     #[must_use]
@@ -357,6 +363,23 @@ pub struct TokenIntrospectResponseView<'a> {
     ///
     /// Field 8: `scope`
     pub scope: &'a str,
+    /// Which credential this is: the identifier of the row the store keeps the
+    /// token as -- the key, the delegation -- so that the calling app can name it
+    /// back to the store, to end it, say. Empty is a store that does not say.
+    ///
+    /// **Opaque here.** payday reads nothing of it and compares it with nothing:
+    /// it reaches the app's handlers on the frame (`frame.Frame.CredentialId`) as
+    /// it came. What it is, and what a call naming it is answered, is the store's.
+    ///
+    /// **Not a secret.** It names a row and opens nothing: presenting it is not
+    /// presenting the token. So a store answers an identifier of its own here,
+    /// and never the token or anything a token could be made from.
+    ///
+    /// It is the token's and not the actor's, as `scope` is: two keys of one
+    /// person answer two.
+    ///
+    /// Field 9: `credential_id`
+    pub credential_id: &'a [u8],
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for TokenIntrospectResponseView<'a> {
@@ -484,6 +507,13 @@ impl<'a> ::buffa::MessageView<'a> for TokenIntrospectResponseView<'a> {
                 )?;
                 view.scope = ::buffa::types::borrow_str(&mut cur)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.credential_id = ::buffa::types::borrow_bytes(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -541,6 +571,7 @@ impl<'a> ::buffa::MessageView<'a> for TokenIntrospectResponseView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             scope: self.scope.to_string(),
+            credential_id: (self.credential_id).to_vec(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -591,6 +622,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TokenIntrospectResponseView<'a> {
         if !self.scope.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.scope) as u32;
         }
+        if !self.credential_id.is_empty() {
+            size += 1u32 + ::buffa::types::bytes_encoded_len(&self.credential_id) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -628,6 +662,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TokenIntrospectResponseView<'a> {
         }
         if !self.scope.is_empty() {
             ::buffa::types::put_string_field(8u32, &self.scope, buf);
+        }
+        if !self.credential_id.is_empty() {
+            ::buffa::types::put_bytes_field(9u32, &self.credential_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -686,6 +723,13 @@ impl<'__a> ::serde::Serialize for TokenIntrospectResponseView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.scope) {
             __map.serialize_entry("scope", self.scope)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_bytes(self.credential_id) {
+            __map
+                .serialize_entry(
+                    "credentialId",
+                    &::buffa::json_helpers::BytesJson(self.credential_id),
+                )?;
         }
         __map.end()
     }
@@ -891,6 +935,26 @@ impl TokenIntrospectResponseOwnedView {
     #[must_use]
     pub fn scope(&self) -> &'_ str {
         self.0.reborrow().scope
+    }
+    /// Which credential this is: the identifier of the row the store keeps the
+    /// token as -- the key, the delegation -- so that the calling app can name it
+    /// back to the store, to end it, say. Empty is a store that does not say.
+    ///
+    /// **Opaque here.** payday reads nothing of it and compares it with nothing:
+    /// it reaches the app's handlers on the frame (`frame.Frame.CredentialId`) as
+    /// it came. What it is, and what a call naming it is answered, is the store's.
+    ///
+    /// **Not a secret.** It names a row and opens nothing: presenting it is not
+    /// presenting the token. So a store answers an identifier of its own here,
+    /// and never the token or anything a token could be made from.
+    ///
+    /// It is the token's and not the actor's, as `scope` is: two keys of one
+    /// person answer two.
+    ///
+    /// Field 9: `credential_id`
+    #[must_use]
+    pub fn credential_id(&self) -> &'_ [u8] {
+        self.0.reborrow().credential_id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TokenIntrospectResponseView<'static>>>

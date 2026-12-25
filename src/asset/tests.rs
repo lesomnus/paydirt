@@ -185,13 +185,13 @@ impl flob::Store for BrokenStore {
 #[test]
 fn test_new() {
     let s = new_store(Arc::new(MemStores::new()), Options::default());
-    assert_eq!(s.path(), "/assets/");
+    assert_eq!(s.path(), "/files/");
     assert_eq!(s.upload_limit(), 64 << 20);
     assert_eq!(s.embedded_limit(), 64 << 10);
     assert_eq!(s.redirect_ttl(), Duration::from_secs(300));
     assert_eq!(s.upload_ttl(), Duration::from_secs(300));
     // A path that is not one directory of the root's.
-    for p in ["assets/", "/assets", "assets"] {
+    for p in ["files/", "/files", "files"] {
         let o = Options {
             path: Some(p.into()),
             ..Default::default()
@@ -530,7 +530,7 @@ async fn test_claim() {
         let a = s.claim(&tenant, Some(&given)).await.unwrap().unwrap();
         assert_eq!(
             a.reference().unwrap().url,
-            format!("/assets/{}/{d}", crate::format_id(&tenant).unwrap())
+            format!("/files/{}/{d}", crate::format_id(&tenant).unwrap())
         );
         assert_eq!(a.reference().unwrap().size, b.len() as i64);
         assert_eq!(a.name, "x.bin");
@@ -869,10 +869,10 @@ fn a_ref_is_read_of_the_tenant_its_url_names() {
 
     for v in [
         json!({"ref":{"digest":d}}),
-        json!({"ref":{"digest":d,"url":format!("/assets/{id}/{}", digest_of(b"another"))}}),
-        json!({"ref":{"digest":d,"url":format!("/assets/not-a-tenant/{d}")}}),
-        json!({"ref":{"digest":d,"url":format!("/assets/{}/{d}", id.to_uppercase())}}),
-        json!({"ref":{"digest":d,"url":format!("/assets/{}/{d}", crate::format_id(&[0; 16]).unwrap())}}),
+        json!({"ref":{"digest":d,"url":format!("/files/{id}/{}", digest_of(b"another"))}}),
+        json!({"ref":{"digest":d,"url":format!("/files/not-a-tenant/{d}")}}),
+        json!({"ref":{"digest":d,"url":format!("/files/{}/{d}", id.to_uppercase())}}),
+        json!({"ref":{"digest":d,"url":format!("/files/{}/{d}", crate::format_id(&[0; 16]).unwrap())}}),
     ] {
         let (h, why) = of(v.clone()).unwrap_err();
         assert_eq!(

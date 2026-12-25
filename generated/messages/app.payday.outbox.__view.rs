@@ -84,13 +84,19 @@ pub struct OutboxView<'a> {
     pub date_created: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
     >,
-    /// Packed WatchEvent, absent on legacy key-only entries. Contains public data.
+    /// A row is one of two kinds, by which recorder the app installed. The
+    /// resource recorder (`pd.ResourceRecorder`) writes the change here as a
+    /// packed `payday.WatchEvent`, whose data is public: what a caller may be sent
+    /// is in the row. The outbox recorder (`pd.OutboxRecorder`) leaves it NULL:
+    /// the row says which row changed, and a subscriber reads it to see how.
     ///
     /// Field 16: `event`
     pub event: &'a [u8],
-    /// Internal routing metadata captured with the write. Absent routes on old
-    /// rows mean unknown scope and must use broad delivery. Signal carries only
-    /// invalidation metadata, never request credentials or mutation patches.
+    /// Internal routing metadata captured with the write, on both kinds. No
+    /// routes -- NULL, or JSON's `null` -- is a write whose scope is not known,
+    /// and is delivered to every subscription; an empty list is one that has none.
+    /// Signal carries only invalidation metadata, never request credentials or
+    /// mutation patches.
     ///
     /// Field 17: `routes`
     pub routes: &'a [u8],
@@ -578,16 +584,22 @@ impl OutboxOwnedView {
     > {
         &self.0.reborrow().date_created
     }
-    /// Packed WatchEvent, absent on legacy key-only entries. Contains public data.
+    /// A row is one of two kinds, by which recorder the app installed. The
+    /// resource recorder (`pd.ResourceRecorder`) writes the change here as a
+    /// packed `payday.WatchEvent`, whose data is public: what a caller may be sent
+    /// is in the row. The outbox recorder (`pd.OutboxRecorder`) leaves it NULL:
+    /// the row says which row changed, and a subscriber reads it to see how.
     ///
     /// Field 16: `event`
     #[must_use]
     pub fn event(&self) -> &'_ [u8] {
         self.0.reborrow().event
     }
-    /// Internal routing metadata captured with the write. Absent routes on old
-    /// rows mean unknown scope and must use broad delivery. Signal carries only
-    /// invalidation metadata, never request credentials or mutation patches.
+    /// Internal routing metadata captured with the write, on both kinds. No
+    /// routes -- NULL, or JSON's `null` -- is a write whose scope is not known,
+    /// and is delivered to every subscription; an empty list is one that has none.
+    /// Signal carries only invalidation metadata, never request credentials or
+    /// mutation patches.
     ///
     /// Field 17: `routes`
     #[must_use]

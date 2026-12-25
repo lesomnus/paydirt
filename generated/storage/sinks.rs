@@ -319,6 +319,9 @@ for crate::storage::intercept::Layer {}
 impl<
     N: crate::services::r#app::RowSealService,
 > crate::services::r#app::RowSealServiceLayer<N> for crate::storage::intercept::Layer {}
+impl<
+    N: crate::services::r#app::StoreMarkService,
+> crate::services::r#app::StoreMarkServiceLayer<N> for crate::storage::intercept::Layer {}
 impl<N: crate::services::r#app::CellService> crate::services::r#app::CellServiceLayer<N>
 for crate::storage::intercept::Layer {
     fn add<'a>(

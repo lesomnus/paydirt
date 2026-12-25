@@ -300,10 +300,10 @@ async fn a_page_may_send_every_method_paydays_handlers_take() {
     let s = served().await;
     let tenant = paydirt::format_id(&TENANT).unwrap();
     let handlers = [
-        ("the file handler's upload", format!("/assets/{tenant}")),
+        ("the file handler's upload", format!("/files/{tenant}")),
         (
             "the file handler's download",
-            format!("/assets/{tenant}/sha256:{}", "0".repeat(64)),
+            format!("/files/{tenant}/sha256:{}", "0".repeat(64)),
         ),
     ];
     // Every method a page's `fetch` can send but `OPTIONS`, which the listener

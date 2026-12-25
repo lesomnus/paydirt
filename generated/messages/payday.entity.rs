@@ -49,6 +49,9 @@ pub enum Own {
     /// keeps an engine's index to take, copied only into an app that declares
     /// `payday.Search`, at the domain it chose. See the `search` package.
     OWN_SEARCH_STALE = 14i32,
+    /// What the database says of itself: whose it is, and which payday last
+    /// migrated it (payday#533). One row, written and read by the `valid` package.
+    OWN_STORE_MARK = 15i32,
 }
 impl Own {
     ///Idiomatic alias for [`Self::OWN_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -96,6 +99,9 @@ impl Own {
     ///Idiomatic alias for [`Self::OWN_SEARCH_STALE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const SearchStale: Self = Self::OWN_SEARCH_STALE;
+    ///Idiomatic alias for [`Self::OWN_STORE_MARK`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const StoreMark: Self = Self::OWN_STORE_MARK;
 }
 impl ::core::default::Default for Own {
     fn default() -> Self {
@@ -204,6 +210,7 @@ impl ::buffa::Enumeration for Own {
             12i32 => ::core::option::Option::Some(Self::OWN_NOTIFICATION_RECEIPT),
             13i32 => ::core::option::Option::Some(Self::OWN_ENTITLEMENT),
             14i32 => ::core::option::Option::Some(Self::OWN_SEARCH_STALE),
+            15i32 => ::core::option::Option::Some(Self::OWN_STORE_MARK),
             _ => ::core::option::Option::None,
         }
     }
@@ -227,6 +234,7 @@ impl ::buffa::Enumeration for Own {
             Self::OWN_NOTIFICATION_RECEIPT => "OWN_NOTIFICATION_RECEIPT",
             Self::OWN_ENTITLEMENT => "OWN_ENTITLEMENT",
             Self::OWN_SEARCH_STALE => "OWN_SEARCH_STALE",
+            Self::OWN_STORE_MARK => "OWN_STORE_MARK",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -248,6 +256,7 @@ impl ::buffa::Enumeration for Own {
             }
             "OWN_ENTITLEMENT" => ::core::option::Option::Some(Self::OWN_ENTITLEMENT),
             "OWN_SEARCH_STALE" => ::core::option::Option::Some(Self::OWN_SEARCH_STALE),
+            "OWN_STORE_MARK" => ::core::option::Option::Some(Self::OWN_STORE_MARK),
             _ => ::core::option::Option::None,
         }
     }
@@ -268,6 +277,7 @@ impl ::buffa::Enumeration for Own {
             Self::OWN_NOTIFICATION_RECEIPT,
             Self::OWN_ENTITLEMENT,
             Self::OWN_SEARCH_STALE,
+            Self::OWN_STORE_MARK,
         ]
     }
 }
@@ -293,8 +303,11 @@ pub struct Entity {
     /// carrying the domain at all -- so reusing a number makes an old identifier
     /// start lying about what it was.
     ///
-    /// 1..255. Zero is what an identifier nothing registered reads as, so nothing
-    /// may hold it.
+    /// An app's own entities are 7..247. 1..6 and 248..255 are payday's, for the
+    /// tables every app has and the ones it has yet to add, and `pd gen` refuses
+    /// one of the app's there -- but for 5 or 6 where the app gives the entity
+    /// payday has at it another number (`payday.Domains`). Zero is what an
+    /// identifier nothing registered reads as, so nothing may hold it.
     ///
     /// Field 1: `domain`
     #[serde(
@@ -488,6 +501,33 @@ pub struct Entity {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub search: ::buffa::MessageField<entity::Search>,
+    /// Closed says which generated writes of this entity are not for callers:
+    /// what writes the row is an operation of the app's own.
+    ///
+    /// ```text
+    /// closed: {
+    ///  add: {why: "a release makes one"}
+    ///  erase: {why: "a revision is superseded, and never erased"}
+    /// }
+    /// ```
+    ///
+    /// A verb named here is refused with Unimplemented, whoever asks, by the layer
+    /// `pd.ClosedBuild` stacks, and the app's command line has no command for it.
+    /// One not named is as it was.
+    ///
+    /// It is not the same as leaving the verb out of the entity's `rpc`: the
+    /// generated method is there, and the app's operation writes through it, on
+    /// the servers beneath that layer.
+    ///
+    /// `global: {}` closes every write of an entity in no tenant already, at the
+    /// gate; `global: {writes: {}}` opens them all, and this closes one of them.
+    ///
+    /// Field 14: `closed`
+    #[serde(
+        rename = "closed",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub closed: ::buffa::MessageField<entity::Closed>,
     #[serde(flatten)]
     pub tenancy: ::core::option::Option<__buffa::oneof::entity::Tenancy>,
     #[serde(skip)]
@@ -507,6 +547,7 @@ impl ::core::fmt::Debug for Entity {
             .field("formerly", &self.formerly)
             .field("columns", &self.columns)
             .field("search", &self.search)
+            .field("closed", &self.closed)
             .field("tenancy", &self.tenancy)
             .finish()
     }
@@ -632,6 +673,14 @@ impl ::buffa::Message for Entity {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.closed.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.closed.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -709,6 +758,10 @@ impl ::buffa::Message for Entity {
         if self.search.is_set() {
             ::buffa::types::put_len_delimited_header(13u32, __cache.consume_next(), buf);
             self.search.write_to(__cache, buf);
+        }
+        if self.closed.is_set() {
+            ::buffa::types::put_len_delimited_header(14u32, __cache.consume_next(), buf);
+            self.closed.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -877,6 +930,17 @@ impl ::buffa::Message for Entity {
                     ctx,
                 )?;
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.closed.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -896,6 +960,7 @@ impl ::buffa::Message for Entity {
         self.formerly.clear();
         self.columns.clear();
         self.search = ::buffa::MessageField::none();
+        self.closed = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -948,6 +1013,9 @@ impl<'de> serde::Deserialize<'de> for Entity {
                 > = None;
                 let mut __f_search: ::core::option::Option<
                     ::buffa::MessageField<entity::Search>,
+                > = None;
+                let mut __f_closed: ::core::option::Option<
+                    ::buffa::MessageField<entity::Closed>,
                 > = None;
                 let mut __oneof_tenancy: ::core::option::Option<
                     __buffa::oneof::entity::Tenancy,
@@ -1066,6 +1134,11 @@ impl<'de> serde::Deserialize<'de> for Entity {
                                 map.next_value::<::buffa::MessageField<entity::Search>>()?,
                             );
                         }
+                        "closed" => {
+                            __f_closed = Some(
+                                map.next_value::<::buffa::MessageField<entity::Closed>>()?,
+                            );
+                        }
                         "tenant" => {
                             let v: ::core::option::Option<entity::Tenant> = map
                                 .next_value_seed(
@@ -1173,6 +1246,9 @@ impl<'de> serde::Deserialize<'de> for Entity {
                 }
                 if let ::core::option::Option::Some(v) = __f_search {
                     __r.search = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_closed {
+                    __r.closed = v;
                 }
                 __r.tenancy = __oneof_tenancy;
                 Ok(__r)
@@ -2128,6 +2204,390 @@ pub mod entity {
         #[doc(inline)]
         pub use super::super::__buffa::view::oneof::entity::trail::How as HowView;
     }
+    /// Closed has a field for each generated write, named as the entity's `rpc`
+    /// names it. See \[Entity.closed\].
+    #[derive(Clone, PartialEq, Default)]
+    #[derive(::serde::Serialize, ::serde::Deserialize)]
+    #[serde(default)]
+    pub struct Closed {
+        /// Add is `AddMany` as well, where the entity has one, as it is in `rpc`:
+        /// an entity whose rows no caller adds is not one whose rows a caller adds
+        /// several at a time.
+        ///
+        /// Field 1: `add`
+        #[serde(
+            rename = "add",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub add: ::buffa::MessageField<super::entity::closed::Verb>,
+        /// Field 2: `patch`
+        #[serde(
+            rename = "patch",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub patch: ::buffa::MessageField<super::entity::closed::Verb>,
+        /// Field 3: `apply`
+        #[serde(
+            rename = "apply",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub apply: ::buffa::MessageField<super::entity::closed::Verb>,
+        /// Field 4: `erase`
+        #[serde(
+            rename = "erase",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub erase: ::buffa::MessageField<super::entity::closed::Verb>,
+        #[serde(skip)]
+        #[doc(hidden)]
+        pub __buffa_unknown_fields: ::buffa::UnknownFields,
+    }
+    impl ::core::fmt::Debug for Closed {
+        fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+            f.debug_struct("Closed")
+                .field("add", &self.add)
+                .field("patch", &self.patch)
+                .field("apply", &self.apply)
+                .field("erase", &self.erase)
+                .finish()
+        }
+    }
+    impl Closed {
+        /// Protobuf type URL for this message, for use with `Any::pack` and
+        /// `Any::unpack_if`.
+        ///
+        /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+        pub const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed";
+    }
+    ::buffa::impl_default_instance!(Closed);
+    impl ::buffa::MessageName for Closed {
+        const PACKAGE: &'static str = "payday";
+        const NAME: &'static str = "Entity.Closed";
+        const FULL_NAME: &'static str = "payday.Entity.Closed";
+        const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed";
+    }
+    impl ::buffa::Message for Closed {
+        /// Returns the total encoded size in bytes.
+        ///
+        /// The result is a `u32`; the protobuf specification requires all
+        /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+        /// compliant message will never overflow this type.
+        #[allow(clippy::let_and_return)]
+        fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            let mut size = 0u32;
+            if self.add.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.add.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.patch.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.patch.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.apply.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.apply.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            if self.erase.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.erase.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
+            size += self.__buffa_unknown_fields.encoded_len() as u32;
+            size
+        }
+        fn write_to(
+            &self,
+            __cache: &mut ::buffa::SizeCache,
+            buf: &mut impl ::buffa::bytes::BufMut,
+        ) {
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            if self.add.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    1u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.add.write_to(__cache, buf);
+            }
+            if self.patch.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    2u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.patch.write_to(__cache, buf);
+            }
+            if self.apply.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    3u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.apply.write_to(__cache, buf);
+            }
+            if self.erase.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    4u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.erase.write_to(__cache, buf);
+            }
+            self.__buffa_unknown_fields.write_to(buf);
+        }
+        fn merge_field(
+            &mut self,
+            tag: ::buffa::encoding::Tag,
+            buf: &mut impl ::buffa::bytes::Buf,
+            ctx: ::buffa::DecodeContext<'_>,
+        ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+            #[allow(unused_imports)]
+            use ::buffa::bytes::Buf as _;
+            #[allow(unused_imports)]
+            use ::buffa::Enumeration as _;
+            match tag.field_number() {
+                1u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.add.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
+                2u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.patch.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
+                3u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.apply.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
+                4u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.erase.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
+                _ => {
+                    self.__buffa_unknown_fields
+                        .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+                }
+            }
+            ::core::result::Result::Ok(())
+        }
+        fn clear(&mut self) {
+            self.add = ::buffa::MessageField::none();
+            self.patch = ::buffa::MessageField::none();
+            self.apply = ::buffa::MessageField::none();
+            self.erase = ::buffa::MessageField::none();
+            self.__buffa_unknown_fields.clear();
+        }
+    }
+    impl ::buffa::ExtensionSet for Closed {
+        const PROTO_FQN: &'static str = "payday.Entity.Closed";
+        fn unknown_fields(&self) -> &::buffa::UnknownFields {
+            &self.__buffa_unknown_fields
+        }
+        fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+            &mut self.__buffa_unknown_fields
+        }
+    }
+    impl ::buffa::json_helpers::ProtoElemJson for Closed {
+        fn serialize_proto_json<S: ::serde::Serializer>(
+            v: &Self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            ::serde::Serialize::serialize(v, s)
+        }
+        fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            <Self as ::serde::Deserialize>::deserialize(d)
+        }
+    }
+    #[doc(hidden)]
+    pub const __CLOSED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+        type_url: "type.googleapis.com/payday.Entity.Closed",
+        to_json: ::buffa::type_registry::any_to_json::<Closed>,
+        from_json: ::buffa::type_registry::any_from_json::<Closed>,
+        is_wkt: false,
+    };
+    pub mod closed {
+        #[allow(unused_imports)]
+        use super::*;
+        #[derive(Clone, PartialEq, Default)]
+        #[derive(::serde::Serialize, ::serde::Deserialize)]
+        #[serde(default)]
+        pub struct Verb {
+            /// Why says what writes the row instead, or that nothing does. The
+            /// refusal ends with it, so it is for whoever made the call. It may be
+            /// left out.
+            ///
+            /// Field 1: `why`
+            #[serde(
+                rename = "why",
+                with = "::buffa::json_helpers::proto_string",
+                skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+            )]
+            pub why: ::buffa::alloc::string::String,
+            #[serde(skip)]
+            #[doc(hidden)]
+            pub __buffa_unknown_fields: ::buffa::UnknownFields,
+        }
+        impl ::core::fmt::Debug for Verb {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct("Verb").field("why", &self.why).finish()
+            }
+        }
+        impl Verb {
+            /// Protobuf type URL for this message, for use with `Any::pack` and
+            /// `Any::unpack_if`.
+            ///
+            /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+            pub const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed.Verb";
+        }
+        ::buffa::impl_default_instance!(Verb);
+        impl ::buffa::MessageName for Verb {
+            const PACKAGE: &'static str = "payday";
+            const NAME: &'static str = "Entity.Closed.Verb";
+            const FULL_NAME: &'static str = "payday.Entity.Closed.Verb";
+            const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Closed.Verb";
+        }
+        impl ::buffa::Message for Verb {
+            /// Returns the total encoded size in bytes.
+            ///
+            /// The result is a `u32`; the protobuf specification requires all
+            /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+            /// compliant message will never overflow this type.
+            #[allow(clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.why.is_empty() {
+                    size += 1u32 + ::buffa::types::string_encoded_len(&self.why) as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.why.is_empty() {
+                    ::buffa::types::put_string_field(1u32, &self.why, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+            fn merge_field(
+                &mut self,
+                tag: ::buffa::encoding::Tag,
+                buf: &mut impl ::buffa::bytes::Buf,
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                #[allow(unused_imports)]
+                use ::buffa::bytes::Buf as _;
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                match tag.field_number() {
+                    1u32 => {
+                        ::buffa::encoding::check_wire_type(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )?;
+                        ::buffa::types::merge_string(&mut self.why, buf)?;
+                    }
+                    _ => {
+                        self.__buffa_unknown_fields
+                            .push(
+                                ::buffa::encoding::decode_unknown_field(tag, buf, ctx)?,
+                            );
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+            fn clear(&mut self) {
+                self.why.clear();
+                self.__buffa_unknown_fields.clear();
+            }
+        }
+        impl ::buffa::ExtensionSet for Verb {
+            const PROTO_FQN: &'static str = "payday.Entity.Closed.Verb";
+            fn unknown_fields(&self) -> &::buffa::UnknownFields {
+                &self.__buffa_unknown_fields
+            }
+            fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+                &mut self.__buffa_unknown_fields
+            }
+        }
+        impl ::buffa::json_helpers::ProtoElemJson for Verb {
+            fn serialize_proto_json<S: ::serde::Serializer>(
+                v: &Self,
+                s: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                ::serde::Serialize::serialize(v, s)
+            }
+            fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+                d: D,
+            ) -> ::core::result::Result<Self, D::Error> {
+                <Self as ::serde::Deserialize>::deserialize(d)
+            }
+        }
+        #[doc(hidden)]
+        pub const __VERB_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+            type_url: "type.googleapis.com/payday.Entity.Closed.Verb",
+            to_json: ::buffa::type_registry::any_to_json::<Verb>,
+            from_json: ::buffa::type_registry::any_from_json::<Verb>,
+            is_wkt: false,
+        };
+        #[doc(inline)]
+        pub use super::super::__buffa::view::entity::closed::VerbView;
+        #[doc(inline)]
+        pub use super::super::__buffa::view::entity::closed::VerbOwnedView;
+    }
     /// Search is the fields a search matches. See \[Entity.search\].
     #[derive(Clone, PartialEq, Default)]
     #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -2615,17 +3075,44 @@ pub mod entity {
     /// It is written out rather than left unsaid so that it is a decision somebody
     /// made, and so that a reader of the schema can tell "this is shared" from
     /// "somebody forgot".
+    ///
+    /// Its rows are read by callers of every tenant and written by none: the gate
+    /// refuses each generated write of it with PermissionDenied, whoever asks and
+    /// whatever the app's policy says, until \[Global.writes\] opens them. What the
+    /// app writes itself -- through a server the gate is not in front of, or
+    /// beneath the gate in a layer -- is not a caller's write and is not refused.
     #[derive(Clone, PartialEq, Default)]
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
     pub struct Global {
+        /// Writes says the generated writes of this entity are for callers: every
+        /// one its `rpc` has, for a caller of any tenant.
+        ///
+        /// ```text
+        /// global: {writes: {}}
+        /// ```
+        ///
+        /// The wall narrows what a caller changes to the rows it may see, and a row
+        /// in no tenant is one everybody may see. So nothing payday knows says whose
+        /// it is to write, and this is the schema saying it is anybody's whom the
+        /// app's policy does not refuse.
+        ///
+        /// A message and not a bool, as `erase: {hard: {}}` is, so that a narrower
+        /// answer has somewhere to be written.
+        ///
+        /// Field 1: `writes`
+        #[serde(
+            rename = "writes",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub writes: ::buffa::MessageField<super::entity::global::Writes>,
         #[serde(skip)]
         #[doc(hidden)]
         pub __buffa_unknown_fields: ::buffa::UnknownFields,
     }
     impl ::core::fmt::Debug for Global {
         fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-            f.debug_struct("Global").finish()
+            f.debug_struct("Global").field("writes", &self.writes).finish()
         }
     }
     impl Global {
@@ -2649,20 +3136,36 @@ pub mod entity {
         /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
         /// compliant message will never overflow this type.
         #[allow(clippy::let_and_return)]
-        fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
             let mut size = 0u32;
+            if self.writes.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.writes.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
             size += self.__buffa_unknown_fields.encoded_len() as u32;
             size
         }
         fn write_to(
             &self,
-            _cache: &mut ::buffa::SizeCache,
+            __cache: &mut ::buffa::SizeCache,
             buf: &mut impl ::buffa::bytes::BufMut,
         ) {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
+            if self.writes.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    1u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                self.writes.write_to(__cache, buf);
+            }
             self.__buffa_unknown_fields.write_to(buf);
         }
         fn merge_field(
@@ -2676,6 +3179,17 @@ pub mod entity {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
             match tag.field_number() {
+                1u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.writes.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
                 _ => {
                     self.__buffa_unknown_fields
                         .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2684,6 +3198,7 @@ pub mod entity {
             ::core::result::Result::Ok(())
         }
         fn clear(&mut self) {
+            self.writes = ::buffa::MessageField::none();
             self.__buffa_unknown_fields.clear();
         }
     }
@@ -2716,6 +3231,117 @@ pub mod entity {
         from_json: ::buffa::type_registry::any_from_json::<Global>,
         is_wkt: false,
     };
+    pub mod global {
+        #[allow(unused_imports)]
+        use super::*;
+        #[derive(Clone, PartialEq, Default)]
+        #[derive(::serde::Serialize, ::serde::Deserialize)]
+        #[serde(default)]
+        pub struct Writes {
+            #[serde(skip)]
+            #[doc(hidden)]
+            pub __buffa_unknown_fields: ::buffa::UnknownFields,
+        }
+        impl ::core::fmt::Debug for Writes {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct("Writes").finish()
+            }
+        }
+        impl Writes {
+            /// Protobuf type URL for this message, for use with `Any::pack` and
+            /// `Any::unpack_if`.
+            ///
+            /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+            pub const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Global.Writes";
+        }
+        ::buffa::impl_default_instance!(Writes);
+        impl ::buffa::MessageName for Writes {
+            const PACKAGE: &'static str = "payday";
+            const NAME: &'static str = "Entity.Global.Writes";
+            const FULL_NAME: &'static str = "payday.Entity.Global.Writes";
+            const TYPE_URL: &'static str = "type.googleapis.com/payday.Entity.Global.Writes";
+        }
+        impl ::buffa::Message for Writes {
+            /// Returns the total encoded size in bytes.
+            ///
+            /// The result is a `u32`; the protobuf specification requires all
+            /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+            /// compliant message will never overflow this type.
+            #[allow(clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+            fn merge_field(
+                &mut self,
+                tag: ::buffa::encoding::Tag,
+                buf: &mut impl ::buffa::bytes::Buf,
+                ctx: ::buffa::DecodeContext<'_>,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                #[allow(unused_imports)]
+                use ::buffa::bytes::Buf as _;
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                match tag.field_number() {
+                    _ => {
+                        self.__buffa_unknown_fields
+                            .push(
+                                ::buffa::encoding::decode_unknown_field(tag, buf, ctx)?,
+                            );
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+            fn clear(&mut self) {
+                self.__buffa_unknown_fields.clear();
+            }
+        }
+        impl ::buffa::ExtensionSet for Writes {
+            const PROTO_FQN: &'static str = "payday.Entity.Global.Writes";
+            fn unknown_fields(&self) -> &::buffa::UnknownFields {
+                &self.__buffa_unknown_fields
+            }
+            fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+                &mut self.__buffa_unknown_fields
+            }
+        }
+        impl ::buffa::json_helpers::ProtoElemJson for Writes {
+            fn serialize_proto_json<S: ::serde::Serializer>(
+                v: &Self,
+                s: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                ::serde::Serialize::serialize(v, s)
+            }
+            fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+                d: D,
+            ) -> ::core::result::Result<Self, D::Error> {
+                <Self as ::serde::Deserialize>::deserialize(d)
+            }
+        }
+        #[doc(hidden)]
+        pub const __WRITES_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+            type_url: "type.googleapis.com/payday.Entity.Global.Writes",
+            to_json: ::buffa::type_registry::any_to_json::<Writes>,
+            from_json: ::buffa::type_registry::any_from_json::<Writes>,
+            is_wkt: false,
+        };
+        #[doc(inline)]
+        pub use super::super::__buffa::view::entity::global::WritesView;
+        #[doc(inline)]
+        pub use super::super::__buffa::view::entity::global::WritesOwnedView;
+    }
     /// Erase says the row goes. See \[Entity.erase\].
     #[derive(Clone, PartialEq, Default)]
     #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -3032,6 +3658,11 @@ pub mod entity {
         /// ask has a reason, and a reason belongs beside the code that acts on it
         /// rather than in a declaration that can only carry the number.
         ///
+        /// The filter field has the number of the entity's own field or edge, and
+        /// `ref` has the key's, so an entry added, removed or moved moves no other's
+        /// number. The key itself is refused, since `ref` names a row by it, and so
+        /// is a field numbered 1000 or above, where `range` begins.
+        ///
         /// Field 3: `by`
         #[serde(
             rename = "by",
@@ -3044,6 +3675,9 @@ pub mod entity {
         ///
         /// Max is required. A page with no cap is an answer with no cap, and the
         /// request that finds that out is the one that reads the whole table.
+        ///
+        /// Size is 50 when nothing is said, and one above Max is refused -- so a
+        /// Max under 50 needs a Size said beside it.
         ///
         /// Field 4: `size`
         #[serde(
@@ -3061,7 +3695,7 @@ pub mod entity {
         pub max: u32,
         /// Filters is how many filters one request may carry. Each is a predicate
         /// in the same query, so this is what says how much of the database a
-        /// request may ask to read.
+        /// request may ask to read. 32 when nothing is said.
         ///
         /// Unlike the size it is **refused** rather than clamped: asking for more
         /// rows than there are is a caller being generous with themselves, and
@@ -3089,6 +3723,11 @@ pub mod entity {
         /// at once (the request's `reverse`), which the same index walks from the
         /// other end; that one needs declaring nowhere.
         ///
+        /// An order's value in the request's enum is made of its name, so an order
+        /// added, removed or moved moves no other's. One renamed is another order:
+        /// a client generated before is refused it, and never answered in one it
+        /// did not ask for.
+        ///
         /// Field 7: `orders`
         #[serde(
             rename = "orders",
@@ -3096,6 +3735,29 @@ pub mod entity {
             deserialize_with = "::buffa::json_helpers::null_as_default"
         )]
         pub orders: ::buffa::alloc::vec::Vec<super::entity::NamedOrder>,
+        /// Range names the fields a filter may bound: a time or an integer, each
+        /// asked as a half-open interval -- `<field>_from`, which the interval holds,
+        /// and `<field>_until`, which it does not -- so that intervals laid end to
+        /// end neither overlap nor leave a gap. Either side alone bounds that side,
+        /// and a row whose field is NULL is in no interval.
+        ///
+        /// Declared field by field, as `by` is, because a declaration is what says
+        /// the list answers the question. A string or bytes is refused: its order is
+        /// the database's collation, and an answer that differs between deployments
+        /// is not one a declaration can promise.
+        ///
+        /// The two filter fields are numbered from the entity field's own number
+        /// `n`, `1000 + 2n` and `1001 + 2n`, and a field of `by` is `n` itself, below
+        /// 1000: an entry added to, removed from or moved within either list moves
+        /// no other's number.
+        ///
+        /// Field 8: `range`
+        #[serde(
+            rename = "range",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+            deserialize_with = "::buffa::json_helpers::null_as_default"
+        )]
+        pub range: ::buffa::alloc::vec::Vec<super::super::orm::Ref>,
         #[serde(skip)]
         #[doc(hidden)]
         pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3110,6 +3772,7 @@ pub mod entity {
                 .field("max", &self.max)
                 .field("filters", &self.filters)
                 .field("orders", &self.orders)
+                .field("range", &self.range)
                 .finish()
         }
     }
@@ -3179,6 +3842,14 @@ pub mod entity {
                     += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                         + inner_size;
             }
+            for v in &self.range {
+                let __slot = __cache.reserve();
+                let inner_size = v.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                        + inner_size;
+            }
             size += self.__buffa_unknown_fields.encoded_len() as u32;
             size
         }
@@ -3225,6 +3896,14 @@ pub mod entity {
             for v in &self.orders {
                 ::buffa::types::put_len_delimited_header(
                     7u32,
+                    __cache.consume_next(),
+                    buf,
+                );
+                v.write_to(__cache, buf);
+            }
+            for v in &self.range {
+                ::buffa::types::put_len_delimited_header(
+                    8u32,
                     __cache.consume_next(),
                     buf,
                 );
@@ -3300,6 +3979,15 @@ pub mod entity {
                     ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                     self.orders.push(elem);
                 }
+                8u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    let mut elem = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                    self.range.push(elem);
+                }
                 _ => {
                     self.__buffa_unknown_fields
                         .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3315,6 +4003,7 @@ pub mod entity {
             self.max = 0u32;
             self.filters = 0u32;
             self.orders.clear();
+            self.range.clear();
             self.__buffa_unknown_fields.clear();
         }
     }
@@ -3352,7 +4041,8 @@ pub mod entity {
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
     pub struct NamedOrder {
-        /// Name is what a request names it by: lower case, words joined by `_`.
+        /// Name is what a request names it by: lower case, words joined by `_`. It
+        /// is what the order is numbered by as well; see \[List.orders\].
         ///
         /// Field 1: `name`
         #[serde(
@@ -3807,6 +4497,10 @@ pub mod entity {
     pub use super::__buffa::view::entity::TrailView;
     #[doc(inline)]
     pub use super::__buffa::view::entity::TrailOwnedView;
+    #[doc(inline)]
+    pub use super::__buffa::view::entity::ClosedView;
+    #[doc(inline)]
+    pub use super::__buffa::view::entity::ClosedOwnedView;
     #[doc(inline)]
     pub use super::__buffa::view::entity::SearchView;
     #[doc(inline)]

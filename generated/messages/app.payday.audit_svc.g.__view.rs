@@ -2833,18 +2833,41 @@ impl ::serde::Serialize for AuditListResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// AuditFilter is one thing a list of Audits is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, Debug, Default)]
 pub struct AuditFilterView<'a> {
-    /// Field 1: `object_id`
+    /// Field 11: `object_id`
     pub object_id: ::core::option::Option<&'a [u8]>,
-    /// Field 2: `actor_id`
+    /// Field 8: `actor_id`
     pub actor_id: ::core::option::Option<&'a [u8]>,
-    /// Field 3: `tenant_id`
+    /// Field 2: `tenant_id`
     pub tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 4: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     pub actor_tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 5: `counterpart_tenant_id`
+    /// Field 18: `counterpart_tenant_id`
     pub counterpart_tenant_id: ::core::option::Option<&'a [u8]>,
+    /// Field 10: `action`
+    pub action: ::core::option::Option<&'a str>,
+    /// Field 19: `domain`
+    pub domain: ::core::option::Option<u32>,
+    /// Field 9: `trace_id`
+    pub trace_id: ::core::option::Option<&'a [u8]>,
+    /// Field 23: `caller_id`
+    pub caller_id: ::core::option::Option<&'a [u8]>,
+    /// date_created in \[from, until): from is in the interval and until is not.
+    /// Either alone bounds one side; a row with no date_created is in none.
+    ///
+    /// Field 1030: `date_created_from`
+    pub date_created_from: ::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
+    /// Field 1031: `date_created_until`
+    pub date_created_until: ::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AuditFilterView<'a> {
@@ -2874,35 +2897,35 @@ impl<'a> ::buffa::MessageView<'a> for AuditFilterView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
-            1u32 => {
+            11u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.object_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            2u32 => {
+            8u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.actor_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            3u32 => {
+            2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            4u32 => {
+            16u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.actor_tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            5u32 => {
+            18u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2910,6 +2933,76 @@ impl<'a> ::buffa::MessageView<'a> for AuditFilterView<'a> {
                 view.counterpart_tenant_id = Some(
                     ::buffa::types::borrow_bytes(&mut cur)?,
                 );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.action = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.domain = Some(::buffa::types::decode_uint32(&mut cur)?);
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.trace_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
+            }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.caller_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
+            }
+            1030u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.date_created_from.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.date_created_from = ::buffa::MessageFieldView::set(
+                            <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            1031u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.date_created_until.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.date_created_until = ::buffa::MessageFieldView::set(
+                            <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -2938,6 +3031,26 @@ impl<'a> ::buffa::MessageView<'a> for AuditFilterView<'a> {
             tenant_id: self.tenant_id.map(|b| (b).to_vec()),
             actor_tenant_id: self.actor_tenant_id.map(|b| (b).to_vec()),
             counterpart_tenant_id: self.counterpart_tenant_id.map(|b| (b).to_vec()),
+            action: self.action.map(|s| s.to_string()),
+            domain: self.domain,
+            trace_id: self.trace_id.map(|b| (b).to_vec()),
+            caller_id: self.caller_id.map(|b| (b).to_vec()),
+            date_created_from: match self.date_created_from.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::buffa_types::google::protobuf::Timestamp,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            date_created_until: match self.date_created_until.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::buffa_types::google::protobuf::Timestamp,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2945,24 +3058,52 @@ impl<'a> ::buffa::MessageView<'a> for AuditFilterView<'a> {
 }
 impl<'a> ::buffa::ViewEncode<'a> for AuditFilterView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
-        if let Some(ref v) = self.object_id {
+        if let Some(ref v) = self.tenant_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.actor_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
-        if let Some(ref v) = self.tenant_id {
+        if let Some(ref v) = self.trace_id {
+            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.action {
+            size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.object_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.actor_tenant_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.counterpart_tenant_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if let Some(v) = self.domain {
+            size += 2u32 + ::buffa::types::uint32_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.caller_id {
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if self.date_created_from.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.date_created_from.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.date_created_until.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.date_created_until.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -2970,25 +3111,53 @@ impl<'a> ::buffa::ViewEncode<'a> for AuditFilterView<'a> {
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if let Some(ref v) = self.object_id {
-            ::buffa::types::put_bytes_field(1u32, v, buf);
-        }
-        if let Some(ref v) = self.actor_id {
+        if let Some(ref v) = self.tenant_id {
             ::buffa::types::put_bytes_field(2u32, v, buf);
         }
-        if let Some(ref v) = self.tenant_id {
-            ::buffa::types::put_bytes_field(3u32, v, buf);
+        if let Some(ref v) = self.actor_id {
+            ::buffa::types::put_bytes_field(8u32, v, buf);
+        }
+        if let Some(ref v) = self.trace_id {
+            ::buffa::types::put_bytes_field(9u32, v, buf);
+        }
+        if let Some(ref v) = self.action {
+            ::buffa::types::put_string_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.object_id {
+            ::buffa::types::put_bytes_field(11u32, v, buf);
         }
         if let Some(ref v) = self.actor_tenant_id {
-            ::buffa::types::put_bytes_field(4u32, v, buf);
+            ::buffa::types::put_bytes_field(16u32, v, buf);
         }
         if let Some(ref v) = self.counterpart_tenant_id {
-            ::buffa::types::put_bytes_field(5u32, v, buf);
+            ::buffa::types::put_bytes_field(18u32, v, buf);
+        }
+        if let Some(v) = self.domain {
+            ::buffa::types::put_uint32_field(19u32, v, buf);
+        }
+        if let Some(ref v) = self.caller_id {
+            ::buffa::types::put_bytes_field(23u32, v, buf);
+        }
+        if self.date_created_from.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1030u32,
+                __cache.consume_next(),
+                buf,
+            );
+            self.date_created_from.write_to(__cache, buf);
+        }
+        if self.date_created_until.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1031u32,
+                __cache.consume_next(),
+                buf,
+            );
+            self.date_created_until.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3033,6 +3202,32 @@ impl<'__a> ::serde::Serialize for AuditFilterView<'__a> {
                     "counterpartTenantId",
                     &::buffa::json_helpers::BytesJson(__v),
                 )?;
+        }
+        if let ::core::option::Option::Some(__v) = self.action {
+            __map.serialize_entry("action", __v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.domain {
+            __map.serialize_entry("domain", &::buffa::json_helpers::ProtoJson(&__v))?;
+        }
+        if let ::core::option::Option::Some(__v) = self.trace_id {
+            __map.serialize_entry("traceId", &::buffa::json_helpers::BytesJson(__v))?;
+        }
+        if let ::core::option::Option::Some(__v) = self.caller_id {
+            __map.serialize_entry("callerId", &::buffa::json_helpers::BytesJson(__v))?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.date_created_from.as_option()
+            {
+                __map.serialize_entry("dateCreatedFrom", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self
+                .date_created_until
+                .as_option()
+            {
+                __map.serialize_entry("dateCreatedUntil", __v)?;
+            }
         }
         __map.end()
     }
@@ -3123,30 +3318,71 @@ impl AuditFilterOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Field 1: `object_id`
+    /// Field 11: `object_id`
     #[must_use]
     pub fn object_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().object_id
     }
-    /// Field 2: `actor_id`
+    /// Field 8: `actor_id`
     #[must_use]
     pub fn actor_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().actor_id
     }
-    /// Field 3: `tenant_id`
+    /// Field 2: `tenant_id`
     #[must_use]
     pub fn tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().tenant_id
     }
-    /// Field 4: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     #[must_use]
     pub fn actor_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().actor_tenant_id
     }
-    /// Field 5: `counterpart_tenant_id`
+    /// Field 18: `counterpart_tenant_id`
     #[must_use]
     pub fn counterpart_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().counterpart_tenant_id
+    }
+    /// Field 10: `action`
+    #[must_use]
+    pub fn action(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().action
+    }
+    /// Field 19: `domain`
+    #[must_use]
+    pub fn domain(&self) -> ::core::option::Option<u32> {
+        self.0.reborrow().domain
+    }
+    /// Field 9: `trace_id`
+    #[must_use]
+    pub fn trace_id(&self) -> ::core::option::Option<&'_ [u8]> {
+        self.0.reborrow().trace_id
+    }
+    /// Field 23: `caller_id`
+    #[must_use]
+    pub fn caller_id(&self) -> ::core::option::Option<&'_ [u8]> {
+        self.0.reborrow().caller_id
+    }
+    /// date_created in \[from, until): from is in the interval and until is not.
+    /// Either alone bounds one side; a row with no date_created is in none.
+    ///
+    /// Field 1030: `date_created_from`
+    #[must_use]
+    pub fn date_created_from(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+    > {
+        &self.0.reborrow().date_created_from
+    }
+    /// Field 1031: `date_created_until`
+    #[must_use]
+    pub fn date_created_until(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+    > {
+        &self.0.reborrow().date_created_until
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AuditFilterView<'static>>>

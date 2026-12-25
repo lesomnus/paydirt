@@ -69,7 +69,7 @@ function client(): { c: AssetClient; direct: { method: string; url: string; head
 		direct.push({ method: init?.method ?? 'GET', url: input, headers: { ...(init?.headers ?? {}) } })
 		return fetch(input, init)
 	}
-	return { c: new AssetClient({ baseUrl: `http://${srv.http}`, headers: admin, directFetch }), direct }
+	return { c: new AssetClient({ baseUrl: `http://${srv.http}`, path: '/files/', headers: admin, directFetch }), direct }
 }
 
 describe('a file kept in a bucket', () => {

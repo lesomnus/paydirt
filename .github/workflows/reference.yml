@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
-          ref: 7eeb8aaf478f32f7f6886a00596e90e48dd586da
+          ref: b5302d0e38f9ddf6a66fc562ca6e78fa53fdb37b
           path: upstream-go
       - uses: actions/setup-go@v5
         with:
@@ -31,7 +31,14 @@ jobs:
             upstream-go/go.sum
             upstream-go/internal/apptest/go.sum
       - run: python3 scripts/reference-tests.py upstream-go
-      - name: Run Go reference including PostgreSQL, SpiceDB and OpenSearch cases
+      # The bucket TestEraseNowOnABucket keeps its files in: it skips without one.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/versitygw/versitygw_v1.12.0_Linux_x86_64.tar.gz
+          key: versitygw-1.12.0-15b44981a0e50e3c
+      - name: Start the S3 service
+        run: scripts/versitygw.sh start "$RUNNER_TEMP/versitygw" | sed 's/^PAYDIRT_TEST_S3=/PDTEST_S3=/' | tee -a "$GITHUB_ENV"
+      - name: Run Go reference including PostgreSQL, SpiceDB, OpenSearch and S3 cases
         working-directory: upstream-go
         env:
           PDTEST_POSTGRES: postgres://postgres:paydirt@127.0.0.1:5432/reference?sslmode=disable

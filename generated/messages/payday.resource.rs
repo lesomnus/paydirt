@@ -200,9 +200,10 @@ pub struct SearchRequest {
     pub r#match: ::buffa::EnumValue<SearchMatch>,
     /// The types searched, by the full name of the entity's message --
     /// `app.Robot` -- and every type that declares a search when empty. A name
-    /// that is no such type is refused, the same for every caller. Rows of
-    /// different types are answered in the order the types are named here, or,
-    /// when empty, the order of their names to an engine (the table's).
+    /// that is no such type is refused, the same for every caller. The order they
+    /// are named in -- or, when empty, that of their names to an engine (the
+    /// table's) -- decides between rows that match equally well, and nothing else:
+    /// SearchResponse.hits says the order rows are answered in.
     ///
     /// Field 3: `types`
     #[serde(
@@ -961,7 +962,7 @@ pub mod search_incomplete {
         /// Unimplemented.
         REASON_UNLISTABLE = 3i32,
         /// This caller may read more rows of the type than a search, or a List,
-        /// narrows by one at a time: its List answers ResourceExhausted.
+        /// narrows by one at a time: its List answers FailedPrecondition.
         REASON_TOO_MANY = 4i32,
     }
     impl Reason {

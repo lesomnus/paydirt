@@ -49,7 +49,7 @@ const uuid = b64 => { const h = Array.from(atob(b64), c => c.charCodeAt(0).toStr
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==";
 window.run = async () => {
   const direct = [];
-  const files = new AssetClient({ baseUrl: web, headers: admin, directFetch: (u, i) => { direct.push([i?.method ?? "GET", u]); return fetch(u, i); } });
+  const files = new AssetClient({ baseUrl: web, path: "/files/", headers: admin, directFetch: (u, i) => { direct.push([i?.method ?? "GET", u]); return fetch(u, i); } });
   const png = Uint8Array.from(atob(PNG), c => c.charCodeAt(0));
   const up = await files.upload(new File([png], "dot.png", { type: "image/png" }));
   const row = await rpc("app.RobotService/Add", { tenant: { alias: "acme" }, alias: "s3-page", manual: { name: "dot.png", mediaType: "image/png", ref: { digest: up.body.value.digest, size: String(up.body.value.size) } } });

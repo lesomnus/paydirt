@@ -6423,6 +6423,10 @@ impl ::serde::Serialize for RobotListResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// RobotFilter is one thing a list of Robots is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, Debug, Default)]
 pub struct RobotFilterView<'a> {
     /// Field 1: `ref`
@@ -6756,8 +6760,8 @@ pub struct RobotWatchRequestView<'a> {
     /// Which rows to watch, each named by its filter's ref. A filter that names
     /// no row is refused, though List takes it: what a stream is about is the
     /// rows its filters name, resolved once when it opens, and not what a List
-    /// of the same filters would answer later. The first message is that List's
-    /// answer now.
+    /// of the same filters would answer later. It begins with that List's answer
+    /// now.
     ///
     /// Required, and bounded as a List's filters are. A watch with no filters
     /// would be the whole table, forever, which is the one shape that has no cap
@@ -6768,7 +6772,8 @@ pub struct RobotWatchRequestView<'a> {
         'a,
         super::super::__buffa::view::RobotFilterView<'a>,
     >,
-    /// Skip what is there now and send only what changes from here.
+    /// Skip what is there now and send only what changes from here. A row erased
+    /// before this stream sent it is then not said.
     ///
     /// Off by default, and the default is the safe one: a client that does not
     /// know the current state and did not ask for it holds something wrong until
@@ -7018,8 +7023,8 @@ impl RobotWatchRequestOwnedView {
     /// Which rows to watch, each named by its filter's ref. A filter that names
     /// no row is refused, though List takes it: what a stream is about is the
     /// rows its filters name, resolved once when it opens, and not what a List
-    /// of the same filters would answer later. The first message is that List's
-    /// answer now.
+    /// of the same filters would answer later. It begins with that List's answer
+    /// now.
     ///
     /// Required, and bounded as a List's filters are. A watch with no filters
     /// would be the whole table, forever, which is the one shape that has no cap
@@ -7032,7 +7037,8 @@ impl RobotWatchRequestOwnedView {
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::RobotFilterView<'_>> {
         &self.0.reborrow().filters
     }
-    /// Skip what is there now and send only what changes from here.
+    /// Skip what is there now and send only what changes from here. A row erased
+    /// before this stream sent it is then not said.
     ///
     /// Off by default, and the default is the safe one: a client that does not
     /// know the current state and did not ask for it holds something wrong until
@@ -7076,7 +7082,7 @@ impl ::serde::Serialize for RobotWatchRequestOwnedView {
 }
 #[derive(Clone, Debug, Default)]
 pub struct RobotWatchResponseView<'a> {
-    /// What changed, or -- in the first message -- everything that matches.
+    /// What changed, or -- as the stream begins -- a page of what matches.
     ///
     /// Field 1: `items`
     pub items: ::buffa::RepeatedView<
@@ -7305,7 +7311,7 @@ impl RobotWatchResponseOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// What changed, or -- in the first message -- everything that matches.
+    /// What changed, or -- as the stream begins -- a page of what matches.
     ///
     /// Field 1: `items`
     #[must_use]
@@ -7372,8 +7378,8 @@ pub struct RobotWatchItemView<'a> {
     /// caller of *that* RPC asked for and not the write it became, so an RPC
     /// written by hand is here under its own name.
     ///
-    /// Empty in the first message, which is not something anybody asked for -- it
-    /// is what is already there.
+    /// Empty for what a stream begins with, which is not something anybody asked
+    /// for -- it is what is already there.
     ///
     /// Field 3: `action`
     pub action: &'a str,
@@ -7672,8 +7678,8 @@ impl RobotWatchItemOwnedView {
     /// caller of *that* RPC asked for and not the write it became, so an RPC
     /// written by hand is here under its own name.
     ///
-    /// Empty in the first message, which is not something anybody asked for -- it
-    /// is what is already there.
+    /// Empty for what a stream begins with, which is not something anybody asked
+    /// for -- it is what is already there.
     ///
     /// Field 3: `action`
     #[must_use]

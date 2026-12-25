@@ -112,7 +112,7 @@ async fn ask(h: &Handler, content: &[u8]) -> (StatusCode, Value) {
     let res = send(
         h,
         Method::POST,
-        &format!("/assets/{}", tenant()),
+        &format!("/files/{}", tenant()),
         &[("content-type", "application/json")],
         json!({"ref":{"digest":d,"size":content.len().to_string()}})
             .to_string()
@@ -204,7 +204,7 @@ async fn a_download_is_sent_to_the_bucket() {
     let res = send(
         &h,
         Method::POST,
-        &format!("/assets/{}", tenant()),
+        &format!("/files/{}", tenant()),
         &[("content-type", "application/octet-stream")],
         content,
     )
@@ -264,12 +264,12 @@ async fn a_store_that_signs_no_upload_sends_it_here() {
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(
         v,
-        json!({"upload":{"method":"POST","url":format!("/assets/{}", tenant())}})
+        json!({"upload":{"method":"POST","url":format!("/files/{}", tenant())}})
     );
     let res = send(
         &h,
         Method::POST,
-        &format!("/assets/{}", tenant()),
+        &format!("/files/{}", tenant()),
         &[("content-type", "application/octet-stream")],
         content,
     )
@@ -289,7 +289,7 @@ async fn a_store_that_signs_no_upload_sends_it_here() {
     let res = send(
         &h,
         Method::POST,
-        &format!("/assets/{}", tenant()),
+        &format!("/files/{}", tenant()),
         &[("content-type", "application/json")],
         json!({"ref":{"digest":d,"size":(6u64 << 30).to_string()}})
             .to_string()
@@ -299,6 +299,6 @@ async fn a_store_that_signs_no_upload_sends_it_here() {
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(
         json_of(res).await,
-        json!({"upload":{"method":"POST","url":format!("/assets/{}", tenant())}})
+        json!({"upload":{"method":"POST","url":format!("/files/{}", tenant())}})
     );
 }

@@ -87,7 +87,7 @@ export async function over(token,sent){
   const b=new Uint8Array((64<<20)+1);
   try{
     if(!sent){await filesOf(token).upload(b);return "uploaded"}
-    const res=await box.assets.fetch(box.assets.baseUrl+"/assets/",{method:"POST",headers:{"content-type":"application/octet-stream",authorization:"Bearer "+token},body:b});
+    const res=await box.assets.fetch(box.assets.baseUrl+"/files/",{method:"POST",headers:{"content-type":"application/octet-stream",authorization:"Bearer "+token},body:b});
     return res.status+" "+JSON.parse(await res.text()).code;
   }catch(e){return named(e)}
 }

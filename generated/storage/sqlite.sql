@@ -99,6 +99,14 @@ CREATE TABLE "pd_app__RowSeal" (
   "f8" BLOB NOT NULL,
   "f9" TEXT NOT NULL
 );
+CREATE TABLE "pd_app__StoreMark" (
+  "f1" BLOB NOT NULL PRIMARY KEY,
+  "f8" BIGINT NOT NULL,
+  "f9" TEXT NOT NULL,
+  "f10" TEXT NOT NULL,
+  "f11" TEXT NOT NULL,
+  "f15" TEXT NOT NULL
+);
 CREATE TABLE "pd_app__Tenant" (
   "f1" BLOB NOT NULL PRIMARY KEY,
   "f4" TEXT NOT NULL,
@@ -124,7 +132,6 @@ CREATE INDEX "pd_app__Audit__object" ON "pd_app__Audit" ("f11");
 CREATE INDEX "pd_app__Audit__trail" ON "pd_app__Audit" ("f2", "f15");
 CREATE INDEX "pd_app__Holder__page" ON "pd_app__Holder" ("f2", "f15", "f1");
 CREATE UNIQUE INDEX "pd_app__Holder__slug" ON "pd_app__Holder" ("f4", "f2") WHERE "f14" IS NULL;
-CREATE INDEX "pd_app__Outbox__queue" ON "pd_app__Outbox" ("f1");
 CREATE INDEX "pd_app__Owed__owed" ON "pd_app__Owed" ("f15", "f1");
 CREATE INDEX "pd_app__Robot__by_alias" ON "pd_app__Robot" ("f2", "f4", "f1");
 CREATE INDEX "pd_app__Robot__page" ON "pd_app__Robot" ("f2", "f15", "f1");

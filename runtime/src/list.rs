@@ -151,17 +151,17 @@ impl Transaction<'_> {
             let orders = spec["orders"]
                 .as_array()
                 .ok_or_else(|| Fault::invalid("unknown list order").at("order"))?;
+            // An order the schema declares comes by its name. A bare number is
+            // one the enum does not have, whatever place in `orders` it says:
+            // a value is made of the order's name, and not of its position.
             let entry = orders
                 .iter()
-                .enumerate()
-                .find(|(i, o)| {
-                    order_number == *i as i64 + 1
-                        || o["name"]
-                            .as_str()
-                            .is_some_and(|n| order_name == format!("{prefix}{}", n.to_uppercase()))
+                .find(|o| {
+                    o["name"]
+                        .as_str()
+                        .is_some_and(|n| order_name == format!("{prefix}{}", n.to_uppercase()))
                 })
-                .ok_or_else(|| Fault::invalid("unknown list order").at("order"))?
-                .1;
+                .ok_or_else(|| Fault::invalid("unknown list order").at("order"))?;
             tag = entry["name"].as_str().unwrap().into();
             columns = &entry["order"];
         }

@@ -119,7 +119,7 @@ async fn the_servers_tls_and_an_s3_stores_are_one_process() {
         .unwrap();
     let res = client
         .get(format!(
-            "https://{addr}/assets/{}/sha256:{}",
+            "https://{addr}/files/{}/sha256:{}",
             paydirt::format_id(&[7; 16]).unwrap(),
             "0".repeat(64)
         ))
@@ -152,7 +152,7 @@ async fn the_servers_tls_and_an_s3_stores_are_one_process() {
 
     // And the server still answers.
     let res = client
-        .get(format!("https://{addr}/assets/"))
+        .get(format!("https://{addr}/files/"))
         .send()
         .await
         .unwrap();

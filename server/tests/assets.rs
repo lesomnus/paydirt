@@ -106,7 +106,7 @@ async fn a_file_goes_up_and_comes_down_over_the_listener() {
     let content: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     let c = reqwest::Client::new();
     let res = c
-        .post(format!("{}/assets/{}", s.primary, tenant()))
+        .post(format!("{}/files/{}", s.primary, tenant()))
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .body(content.clone())
         .send()
@@ -142,7 +142,7 @@ async fn a_file_goes_up_and_comes_down_over_the_listener() {
             .iter()
             .all(|p| p.is_some_and(|p| p.ip().is_loopback()))
     );
-    assert!(s.store.path() == "/assets/");
+    assert!(s.store.path() == "/files/");
 }
 
 /// A POST to the path without its last slash is the upload to the caller's
@@ -154,7 +154,7 @@ async fn the_path_without_its_slash_is_the_upload() {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap()
-        .post(format!("{}/assets", s.primary))
+        .post(format!("{}/files", s.primary))
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .body("mine")
         .send()
@@ -172,7 +172,7 @@ async fn the_path_without_its_slash_is_the_upload() {
 async fn an_upload_over_the_limit_closes_the_connection() {
     let s = served(16).await;
     let res = reqwest::Client::new()
-        .post(format!("{}/assets/{}", s.primary, tenant()))
+        .post(format!("{}/files/{}", s.primary, tenant()))
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .body(vec![0u8; 1 << 20])
         .send()
@@ -195,7 +195,7 @@ async fn a_page_on_a_named_origin_may_send_and_read_what_the_files_take() {
     let s = served(0).await;
     let c = reqwest::Client::new();
     let res = c
-        .request(reqwest::Method::OPTIONS, format!("{}/assets/x", s.web))
+        .request(reqwest::Method::OPTIONS, format!("{}/files/x", s.web))
         .header(header::ORIGIN, "http://localhost:5173")
         .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
         .header(
@@ -221,9 +221,9 @@ async fn a_page_on_a_named_origin_may_send_and_read_what_the_files_take() {
     ] {
         // An upload is sent to a tenant, a download to a file of one.
         let path = if m == reqwest::Method::POST {
-            format!("/assets/{}", tenant())
+            format!("/files/{}", tenant())
         } else {
-            format!("/assets/{}/sha256:{}", tenant(), "0".repeat(64))
+            format!("/files/{}/sha256:{}", tenant(), "0".repeat(64))
         };
         let res = c
             .request(m.clone(), format!("{}{path}", s.web))
@@ -256,7 +256,7 @@ async fn an_upload_outlasts_the_call_timeout() {
         .unwrap();
     c.write_all(
         format!(
-            "POST /assets/{} HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\ncontent-length: 30\r\nconnection: close\r\n\r\n",
+            "POST /files/{} HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\ncontent-length: 30\r\nconnection: close\r\n\r\n",
             tenant()
         )
         .as_bytes(),

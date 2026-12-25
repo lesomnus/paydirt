@@ -21,9 +21,10 @@ pub struct SearchRequestView<'a> {
     pub r#match: ::buffa::EnumValue<super::super::SearchMatch>,
     /// The types searched, by the full name of the entity's message --
     /// `app.Robot` -- and every type that declares a search when empty. A name
-    /// that is no such type is refused, the same for every caller. Rows of
-    /// different types are answered in the order the types are named here, or,
-    /// when empty, the order of their names to an engine (the table's).
+    /// that is no such type is refused, the same for every caller. The order they
+    /// are named in -- or, when empty, that of their names to an engine (the
+    /// table's) -- decides between rows that match equally well, and nothing else:
+    /// SearchResponse.hits says the order rows are answered in.
     ///
     /// Field 3: `types`
     pub types: ::buffa::RepeatedView<'a, &'a str>,
@@ -364,9 +365,10 @@ impl SearchRequestOwnedView {
     }
     /// The types searched, by the full name of the entity's message --
     /// `app.Robot` -- and every type that declares a search when empty. A name
-    /// that is no such type is refused, the same for every caller. Rows of
-    /// different types are answered in the order the types are named here, or,
-    /// when empty, the order of their names to an engine (the table's).
+    /// that is no such type is refused, the same for every caller. The order they
+    /// are named in -- or, when empty, that of their names to an engine (the
+    /// table's) -- decides between rows that match equally well, and nothing else:
+    /// SearchResponse.hits says the order rows are answered in.
     ///
     /// Field 3: `types`
     #[must_use]
