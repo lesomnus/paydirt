@@ -236,7 +236,8 @@ pub fn generate(work: &Path) -> Result<()> {
             }
         }
         for (rpc, meta) in methods {
-            if meta["client_stream"] == true {
+            // A verb the schema closes has no command.
+            if meta["client_stream"] == true || meta.get("closed").is_some() {
                 continue;
             }
             let (input, output) = types
@@ -366,7 +367,18 @@ pub fn generate(work: &Path) -> Result<()> {
                         && method["policy"].get("account").is_none()
                 }
             };
-            if matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
+            // A write the schema refuses to every caller, by whichever door:
+            // once the caller and the policy were asked, and before anything
+            // of the request is.
+            let refusal = if let Some(why) = method["closed"].as_str() {
+                Some(format!("closed_to_callers({action:?},{why:?})"))
+            } else if method["global"] == true {
+                Some(format!("global_to_callers({action:?})"))
+            } else {
+                None
+            };
+            if refusal.is_none()
+                && matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
                 && matches!(
                     rpc.as_str(),
                     "Add" | "AddMany" | "Patch" | "Apply" | "Erase"
@@ -380,7 +392,7 @@ pub fn generate(work: &Path) -> Result<()> {
                 )?;
                 continue;
             }
-            if deployment_only {
+            if refusal.is_none() && deployment_only {
                 // A tenant is put up with no file: there is no tenant yet for
                 // one to have been uploaded to. Said of the request, before
                 // who may put a tenant up (payday's `emitTenantRefusal`).
@@ -468,10 +480,20 @@ pub fn generate(work: &Path) -> Result<()> {
             } else {
                 format!("let reply=next.{fun}(ctx.clone(),{arg}).await;")
             };
-            writeln!(
-                gate,
-                "{sig} {{async move {{{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}}; {call}let response=match reply{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
-            )?;
+            let admitted = format!(
+                "{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}};"
+            );
+            if let Some(refusal) = refusal {
+                writeln!(
+                    gate,
+                    "{sig} {{let _=next;async move {{{admitted} drop(ctx); Err::<connectrpc::Response<{result_ty}>,_>(attempt.failed(&self.db,{refusal}).await)}}}}"
+                )?;
+            } else {
+                writeln!(
+                    gate,
+                    "{sig} {{async move {{{admitted} {call}let response=match reply{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
+                )?;
+            }
             if method["server_stream"] == false && method["client_stream"] == false {
                 writeln!(
                     audit,
@@ -729,6 +751,7 @@ pub fn generate(work: &Path) -> Result<()> {
         }}
         "#
     )?;
+    out.push_str(REFUSALS);
     out.push_str(ASSET_DOOR);
     let command_file = format!(
         "async fn dispatch(client:&HttpClient,config:&ClientConfig,entity:&str,rpc:&str,request:Value,mut emit:impl FnMut(Value)->Result<()>)->Result<()>{{use connectrpc::client::{{call_unary,call_server_stream}};match (entity,rpc) {{{commands} _=>return Err(\"unsupported command\".into())}}Ok(())}}"
@@ -741,6 +764,24 @@ pub fn generate(work: &Path) -> Result<()> {
     fs::write(root.join("sinks.rs"), prettyplease::unparse(&syntax))?;
     Ok(())
 }
+
+/// What the gate answers a write the schema does not serve to callers.
+const REFUSALS: &str = r#"
+/// A generated write `closed` names (payday's `grpcx.ErrClosed`): what writes
+/// the row is an operation of the app's own, beneath the gate, and `why` says it.
+#[allow(dead_code)]
+fn closed_to_callers(action: &str, why: &str) -> ::connectrpc::ConnectError {
+    // #200: say why, `ErrorInfo{domain: "payday", reason: "METHOD_CLOSED"}`, once a refusal carries one.
+    let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+    ::connectrpc::ConnectError::unimplemented(format!("{action} is not served; it is how the servers write, not how a caller asks{why}"))
+}
+/// A generated write of an entity in no tenant, which nothing narrows, that
+/// `global: {writes: {}}` does not open (payday's `gate.ErrGlobal`).
+#[allow(dead_code)]
+fn global_to_callers(action: &str) -> ::connectrpc::ConnectError {
+    ::connectrpc::ConnectError::permission_denied(format!("{action}: this entity is global, its rows in no tenant, and its writes are not open to callers"))
+}
+"#;
 
 /// The gate the file route is served through, which every app has: it names
 /// nothing an app made before files lacks, and it is called only from an
