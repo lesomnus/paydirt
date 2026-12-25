@@ -26,12 +26,24 @@ pub fn format_id(bytes: &[u8]) -> Option<String> {
     Uuid::from_slice(bytes).ok().map(|u| u.to_string())
 }
 
+/// The UUID `v` writes: plain, braced, a URN or without hyphens, its digits in
+/// either case. Whether a Payday app makes such a one is [domain_of]'s to say.
 pub fn parse_id(v: &str) -> Option<[u8; 16]> {
+    // The `uuid` crate takes the prefix of a URN in capitals, and payday does not.
+    if v.starts_with(['u', 'U']) && !v.starts_with("urn:uuid:") {
+        return None;
+    }
     Uuid::parse_str(v).ok().map(|u| u.into_bytes())
 }
 
+/// The domain `bytes` name, if they are an identifier a Payday app makes
+/// (payday's `pdid.From`). Domain 0 is of that shape, and names no kind.
+pub fn domain_of(bytes: &[u8]) -> Option<u8> {
+    (bytes.len() == 16 && bytes[6] >> 4 == 8 && bytes[8] >> 6 == 2).then(|| bytes[9])
+}
+
 pub fn has_domain(bytes: &[u8], domain: u8) -> bool {
-    bytes.len() == 16 && bytes[6] >> 4 == 8 && bytes[8] >> 6 == 2 && bytes[9] == domain
+    domain_of(bytes) == Some(domain)
 }
 
 #[cfg(test)]

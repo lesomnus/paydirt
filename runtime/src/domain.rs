@@ -30,15 +30,19 @@ pub fn word(message: &str, declared: &str) -> String {
 }
 
 impl Domains {
-    pub fn register(&mut self, entity: &str, domain: u8, declared: &str) -> Result<()> {
-        self.record(entity, domain, declared, false)
+    /// `name` is the word its kind goes by, which [word] makes of a declaration.
+    pub fn register(&mut self, entity: &str, domain: u8, name: &str) -> Result<()> {
+        self.record(entity, domain, name, false)
     }
-    pub fn formerly(&mut self, entity: &str, domain: u8, declared: &str) -> Result<()> {
-        self.record(entity, domain, declared, true)
+    /// What the kind of `domain` was called before.
+    pub fn formerly(&mut self, entity: &str, domain: u8, name: &str) -> Result<()> {
+        self.record(entity, domain, name, true)
     }
-    fn record(&mut self, entity: &str, domain: u8, declared: &str, former: bool) -> Result<()> {
-        if entity.is_empty() || domain == 0 {
-            return Err(Fault::invalid("entity and a nonzero domain are required"));
+    fn record(&mut self, entity: &str, domain: u8, name: &str, former: bool) -> Result<()> {
+        if entity.is_empty() || name.is_empty() || domain == 0 {
+            return Err(Fault::invalid(
+                "an entity, a name and a nonzero domain are required",
+            ));
         }
         let (entities, words) = if former {
             (&mut self.former_entities, &mut self.former_words)
@@ -50,11 +54,11 @@ impl Domains {
                 "{entity} has conflicting domain numbers"
             )));
         }
-        let name = word(entity.rsplit('.').next().unwrap_or(entity), declared);
         entities.insert(entity.to_owned(), domain);
-        words.entry(name.clone()).or_default().insert(domain);
+        words.entry(name.to_owned()).or_default().insert(domain);
         if !former {
-            self.names.entry(domain).or_default().insert(name);
+            let names = self.names.entry(domain).or_default();
+            names.insert(name.to_owned());
         }
         Ok(())
     }
@@ -66,7 +70,9 @@ impl Domains {
                 continue;
             };
             let d = u8::try_from(d).map_err(|_| Fault::invalid("domain exceeds one byte"))?;
-            result.register(entity, d, p["name"].as_str().unwrap_or_default())?;
+            let message = entity.rsplit('.').next().unwrap_or(entity);
+            let declared = p["name"].as_str().unwrap_or_default();
+            result.register(entity, d, &word(message, declared))?;
             for v in p["formerly"].as_array().into_iter().flatten() {
                 let name = v["message"]
                     .as_str()
@@ -75,7 +81,8 @@ impl Domains {
                     .rsplit_once('.')
                     .map(|(pkg, _)| format!("{pkg}.{name}"))
                     .unwrap_or_else(|| name.into());
-                result.formerly(&qualified, d, v["name"].as_str().unwrap_or_default())?;
+                let declared = v["name"].as_str().unwrap_or_default();
+                result.formerly(&qualified, d, &word(name, declared))?;
             }
         }
         Ok(result)
@@ -164,8 +171,8 @@ mod tests {
     #[test]
     fn a_key_is_one_this_app_could_make() {
         let mut d = Domains::default();
-        d.register("app.Robot", 7, "").unwrap();
-        d.register("app.Cell", 10, "").unwrap();
+        d.register("app.Robot", 7, "robot").unwrap();
+        d.register("app.Cell", 10, "cell").unwrap();
         let refused = |id: &[u8]| d.check_id(id, 7).unwrap_err().message;
         assert!(d.check_id(&paydirt::mint(7), 7).is_ok());
         assert_eq!(

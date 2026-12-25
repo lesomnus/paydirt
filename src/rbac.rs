@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use uuid::Uuid;
 
+/// The most bytes an alias may have: a DNS label's.
+pub const ALIAS_MAX: usize = 63;
+
 pub fn alias(s: &str) -> bool {
-    s.len() <= 63
+    s.len() <= ALIAS_MAX
         && s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && s.split('-').all(|part| {
             !part.is_empty()
