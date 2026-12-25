@@ -2330,3 +2330,39 @@ async fn a_represented_call_reaches_the_files_both_parties_see() {
         assert_eq!(status, want, "{who}: {body}");
     }
 }
+
+/// The cookie of a session this server does not know, on the file route as on
+/// a call: where the deployment made the download public it is served as nobody
+/// is, and the cookie is cleared on the answer, a refusal's too; the upload,
+/// which is not, is refused with it cleared.
+#[tokio::test]
+async fn a_file_nobody_may_read_is_served_beside_a_session_that_is_gone() {
+    let b = build();
+    let sessions = serde_json::from_value(json!({"sessions": true})).unwrap();
+    let db = b.database(None).with_authentication(sessions).unwrap();
+    let h = fleet::serve_public(db, "assets".into(), &["/payday.AssetService/Download"])
+        .1
+        .unwrap()
+        .with_tenant_rule(asset::any_tenant());
+    let content = "anybody's";
+    let a = b.uploaded_for(b.tenant, content).await;
+    let digest = a["ref"]["digest"].as_str().unwrap();
+    let at = format!("/files/{}/{digest}", id(b.tenant));
+    let missing = flob::Digest::from_bytes(b"never uploaded").into_string();
+    let none = format!("/files/{}/{missing}", id(b.tenant));
+
+    let gone = ("cookie", "__Host-pd_session=gone");
+    let cleared = "__Host-pd_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+    for (path, status) in [(&at, 200), (&none, 404)] {
+        let nobody = send(&h, "GET", path, &[], nothing()).await;
+        assert_eq!(nobody.0, status, "{}", nobody.2);
+        assert!(!nobody.1.contains_key("set-cookie"));
+        let r = send(&h, "GET", path, &[gone], nothing()).await;
+        assert_eq!((r.0, &r.2), (nobody.0, &nobody.2));
+        let set: Vec<_> = r.1.get_all("set-cookie").iter().collect();
+        assert_eq!(set, [cleared], "{path}");
+    }
+    let r = send(&h, "POST", "/files/", &[gone], sized(content)).await;
+    assert_eq!(r.0, 401, "{}", r.2);
+    assert_eq!(r.1["set-cookie"], cleared);
+}

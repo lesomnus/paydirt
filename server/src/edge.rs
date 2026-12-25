@@ -8,13 +8,15 @@
 //! It stands in front of the Connect service alone: a route of the app's own
 //! answers what it answers. A gRPC call is answered by gRPC's own rules.
 use axum::{
-    body::Body,
+    Router,
+    body::{Body, Bytes},
     extract::State,
     http::{HeaderValue, Method, Request, StatusCode, header},
-    middleware::Next,
-    response::Response,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
 };
-use paydirt::refusal::{Reason, refuse};
+use connectrpc::{Dispatcher, MethodKind};
+use futures_util::{StreamExt, stream};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -26,11 +28,15 @@ pub(crate) struct Edge {
     pub(crate) methods: Arc<HashSet<String>>,
     /// The full name of the message each RPC path takes.
     pub(crate) inputs: Arc<HashMap<String, String>>,
-    /// The most a request body may hold, in bytes.
+    /// What answers the calls, asked how many messages one takes.
+    pub(crate) router: Arc<connectrpc::Router>,
+    /// The most a message may be, in bytes.
     pub(crate) limit: usize,
 }
 
-const LARGER: &str = "the request is larger than this server takes, ";
+/// The bytes before a message in a stream, and in every gRPC call: a flag and
+/// the message's length.
+pub(crate) const ENVELOPE: usize = 5;
 
 fn fail(status: StatusCode, code: &str, message: String) -> Response {
     said(
@@ -65,11 +71,105 @@ fn said(status: StatusCode, body: String) -> Response {
 }
 
 fn larger(limit: usize) -> Response {
-    let err = refuse(Reason::TooLarge, format!("{LARGER}{limit} bytes"));
+    let err = crate::call::larger(limit);
     said(
         StatusCode::PAYLOAD_TOO_LARGE,
         serde_json::to_string(&err).expect("a refusal is JSON"),
     )
+}
+
+/// `req`, a call whose messages come in envelopes, with the one message it
+/// sends held to the limit by what its envelope says, before it is read: a
+/// larger one is marked ([crate::call::Over]) and an empty one read for it. A
+/// stream of a caller's is read by the service as it comes.
+fn measured(edge: &Edge, route: &str, mut req: Request<Body>) -> Request<Body> {
+    let one = edge
+        .router
+        .lookup(route)
+        .is_some_and(|m| matches!(m.kind, MethodKind::Unary | MethodKind::ServerStreaming));
+    if !one {
+        return req;
+    }
+    let over = crate::call::Over::default();
+    req.extensions_mut().insert(over.clone());
+    let limit = edge.limit;
+    req.map(|body| {
+        let mut body = body.into_data_stream();
+        let whole = async move {
+            // The envelope, whatever pieces it comes in.
+            let mut head = Vec::new();
+            let mut rest = Bytes::new();
+            while head.len() < ENVELOPE {
+                match body.next().await {
+                    Some(Ok(mut piece)) => {
+                        let n = piece.len().min(ENVELOPE - head.len());
+                        head.extend_from_slice(&piece.split_to(n));
+                        rest = piece;
+                    }
+                    Some(Err(e)) => return stream::iter([Err(e)]).boxed(),
+                    None => return stream::iter([Ok(head.into())]).boxed(),
+                }
+            }
+            let said = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+            if said > limit {
+                over.set();
+                return stream::iter([Ok(Bytes::from_static(&[0; ENVELOPE]))]).boxed();
+            }
+            // One byte past the message says that something follows it, which
+            // the service refuses as it does; how much is not read.
+            let taken = stream::iter([Ok(head.into()), Ok(rest)]).chain(body);
+            taken
+                .scan(ENVELOPE + said + 1, |left, piece| {
+                    let piece = match piece {
+                        _ if *left == 0 => return std::future::ready(None),
+                        Ok(mut piece) => {
+                            piece.truncate(*left);
+                            *left -= piece.len();
+                            Ok(piece)
+                        }
+                        Err(e) => Err(e),
+                    };
+                    std::future::ready(Some(piece))
+                })
+                .boxed()
+        };
+        Body::from_stream(stream::once(whole).flatten())
+    })
+}
+
+/// A 405 the router made, and not a handler of the app's.
+#[derive(Clone)]
+struct Untaken(String);
+
+/// `app`, and `calls` where it has no route, with a method one of its routes
+/// does not take said in the JSON every other failure is. What the route
+/// answers itself, a 405 among it, is its own.
+pub(crate) fn told(app: Router, calls: Router) -> Router {
+    let app = app.method_not_allowed_fallback(|req: Request<Body>| async move {
+        let mut res = StatusCode::METHOD_NOT_ALLOWED.into_response();
+        let what = format!("{} does not take {}", req.uri().path(), req.method());
+        res.extensions_mut().insert(Untaken(what));
+        res
+    });
+    // Around the whole of it: the router says what a route takes only once
+    // everything within the route has answered.
+    let all = Router::new().fallback_service(app.fallback_service(calls));
+    all.layer(middleware::map_response(|mut res: Response| async move {
+        let Some(Untaken(mut message)) = res.extensions_mut().remove() else {
+            return res;
+        };
+        let allow = res.headers().get(header::ALLOW).cloned();
+        if let Some(allow) = allow.as_ref().and_then(|v| v.to_str().ok()) {
+            let takes: Vec<_> = allow.split(',').map(str::trim).collect();
+            message.push_str("; it takes ");
+            message.push_str(&takes.join(", "));
+        }
+        let mut res = fail(res.status(), "unimplemented", message);
+        if let Some(allow) = allow {
+            res.headers_mut().insert(header::ALLOW, allow);
+        }
+        res
+    }))
 }
 
 pub(crate) async fn edge(State(edge): State<Edge>, req: Request<Body>, next: Next) -> Response {
@@ -81,6 +181,13 @@ pub(crate) async fn edge(State(edge): State<Edge>, req: Request<Body>, next: Nex
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
+    let req = if content_type.starts_with("application/grpc")
+        || content_type.starts_with("application/connect+")
+    {
+        measured(&edge, &route, req)
+    } else {
+        req
+    };
     if content_type.starts_with("application/grpc") {
         return next.run(req).await;
     }
@@ -203,16 +310,8 @@ pub(crate) async fn edge(State(edge): State<Edge>, req: Request<Body>, next: Nex
     let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     let message = said["message"].as_str().unwrap_or("");
     let code = said["code"].as_str().unwrap_or("");
-    if code == "resource_exhausted"
-        && (message.starts_with("request body size exceeds limit")
-            || (message.starts_with("message size") && message.contains("exceeds limit")))
-    {
-        let limit = message
-            .rsplit(' ')
-            .next()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(edge.limit);
-        return larger(limit);
+    if code == "resource_exhausted" && crate::call::over(message) {
+        return larger(edge.limit);
     }
     if code == "invalid_argument" {
         for (said, what) in [

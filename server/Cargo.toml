@@ -34,6 +34,7 @@ buffa-descriptor = { version = "0.9.2", features = ["reflect"] }
 
 [dev-dependencies]
 tempfile = "3"
+http-body-util = "0.1"
 # A refusal as a sandbox's page reads it: the frame of the transport the app
 # template serves its browser build on, at the template's pin.
 drpc-rs = { git = "https://github.com/lesomnus/drpc-rs", rev = "4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12" }

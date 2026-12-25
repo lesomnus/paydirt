@@ -603,6 +603,14 @@ impl Store {
         }
         Ok(())
     }
+    /// Throws away what a panic left of a transaction. A connection that does
+    /// not take another one is opened again by the next.
+    pub(crate) fn discard(&mut self) {
+        self.committed = None;
+        if !self.db.discard() {
+            self.lost = true;
+        }
+    }
     /// Notes a fault that says the connection is lost.
     pub(crate) fn note<T>(&mut self, result: Result<T>) -> Result<T> {
         if let Err(f) = &result

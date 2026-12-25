@@ -1,4 +1,5 @@
 //! Native deployment listeners for generated applications.
+pub mod call;
 mod edge;
 use axum::{
     Router,
@@ -249,7 +250,19 @@ pub fn connect_service(router: Arc<connectrpc::Router>, spec: &Serving) -> Resul
         .methods()
         .map(|m| m.trim_start_matches('/').to_owned())
         .collect();
-    let mut service = ConnectRpcService::from_arc(router);
+    let limit = message_bytes(spec);
+    if limit == 0 {
+        return Err("max_message_bytes must be positive".into());
+    }
+    // The limit is the message's: a body holds the five bytes of the envelope
+    // some protocols put it in, and one more where another follows it.
+    let mut service = ConnectRpcService::from_arc(router.clone())
+        .with_limits(
+            Limits::default()
+                .max_request_body_size(limit.saturating_add(edge::ENVELOPE + 1))
+                .max_message_size(limit),
+        )
+        .with_interceptor(call::Around { limit });
     if let Some(ms) = spec.deadline_ms {
         if ms == 0 {
             return Err("deadline_ms must be positive".into());
@@ -261,20 +274,11 @@ pub fn connect_service(router: Arc<connectrpc::Router>, spec: &Serving) -> Resul
                 .with_default_timeout(duration),
         );
     }
-    if let Some(bytes) = spec.max_message_bytes {
-        if bytes == 0 {
-            return Err("max_message_bytes must be positive".into());
-        }
-        service = service.with_limits(
-            Limits::default()
-                .max_request_body_size(bytes)
-                .max_message_size(bytes),
-        );
-    }
     let edge = edge::Edge {
         methods: Arc::new(methods),
         inputs: Arc::new(spec.inputs.clone()),
-        limit: message_bytes(spec),
+        router,
+        limit,
     };
     let service = tower::ServiceBuilder::new()
         .layer(middleware::from_fn_with_state(edge, edge::edge))
@@ -368,7 +372,7 @@ impl Host {
                 Ok((web.listen, web.tls.map(tls).transpose()?, cors))
             })
             .transpose()?;
-        let mut routes = app.fallback_service(service);
+        let mut routes = edge::told(app, service);
         let telemetry = if let Some(endpoint) = spec.otlp_traces_endpoint {
             if service_name.is_empty() {
                 return Err("telemetry requires a service name".into());

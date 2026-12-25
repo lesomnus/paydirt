@@ -273,8 +273,26 @@ fn media_type(name: &str) -> &'static str {
     }
 }
 
-/// `page` at every path `calls` has no service at. A gRPC client's call goes
-/// to `calls` whatever it names, which refuses it as gRPC does.
+/// Whether `req` says that it is a call, as payday's `web.Rpc` reads it: the
+/// content type of a protocol whose requests have one of their own, Connect's
+/// version header, or the query of a Connect GET.
+fn says_call(req: &Request<Body>) -> bool {
+    let header = |name: &str| req.headers().get(name).map_or(&b""[..], |v| v.as_bytes());
+    let kind = header("content-type");
+    kind.starts_with(b"application/connect+")
+        || kind.starts_with(b"application/grpc")
+        || !header("connect-protocol-version").is_empty()
+        || req.method() == Method::GET
+            && req.uri().query().is_some_and(|q| {
+                q.split('&')
+                    .any(|p| p.strip_prefix("connect=").is_some_and(|v| !v.is_empty()))
+            })
+}
+
+/// `page` at every path `calls` has no service at, and at a service's for a
+/// request that does not say it is a call: a page may name its own paths what
+/// it likes. A gRPC client's call goes to `calls` whatever it names, which
+/// refuses it as gRPC does.
 pub(crate) fn beside(calls: Router, services: HashSet<String>, page: Page) -> Router {
     let page = Arc::new(page);
     let services = Arc::new(services);
@@ -286,7 +304,7 @@ pub(crate) fn beside(calls: Router, services: HashSet<String>, page: Page) -> Ro
                 .headers()
                 .get(header::CONTENT_TYPE)
                 .is_some_and(|v| v.as_bytes().starts_with(b"application/grpc"));
-            if grpc || services.contains(service) {
+            if grpc || services.contains(service) && says_call(&req) {
                 match calls.oneshot(req).await {
                     Ok(res) => res,
                     Err(never) => match never {},

@@ -234,6 +234,22 @@ every other path. The probes, the app's own routes, the files' and the calls com
 there. A file is read whole for each request, a range is one part, and nothing is
 compressed: put a proxy in front for more. Everything in the directory is public.
 
+Beside a page, a request at a service's path is a call only when it says that it is one,
+as payday reads it: by a content type of gRPC's or of Connect's streams, by
+`Connect-Protocol-Version`, or by the `connect=` query of a Connect GET. Every Connect and
+gRPC client says so; a JSON POST by hand needs `Connect-Protocol-Version: 1`, and without
+it is answered 405 as the page is. Where no page is served nothing else is at those paths,
+and such a POST is still served as a call, which payday answers 404.
+
+A call that panics is answered `internal error`, said on the log as `panic (/pkg.Service/Method): …`,
+and leaves its connection and the server serving; so does one that panics in the store's
+thread, whose transaction is thrown away. A method the deployment made public serves
+a call whose credential names nobody here -- a session this server does not know, whose
+cookie is cleared, an expired or unknown token -- as nobody's, and says why on the log; one
+that could not be asked about is `Unavailable`. An app
+made before this takes `store.serve(packet)`, and the uses of `refused` in
+`authorize_cost`, from the current `src/transport.rs` for the last two.
+
 An app made before this keeps its `src/main.rs` and has `page` and the
 stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`
 from the current `src/main.rs`; for reflection, `config.serving.descriptors`; for the
