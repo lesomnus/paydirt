@@ -274,7 +274,7 @@ outbox_test.go	103	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqli
 outbox_test.go	127	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L126	-	
 outbox_test.go	169	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L131	-	
 outbox_test.go	193	TestTheQueueIsDrainedOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
-outbox_test.go	225	TestNoOutboxMeansNoRows	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	-	the Spin list pins Go wiring
+outbox_test.go	225	TestNoOutboxMeansNoRows	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L655	-	the Spin list pins Go wiring
 outbox_test.go	254	TestTheLoopIsFoundAndNotDeclared	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	the Spinner list pins Go wiring; the drain loop running undeclared is held
 outbox_test.go	322	TestAWriteWhoseEventCouldNotBeQueuedDoesNotHappen	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 outboxsecret_test.go	29	TestTheQueueHoldsNoVerifierEither	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
@@ -339,7 +339,7 @@ pdcmd_test.go	224	TestTheRawRequestIsMergedOverTheArguments	verified	connect/sql
 pdcmd_test.go	247	TestTheRawRequestCanBeStdin	verified	connect/sqlite+postgres	web/generated-operator.mjs#L45	-	
 pdcmd_test.go	262	TestTheFormats	verified	connect/sqlite+postgres	web/generated-operator.mjs#L41	-	
 pdcmd_test.go	337	TestAnEmptyListIsAList	verified	connect/sqlite+postgres	web/generated-operator.mjs#L151	-	
-pdcmd_test.go	397	TestAFormatThatIsNoneIsRefusedBeforeTheCall	verified	connect/sqlite+postgres	web/generated-operator.mjs#L110	-	
+pdcmd_test.go	397	TestAFormatThatIsNoneIsRefusedBeforeTheCall	verified	connect/sqlite+postgres	web/generated-operator.mjs#L130	-	
 pdcmd_test.go	462	TestListPagesWithNext	verified	connect/sqlite+postgres	web/generated-operator.mjs#L82	-	
 pdcmd_test.go	517	TestAPageWithMoreSaysSoBesideTheRows	verified	connect/sqlite	tests/fleet/operator_output.rs#L107	-	
 pdcmd_test.go	569	TestAnAppCanAddAFormat	verified	connect/sqlite+postgres	web/generated-operator.mjs#L58	-	
@@ -352,7 +352,7 @@ pdcmd_test.go	793	TestATreeCanBeNarrowed	verified	cli/native	tests/fleet/operato
 pdcmd_test.go	820	TestAnIdentifierIsWhatTheSchemaSaysItIs	verified	cli/native	tests/fleet/operator-types.rs#L17	-	
 pdcmd_test.go	848	TestThereAreTwoJsons	verified	connect/sqlite+postgres	web/generated-operator.mjs#L38	-	
 pdcmd_test.go	907	TestAnIdentifierCanBeWrittenAsAUuid	verified	connect/sqlite+postgres	web/generated-operator.mjs#L54	-	
-pdcmd_test.go	973	TestAnRpcThisAppWroteGetsACommandToo	verified	connect/sqlite+postgres	web/generated-operator.mjs#L122	-	
+pdcmd_test.go	973	TestAnRpcThisAppWroteGetsACommandToo	verified	connect/sqlite+postgres	web/generated-operator.mjs#L142	-	
 pdcmd_test.go	1094	TestWhichAppThisConnectionSpeaksTo	verified	cli/native	tests/fleet/operator-types.rs#L37	-	
 pdcmd_test.go	1134	TestSharedThingIsServedLikeAnyOtherEntity	verified	connect/sqlite+postgres	web/generated-operator.mjs#L62	-	
 pdcmd_test.go	1181	TestTheConnectionIsOpenedWhenACommandRuns	verified	cli/native	tests/fleet/operator-types.rs#L122	-	
