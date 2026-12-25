@@ -30,7 +30,7 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 
 ## What is tested
 
-- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 653 reference app cases.
+- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 720 reference app cases.
 - **Schema and storage.** CI compares all 46 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
@@ -228,7 +228,7 @@ in `app.json`, keep the files in the app's database, or hand a store in with `Da
 (`paydirt::asset::Config::on` over any `paydirt::asset::flob::Stores`):
 
 ```json
-"assets": {"dir": "/var/lib/app/assets", "path": "/assets/", "max_upload_size": 67108864,
+"assets": {"dir": "/var/lib/app/assets", "path": "/files/", "max_upload_size": 67108864,
            "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
 ```
 
@@ -298,7 +298,11 @@ origin send a custom account header adds, where its `src/main.rs` reads
 `PAYDIRT_ACCOUNT_HEADER`, the line that sets `web.account_header` on
 `config.serving.web` (as the current `src/main.rs` template does), and makes
 `config` mutable there.
-A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later.
+A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later. The files are
+served at `/files/`, as payday serves them; every 0.1 release of the client asks at
+`/assets/` when told nothing, so a page on one says `path: "/files/"`. An app whose
+rows were written before keeps `"path": "/assets/"` in `assets`: a row's `ref.url`
+has the path it was written at.
 
 An app made before this with no such field needs nothing: what is generated names
 no file unless the schema has one. Once it adds one, it needs the `assets` field

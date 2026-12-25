@@ -138,7 +138,7 @@ async fn test_the_bridge_uploads_and_downloads_through_the_chain() {
         &h,
         head(
             "POST",
-            "/assets/",
+            "/files/",
             &[OCTETS, ("authorization", "Plain @acme/admin")],
             Some(content.len() as i64),
         ),
@@ -158,7 +158,7 @@ async fn test_the_bridge_uploads_and_downloads_through_the_chain() {
         &h,
         head(
             "GET",
-            &format!("/assets/{}/{digest}", id(&tenant)),
+            &format!("/files/{}/{digest}", id(&tenant)),
             &[
                 ("Accept", "application/json"),
                 ("authorization", "Plain @acme/admin"),
@@ -221,7 +221,7 @@ async fn test_the_bridge_answers_a_refusal_as_the_handler_writes_it() {
 
     let res = fetch(
         &h,
-        head("POST", "/assets/", &[OCTETS], Some(10)),
+        head("POST", "/files/", &[OCTETS], Some(10)),
         b"never kept",
         4,
     )
@@ -254,7 +254,7 @@ async fn test_the_bridge_holds_an_upload_to_the_limit() {
         // Not said, and refused as the body passes the limit.
         ("unsaid", None, vec![1u8; 1000]),
     ] {
-        let res = fetch(&h, head("POST", "/assets/", &[OCTETS], length), &body, 10).await;
+        let res = fetch(&h, head("POST", "/files/", &[OCTETS], length), &body, 10).await;
         assert!(res.err.is_none(), "{name}: {:?}", res.err);
         assert_eq!(
             res.status,
@@ -271,7 +271,7 @@ async fn test_the_bridge_holds_an_upload_to_the_limit() {
         &h,
         head(
             "POST",
-            "/assets/",
+            "/files/",
             &[("Content-Type", "application/json")],
             Some(said.len() as i64),
         ),
@@ -436,24 +436,24 @@ async fn never(r: Request) -> Response {
 #[tokio::test]
 async fn test_the_bridge_refuses_what_is_not_a_request() {
     let big = format!(
-        r#"{{"method":"GET","path":"/assets/","headers":{{"x":["{}"]}}}}"#,
+        r#"{{"method":"GET","path":"/files/","headers":{{"x":["{}"]}}}}"#,
         "a".repeat(MAX_HEAD)
     );
     for (name, h) in [
         ("not json", "GET /"),
         (
             "another host",
-            r#"{"method":"GET","path":"//example.com/assets/"}"#,
+            r#"{"method":"GET","path":"//example.com/files/"}"#,
         ),
         (
             "a url",
-            r#"{"method":"GET","path":"https://example.com/assets/"}"#,
+            r#"{"method":"GET","path":"https://example.com/files/"}"#,
         ),
-        ("no method", r#"{"method":"","path":"/assets/"}"#),
-        ("a bad method", r#"{"method":"G T","path":"/assets/"}"#),
+        ("no method", r#"{"method":"","path":"/files/"}"#),
+        ("a bad method", r#"{"method":"G T","path":"/files/"}"#),
         (
             "less than none",
-            r#"{"method":"POST","path":"/assets/","length":-1}"#,
+            r#"{"method":"POST","path":"/files/","length":-1}"#,
         ),
         ("too large", big.as_str()),
     ] {
@@ -614,7 +614,7 @@ async fn test_the_bridge_adds_nothing_of_its_stream_to_the_call() {
     let ctx = connectrpc::RequestContext::new(md);
     let m: RequestStream = Box::pin(stream::iter([
         Ok(message(
-            br#"{"method":"POST","path":"/assets/","headers":{"Content-Type":["application/octet-stream"]},"length":1}"#,
+            br#"{"method":"POST","path":"/files/","headers":{"Content-Type":["application/octet-stream"]},"length":1}"#,
         )),
         Ok(message(b"a")),
     ]));

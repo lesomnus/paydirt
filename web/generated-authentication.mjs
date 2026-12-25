@@ -48,7 +48,7 @@ try{
  const cleared="__Host-pd_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
  const clears=(r,why)=>assert.deepEqual(r.headers.getSetCookie(),[cleared],why);
  const keeps=(r,why)=>assert.deepEqual(r.headers.getSetCookie(),[],why);
- const files=(method,headers={},body)=>fetch("http://"+address+"/assets/",{method,headers:{"content-type":"application/octet-stream",...headers},body});
+ const files=(method,headers={},body)=>fetch("http://"+address+"/files/",{method,headers:{"content-type":"application/octet-stream",...headers},body});
  const envelope=v=>{const b=Buffer.from(JSON.stringify(v)),e=Buffer.alloc(5+b.length);e.writeUInt32BE(b.length,1);b.copy(e,5);return e};
  const watch=headers=>fetch("http://"+address+"/app.RobotService/Watch",{method:"POST",headers:{"content-type":"application/connect+json","connect-protocol-version":"1",...headers},body:envelope({})});
  await ok(await call("Who",jwt()),2);
@@ -85,7 +85,7 @@ try{
  const goneStream=await watch(session);clears(goneStream,"a stream's opening refusal left the dead key in place");assert.match(await goneStream.text(),/unauthenticated/);
  const short=await call("Login",jwt(),{},{value:1});await delay(1100);
  const expired=await call("Who",null,{cookie:short.headers.get("set-cookie").split(";")[0]});clears(expired,"an expired session's cookie was kept");await denied(expired,"unauthenticated");
- const sdk=await viteServer({server:{port:0,host:"127.0.0.1",proxy:{"/app.":{target:"http://"+address},"/assets":{target:"http://"+address}}},logLevel:"error"});
+ const sdk=await viteServer({server:{port:0,host:"127.0.0.1",proxy:{"/app.":{target:"http://"+address},"/files":{target:"http://"+address}}},logLevel:"error"});
  let browser;
  try{
    await sdk.listen();browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -113,7 +113,7 @@ try{
      assert.equal((await jar()).length,1,what+": the browser lost the cookie before it was told to");
      const got=await page.evaluate(async({what,body})=>{
        const r=what==="call"?await fetch("/app.RobotService/Who",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})
-         :what==="file"?await fetch("/assets/",{method:"POST",headers:{"content-type":"application/octet-stream"},body:"x"})
+         :what==="file"?await fetch("/files/",{method:"POST",headers:{"content-type":"application/octet-stream"},body:"x"})
          :await fetch("/app.RobotService/Watch",{method:"POST",headers:{"content-type":"application/connect+json"},body:new Uint8Array(body)});
        await r.arrayBuffer();return r.status;
      },{what,body:Array.from(envelope({}))});

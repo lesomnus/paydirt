@@ -179,7 +179,7 @@ async fn test_handler_uploads_claims_and_downloads() {
     let content = b"hello, file";
     let digest = digest_of(content);
 
-    let (st, hs, b) = do_(&h, Method::POST, "/assets/", content, &[]).await;
+    let (st, hs, b) = do_(&h, Method::POST, "/files/", content, &[]).await;
     assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
     assert_eq!(header(&hs, "content-type"), "application/json");
     assert_eq!(header(&hs, "etag"), format!("\"{digest}\""));
@@ -194,7 +194,7 @@ async fn test_handler_uploads_claims_and_downloads() {
     let (st, _, _) = do_(
         &h,
         Method::POST,
-        &format!("/assets/{}", id(&tenant)),
+        &format!("/files/{}", id(&tenant)),
         content,
         &[],
     )
@@ -202,7 +202,7 @@ async fn test_handler_uploads_claims_and_downloads() {
     assert_eq!(st, StatusCode::OK);
 
     // Downloaded by its digest at once: the digest is the access right.
-    let url = format!("/assets/{}/{digest}", id(&tenant));
+    let url = format!("/files/{}/{digest}", id(&tenant));
     let (st, _, b) = do_(&h, Method::GET, &url, b"", &[]).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(b, content);
@@ -261,19 +261,19 @@ async fn test_handler_routes() {
     let digest = digest_of(b"x");
     let t = id(&tenant);
     for path in [
-        format!("/assets/{}", t.to_uppercase()),
-        format!("/assets/{}", t.replace('-', "")),
-        format!("/assets/{}", id(&[0; 16])),
-        "/assets/robots".into(),
-        "/assets/@acme".into(),
-        format!("/assets/@acme/{digest}"),
-        "/assets/@".into(),
-        "/assets/__".into(),
-        "/assets/_/".into(),
-        format!("/assets/{t}/"),
-        format!("/assets/{t}/{}", digest.to_uppercase()),
-        format!("/assets/{t}/{}", digest.trim_start_matches("sha256:")),
-        format!("/assets/{t}/{digest}/x"),
+        format!("/files/{}", t.to_uppercase()),
+        format!("/files/{}", t.replace('-', "")),
+        format!("/files/{}", id(&[0; 16])),
+        "/files/robots".into(),
+        "/files/@acme".into(),
+        format!("/files/@acme/{digest}"),
+        "/files/@".into(),
+        "/files/__".into(),
+        "/files/_/".into(),
+        format!("/files/{t}/"),
+        format!("/files/{t}/{}", digest.to_uppercase()),
+        format!("/files/{t}/{}", digest.trim_start_matches("sha256:")),
+        format!("/files/{t}/{digest}/x"),
     ] {
         for m in [Method::GET, Method::POST] {
             let (st, _, b) = do_(&h, m.clone(), &path, b"x", &[]).await;
@@ -286,14 +286,14 @@ async fn test_handler_routes() {
         }
     }
 
-    let (st, hs, _) = do_(&h, Method::GET, "/assets/", b"", &[]).await;
+    let (st, hs, _) = do_(&h, Method::GET, "/files/", b"", &[]).await;
     assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&hs, "allow"), "POST");
 
     let (st, hs, _) = do_(
         &h,
         Method::POST,
-        &format!("/assets/{t}/{digest}"),
+        &format!("/files/{t}/{digest}"),
         b"x",
         &[],
     )
@@ -304,14 +304,14 @@ async fn test_handler_routes() {
     let (st, _, _) = do_(
         &h,
         Method::DELETE,
-        &format!("/assets/{t}/{digest}"),
+        &format!("/files/{t}/{digest}"),
         b"",
         &[],
     )
     .await;
     assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
 
-    let (st, _, _) = do_(&h, Method::POST, "/assets", b"x", &[]).await;
+    let (st, _, _) = do_(&h, Method::POST, "/files", b"x", &[]).await;
     assert_eq!(
         st,
         StatusCode::CREATED,
@@ -359,7 +359,7 @@ async fn test_handler_refuses_the_wrong_body() {
         "application/x-www-form-urlencoded",
         "application/xml",
     ] {
-        let mut r = request(Method::POST, "/assets/", b"x", &[]);
+        let mut r = request(Method::POST, "/files/", b"x", &[]);
         r.headers
             .insert("content-type", HeaderValue::from_str(ct).unwrap());
         let (st, _, b, _) = send(&h, r).await;
@@ -369,7 +369,7 @@ async fn test_handler_refuses_the_wrong_body() {
     let (st, _, _) = do_(
         &h,
         Method::POST,
-        "/assets/",
+        "/files/",
         b"x",
         &[("content-type", "application/octet-stream; charset=binary")],
     )
@@ -377,7 +377,7 @@ async fn test_handler_refuses_the_wrong_body() {
     assert_eq!(st, StatusCode::CREATED, "parameters are fine");
     // JSON is an ask, and a body that is not one is refused as one, and not
     // kept as a file.
-    let mut r = request(Method::POST, "/assets/", b"x", &[]);
+    let mut r = request(Method::POST, "/files/", b"x", &[]);
     r.headers
         .insert("content-type", HeaderValue::from_static("application/json"));
     let (st, _, b, _) = send(&h, r).await;
@@ -394,7 +394,7 @@ async fn test_handler_refuses_the_wrong_body() {
         .expect("the bytes the upload above sent, and nothing else");
 
     // a length said to be too long is not read
-    let mut r = request(Method::POST, "/assets/", b"", &[]);
+    let mut r = request(Method::POST, "/files/", b"", &[]);
     r.length = Some(9);
     r.body = Box::new(Unread);
     let (st, _, b, close) = send(&h, r).await;
@@ -424,7 +424,7 @@ async fn test_handler_refuses_the_wrong_body() {
     );
     // No length, which is what a stream from a client is: found out only by
     // reading, and nothing of it kept.
-    let mut r = request(Method::POST, "/assets/", b"0123456789more", &[]);
+    let mut r = request(Method::POST, "/files/", b"0123456789more", &[]);
     r.length = None;
     let (st, _, b, close) = send(&h, r).await;
     assert_eq!(
@@ -440,7 +440,7 @@ async fn test_handler_refuses_the_wrong_body() {
     );
     assert!(namespaces(&stores).await.is_empty());
 
-    let (st, _, _) = do_(&h, Method::POST, "/assets/", b"01234567", &[]).await;
+    let (st, _, _) = do_(&h, Method::POST, "/files/", b"01234567", &[]).await;
     assert_eq!(st, StatusCode::CREATED, "exactly the limit is taken");
 }
 
@@ -466,7 +466,7 @@ async fn test_handler_is_a_call_to_the_chain() {
     let (st, hs, b) = do_(
         &h,
         Method::POST,
-        &format!("/assets/{t}"),
+        &format!("/files/{t}"),
         b"x",
         &[("authorization", "Plain @a/b")],
     )
@@ -479,7 +479,7 @@ async fn test_handler_is_a_call_to_the_chain() {
     let (st, hs, b) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{t}/{digest}"),
+        &format!("/files/{t}/{digest}"),
         b"",
         &[("authorization", "Plain @a/b"), ("x-refuse", "1")],
     )
@@ -500,12 +500,12 @@ async fn test_handler_is_a_call_to_the_chain() {
             METHOD_UPLOAD,
             "Plain @a/b",
             "127.0.0.1:4242",
-            &format!("/assets/{t}"),
+            &format!("/files/{t}"),
             "",
             METHOD_DOWNLOAD,
             "Plain @a/b",
             "127.0.0.1:4242",
-            &format!("/assets/{t}/{digest}"),
+            &format!("/files/{t}/{digest}"),
             &digest,
         ]
     );
@@ -529,7 +529,7 @@ async fn test_handler_moves_the_bytes_after_the_deadline() {
             }
         };
         use futures_util::TryStreamExt;
-        let mut r = request(Method::POST, "/assets/", b"", &[]);
+        let mut r = request(Method::POST, "/files/", b"", &[]);
         r.length = None;
         r.body = Box::new(Box::pin(slow).into_async_read());
         let (st, _, b, _) = send(&h, r).await;
@@ -559,7 +559,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     let (st, _, b) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{digest}", id(&other)),
+        &format!("/files/{}/{digest}", id(&other)),
         b"",
         &[],
     )
@@ -570,7 +570,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     let (theirs, _, theirs_body) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{missing}", id(&other)),
+        &format!("/files/{}/{missing}", id(&other)),
         b"",
         &[],
     )
@@ -578,7 +578,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     let (none, _, none_body) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{missing}", id(&mine)),
+        &format!("/files/{}/{missing}", id(&mine)),
         b"",
         &[],
     )
@@ -598,7 +598,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     let (st, _, b) = do_(
         &h,
         Method::POST,
-        &format!("/assets/{}", id(&other)),
+        &format!("/files/{}", id(&other)),
         more,
         &[],
     )
@@ -615,13 +615,13 @@ async fn test_handler_asks_nothing_of_the_namespace() {
 
     // A caller of no tenant names the one it means.
     let h = Handler::new(s.clone(), Arc::new(Chain::default()));
-    let (st, _, b) = do_(&h, Method::POST, "/assets/", content, &[]).await;
+    let (st, _, b) = do_(&h, Method::POST, "/files/", content, &[]).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(refusal(&b).0, "failed_precondition");
     let (st, _, _) = do_(
         &h,
         Method::POST,
-        &format!("/assets/{}", id(&mine)),
+        &format!("/files/{}", id(&mine)),
         content,
         &[],
     )
@@ -631,7 +631,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     // And with no door at all, there is nobody whose own tenant an upload
     // that names none could mean.
     let h = Handler::new(s, Arc::new(Open));
-    let (st, _, _) = do_(&h, Method::POST, "/assets/", content, &[]).await;
+    let (st, _, _) = do_(&h, Method::POST, "/files/", content, &[]).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
 
@@ -768,7 +768,7 @@ async fn test_handler_redirects_to_what_the_store_signed() {
     let tenant = new_tenant();
     let content = b"from the bucket";
     let digest = upload(&s, &tenant, content).await;
-    let path = format!("/assets/{}/{digest}", id(&tenant));
+    let path = format!("/files/{}/{digest}", id(&tenant));
     let h = serve(s, as_(tenant));
 
     let (st, hs, _) = do_(&h, Method::GET, &path, b"", &[]).await;
@@ -799,7 +799,7 @@ async fn test_handler_redirects_to_what_the_store_signed() {
     let (st, hs, _) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{}", id(&tenant), digest_of(b"never")),
+        &format!("/files/{}/{}", id(&tenant), digest_of(b"never")),
         b"",
         &[],
     )
@@ -836,7 +836,7 @@ async fn test_handler_is_closed_as_a_call_is() {
         new_store(Arc::new(MemStores::new()), Options::default()),
         chain,
     );
-    let (st, _, b) = do_(&h, Method::POST, "/assets/", b"x", &[]).await;
+    let (st, _, b) = do_(&h, Method::POST, "/files/", b"x", &[]).await;
     assert_eq!(st, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(
         refusal(&b),
@@ -855,7 +855,7 @@ async fn test_handler_logs_a_store_failure_and_says_nothing_of_it() {
     let (st, _, b) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{}", id(&tenant), digest_of(b"x")),
+        &format!("/files/{}/{}", id(&tenant), digest_of(b"x")),
         b"",
         &[],
     )
@@ -945,7 +945,7 @@ async fn test_handler_answers_a_panic_in_the_transfer() {
     let (st, _, b) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{digest}", id(&tenant)),
+        &format!("/files/{}/{digest}", id(&tenant)),
         b"",
         &[],
     )
@@ -993,17 +993,17 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
         let content = b"asked about";
         let m = id(&mine);
         for p in [
-            "/assets/".to_owned(),
-            "/assets".into(),
-            "/assets/_".into(),
-            format!("/assets/{m}"),
+            "/files/".to_owned(),
+            "/files".into(),
+            "/files/_".into(),
+            format!("/files/{m}"),
         ] {
             let (st, hs, a, b) = ask(&h, &p, &ask_body(content)).await;
             assert_eq!(st, StatusCode::OK, "{p}: {}", String::from_utf8_lossy(&b));
             assert_eq!(a["upload"]["method"], "POST", "{p}");
             assert_eq!(
                 a["upload"]["url"],
-                format!("/assets/{m}"),
+                format!("/files/{m}"),
                 "the identifier, whatever the path said"
             );
             assert!(a["upload"].get("headers").is_none());
@@ -1012,10 +1012,10 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
         }
 
         // Sent where it was told, as the bytes always were.
-        let (st, _, _) = do_(&h, Method::POST, &format!("/assets/{m}"), content, &[]).await;
+        let (st, _, _) = do_(&h, Method::POST, &format!("/files/{m}"), content, &[]).await;
         assert_eq!(st, StatusCode::CREATED);
 
-        let (st, _, a, _) = ask(&h, "/assets/", &ask_body(content)).await;
+        let (st, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(
             a,
@@ -1023,7 +1023,7 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
             "nothing to send"
         );
 
-        let (st, _, _, b) = ask(&h, "/assets/", &ask_of(&digest_of(content), 12)).await;
+        let (st, _, _, b) = ask(&h, "/files/", &ask_of(&digest_of(content), 12)).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         let (code, msg) = refusal(&b);
         assert_eq!(code, "invalid_argument");
@@ -1037,7 +1037,7 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
             read(&s, &mine, &d).await.unwrap_err().code,
             ErrorCode::NotFound
         );
-        let (st, _, a, _) = ask(&h, "/assets/", &ask_body(theirs)).await;
+        let (st, _, a, _) = ask(&h, "/files/", &ask_body(theirs)).await;
         assert_eq!(st, StatusCode::OK);
         assert!(a.get("asset").is_some(), "{a}");
         assert_eq!(
@@ -1063,7 +1063,7 @@ async fn test_an_ask_is_held_to_the_limit() {
     let chain = Arc::new(as_(tenant));
     let h = Handler::new(Arc::new(s), chain.clone());
 
-    let (st, _, _, b) = ask(&h, "/assets/", &ask_of(&digest_of(b"nine byte"), 9)).await;
+    let (st, _, _, b) = ask(&h, "/files/", &ask_of(&digest_of(b"nine byte"), 9)).await;
     assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
     let (code, msg) = refusal(&b);
     assert_eq!(code, "resource_exhausted");
@@ -1074,7 +1074,7 @@ async fn test_an_ask_is_held_to_the_limit() {
         "refused before the door"
     );
 
-    let (st, _, a, _) = ask(&h, "/assets/", &ask_of(&digest_of(b"eight by"), 8)).await;
+    let (st, _, a, _) = ask(&h, "/files/", &ask_of(&digest_of(b"eight by"), 8)).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(a["upload"]["method"], "PUT", "exactly the limit is signed");
     assert_eq!(chain.calls.load(Ordering::SeqCst), 1);
@@ -1090,7 +1090,7 @@ async fn test_an_ask_is_held_to_the_limit() {
         format!(r#"{{"ref": {{"digest": "{x}", "size": "1"}}, "mystery": 1}}"#),
         format!(r#"{{"ref": {}{{}}}}"#, " ".repeat(MAX_ASK)),
     ] {
-        let (st, _, _, b) = ask(&h, "/assets/", &body).await;
+        let (st, _, _, b) = ask(&h, "/files/", &body).await;
         assert_eq!(
             st,
             StatusCode::BAD_REQUEST,
@@ -1124,7 +1124,7 @@ async fn test_an_ask_of_a_store_that_signs_uploads() {
     let digest = digest_of(content);
 
     let before = std::time::SystemTime::now();
-    let (st, _, a, _) = ask(&h, "/assets/_", &ask_body(content)).await;
+    let (st, _, a, _) = ask(&h, "/files/_", &ask_body(content)).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(a["upload"]["method"], "PUT");
     assert_eq!(
@@ -1151,25 +1151,25 @@ async fn test_an_ask_of_a_store_that_signs_uploads() {
     // In the pool: nothing to send, and nothing signed.
     upload(&s, &other, content).await;
     signing.signed.store(0, Ordering::SeqCst);
-    let (st, _, a, _) = ask(&h, "/assets/", &ask_body(content)).await;
+    let (st, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
     assert_eq!(st, StatusCode::OK);
     assert!(a.get("asset").is_some(), "{a}");
     assert_eq!(signing.signed.load(Ordering::SeqCst), 0);
 
     let more = b"not signed";
     signing.unavailable.store(true, Ordering::SeqCst);
-    let (st, _, a, _) = ask(&h, "/assets/", &ask_body(more)).await;
+    let (st, _, a, _) = ask(&h, "/files/", &ask_body(more)).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(a["upload"]["method"], "POST");
-    assert_eq!(a["upload"]["url"], format!("/assets/{}", id(&tenant)));
+    assert_eq!(a["upload"]["url"], format!("/files/{}", id(&tenant)));
 
     signing.unavailable.store(false, Ordering::SeqCst);
     signing.fail.store(true, Ordering::SeqCst);
-    let (st, _, _, b) = ask(&h, "/assets/", &ask_body(more)).await;
+    let (st, _, _, b) = ask(&h, "/files/", &ask_body(more)).await;
     assert_eq!(st, StatusCode::OK);
     let b = String::from_utf8_lossy(&b);
     assert!(
-        b.contains(&format!(r#""url":"/assets/{}""#, id(&tenant))),
+        b.contains(&format!(r#""url":"/files/{}""#, id(&tenant))),
         "{b}"
     );
     assert!(said().contains("did not sign an upload"));
@@ -1205,7 +1205,7 @@ async fn test_a_download_told_where_the_file_is() {
     let tenant = new_tenant();
     let content = b"from the bucket";
     let digest = upload(&s, &tenant, content).await;
-    let path = format!("/assets/{}/{digest}", id(&tenant));
+    let path = format!("/files/{}/{digest}", id(&tenant));
     let h = serve(s, as_(tenant));
 
     let before = std::time::SystemTime::now();
@@ -1312,10 +1312,10 @@ async fn test_a_name_is_spelled_three_ways() {
 
     // An upload to `@acme` lands in its tenant's namespace, and one to `_` in
     // the caller's.
-    let (st, _, b) = do_(&h, Method::POST, "/assets/@acme", content, &[]).await;
+    let (st, _, b) = do_(&h, Method::POST, "/files/@acme", content, &[]).await;
     assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
     read(&s, &theirs, &digest).await.unwrap();
-    let (st, _, _) = do_(&h, Method::POST, "/assets/_", content, &[]).await;
+    let (st, _, _) = do_(&h, Method::POST, "/files/_", content, &[]).await;
     assert_eq!(st, StatusCode::CREATED);
     read(&s, &mine, &digest).await.unwrap();
 
@@ -1326,7 +1326,7 @@ async fn test_a_name_is_spelled_three_ways() {
         format!("_/{digest}"),
         format!("{}/{digest}", id(&mine)),
     ] {
-        let (st, _, b) = do_(&h, Method::GET, &format!("/assets/{p}"), b"", &[]).await;
+        let (st, _, b) = do_(&h, Method::GET, &format!("/files/{p}"), b"", &[]).await;
         assert_eq!(st, StatusCode::OK, "{p}");
         assert_eq!(b, content);
     }
@@ -1334,32 +1334,32 @@ async fn test_a_name_is_spelled_three_ways() {
     // The door saw the path as sent, and the answer with the identifier.
     {
         let seen = chain.seen.lock().unwrap();
-        assert!(seen.contains(&format!("/assets/@acme/{digest}")));
-        assert!(seen.contains(&format!("answered /assets/{}/{digest}", id(&theirs))));
-        assert!(seen.contains(&format!("answered /assets/{}/{digest}", id(&mine))));
+        assert!(seen.contains(&format!("/files/@acme/{digest}")));
+        assert!(seen.contains(&format!("answered /files/{}/{digest}", id(&theirs))));
+        assert!(seen.contains(&format!("answered /files/{}/{digest}", id(&mine))));
         for v in seen.iter() {
             assert!(
-                !v.contains("answered /assets/@"),
+                !v.contains("answered /files/@"),
                 "an alias in a URL the server wrote"
             );
             assert!(
-                !v.contains("answered /assets/_"),
+                !v.contains("answered /files/_"),
                 "`_` in a URL the server wrote"
             );
         }
     }
 
     // An ask's answer names the identifier.
-    let (st, _, a, _) = ask(&h, "/assets/@acme", &ask_body(b"asked by alias")).await;
+    let (st, _, a, _) = ask(&h, "/files/@acme", &ask_body(b"asked by alias")).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["url"], format!("/assets/{}", id(&theirs)));
+    assert_eq!(a["upload"]["url"], format!("/files/{}", id(&theirs)));
 
     // An alias of nobody is a digest that is not there, in the same words.
     let missing = digest_of(b"nowhere");
     let (none, _, none_body) = do_(
         &h,
         Method::GET,
-        &format!("/assets/{}/{missing}", id(&mine)),
+        &format!("/files/{}/{missing}", id(&mine)),
         b"",
         &[],
     )
@@ -1367,7 +1367,7 @@ async fn test_a_name_is_spelled_three_ways() {
     let (nobody, _, nobody_body) = do_(
         &h,
         Method::GET,
-        &format!("/assets/@nobody/{digest}"),
+        &format!("/files/@nobody/{digest}"),
         b"",
         &[],
     )
@@ -1375,7 +1375,7 @@ async fn test_a_name_is_spelled_three_ways() {
     assert_eq!(nobody, StatusCode::NOT_FOUND);
     assert_eq!(none, nobody);
     assert_eq!(none_body, nobody_body);
-    let (st, _, _) = do_(&h, Method::POST, "/assets/@nobody", content, &[]).await;
+    let (st, _, _) = do_(&h, Method::POST, "/files/@nobody", content, &[]).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
     // Looked up only for a call the door admitted.
@@ -1383,7 +1383,7 @@ async fn test_a_name_is_spelled_three_ways() {
     let (st, _, _) = do_(
         &h,
         Method::GET,
-        &format!("/assets/@acme/{digest}"),
+        &format!("/files/@acme/{digest}"),
         b"",
         &[("x-refuse", "1")],
     )
@@ -1392,7 +1392,7 @@ async fn test_a_name_is_spelled_three_ways() {
     let (st, _, _) = do_(
         &h,
         Method::POST,
-        "/assets/@acme",
+        "/files/@acme",
         content,
         &[("x-refuse", "1")],
     )
@@ -1408,14 +1408,14 @@ async fn test_a_name_is_spelled_three_ways() {
     let bare = Handler::new(s.clone(), Arc::new(Open))
         .with_aliases(aliases(vec![("acme", theirs)], asked.clone()));
     for (m, p) in [
-        (Method::GET, format!("/assets/_/{digest}")),
-        (Method::POST, "/assets/_".into()),
+        (Method::GET, format!("/files/_/{digest}")),
+        (Method::POST, "/files/_".into()),
     ] {
         let (st, _, b) = do_(&bare, m.clone(), &p, content, &[]).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{m} {p}");
         assert_eq!(refusal(&b).0, "failed_precondition");
     }
-    let (st, _, _, _) = ask(&bare, "/assets/_", &ask_body(content)).await;
+    let (st, _, _, _) = ask(&bare, "/files/_", &ask_body(content)).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 
     // And without a lookup, `@alias` is no route.
@@ -1423,7 +1423,7 @@ async fn test_a_name_is_spelled_three_ways() {
     let (st, _, b) = do_(
         &plain,
         Method::GET,
-        &format!("/assets/@acme/{digest}"),
+        &format!("/files/@acme/{digest}"),
         b"",
         &[],
     )
@@ -1458,9 +1458,9 @@ async fn own_tenant_is_resolved_after_admission() {
         Unauthenticated,
     );
     for (m, p) in [
-        (Method::POST, "/assets/".to_owned()),
-        (Method::POST, "/assets/_".into()),
-        (Method::GET, format!("/assets/_/{}", digest_of(b"x"))),
+        (Method::POST, "/files/".to_owned()),
+        (Method::POST, "/files/_".into()),
+        (Method::GET, format!("/files/_/{}", digest_of(b"x"))),
     ] {
         let (st, _, b) = do_(&h, m, &p, b"x", &[]).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "{p}");

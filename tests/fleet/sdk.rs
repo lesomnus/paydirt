@@ -1,7 +1,7 @@
 //! Pinned SDK test server. Only this localhost fixture accepts Payday's Plain sign-in form.
 //!
 //! It prints its Connect address and then its HTTP address, where a page signs
-//! in (`/session`) and uploads and downloads files (`/assets/`), as payday's
+//! in (`/session`) and uploads and downloads files (`/files/`), as payday's
 //! `internal/apptest/testsrv` does: files in memory, a megabyte at most. The
 //! database is SQLite unless `PAYDIRT_SDK_DSN` names a PostgreSQL one.
 //!

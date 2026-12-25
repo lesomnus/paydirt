@@ -8,7 +8,7 @@
 //! picture. So whoever may not read the holder may not see it, the wall hides
 //! a holder of another tenant here as it does there, the limiter counts it
 //! from the caller's bucket, and the access record files it under the RPC. A
-//! download of `/assets/` asks nothing of the tenant in its path -- the digest
+//! download of `/files/` asks nothing of the tenant in its path -- the digest
 //! is the access right; this asks the row.
 use crate::{proto::app::Holder, transport::Database};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -44,7 +44,7 @@ pub fn routes(db: &Database, door: &Door) -> Router {
 
 async fn portrait(db: &Database, door: &Door, id: &str, r: Request) -> Response {
     let none = Default::default();
-    // The one spelling, as `/assets/` takes a tenant: another would be a
+    // The one spelling, as `/files/` takes a tenant: another would be a
     // second URL of the same picture.
     let Some(holder) = paydirt::parse_id(id).filter(|h| paydirt::format_id(h).as_deref() == Some(id)) else {
         return webcall::refuse(ConnectError::invalid_argument("a holder is named by its identifier"), &none);
@@ -109,7 +109,7 @@ async fn portrait(db: &Database, door: &Door, id: &str, r: Request) -> Response 
     for (k, v) in said.iter() {
         h.append(k.clone(), v.clone());
     }
-    // The rest is `/assets/`'s: told not to be sniffed or framed, run nothing
+    // The rest is `/files/`'s: told not to be sniffed or framed, run nothing
     // if opened as a document, and asked for again each time, since whoever
     // asks next may not be somebody who sees this holder.
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));

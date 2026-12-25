@@ -269,7 +269,7 @@ async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
     let s = b.served();
     let h = b.files(None);
     let content = "how to keep a robot";
-    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    let (status, _, body) = send(&h, "POST", "/files/", &[MEMBER], sized(content)).await;
     assert_eq!(status, 201, "{body}");
     let mut sent = uploaded(&body);
     sent["ref"]["url"] = json!("https://elsewhere.example/manual.pdf");
@@ -304,7 +304,7 @@ async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
 
     // A size the request says is held to the store's: a wrong one is not
     // kept, it is refused. The same bytes again are the same answer.
-    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    let (status, _, body) = send(&h, "POST", "/files/", &[MEMBER], sized(content)).await;
     assert_eq!(status, 200, "{body}");
     let mut wrong = uploaded(&body);
     wrong["ref"]["size"] = json!((content.len() + 1).to_string());
@@ -1056,14 +1056,14 @@ async fn a_file_goes_up_is_told_and_comes_down() {
     let b = build();
     let h = b.files(None);
     let content = "a file a row refers to";
-    let (status, headers, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    let (status, headers, body) = send(&h, "POST", "/files/", &[MEMBER], sized(content)).await;
     assert_eq!(status, 201, "{body}");
     let a = uploaded(&body);
     let digest = a["ref"]["digest"].as_str().unwrap().to_owned();
     assert_eq!(headers["etag"], format!("\"{digest}\"").as_str());
 
     // Before a row has it, too: the digest is the access right.
-    let path = format!("/assets/{}/{digest}", id(b.tenant));
+    let path = format!("/files/{}/{digest}", id(b.tenant));
     let (status, _, body) = send(&h, "GET", &path, &[MEMBER], nothing()).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body, content);
@@ -1114,7 +1114,7 @@ async fn a_file_is_for_whoever_knows_its_digest() {
     let b = build();
     let h = b.files(None);
     let (status, _, body) =
-        send(&h, "POST", &format!("/assets/{}", id(b.tenant)), &[MEMBER], sized("acme's")).await;
+        send(&h, "POST", &format!("/files/{}", id(b.tenant)), &[MEMBER], sized("acme's")).await;
     assert_eq!(status, 201, "{body}");
     let kept = b
         .assets
@@ -1126,12 +1126,12 @@ async fn a_file_is_for_whoever_knows_its_digest() {
     let digest = kept.reference().unwrap().digest.clone();
 
     for (m, p) in [
-        ("POST", "/assets/".to_owned()),
-        ("POST", "/assets/_".to_owned()),
-        ("POST", "/assets/@acme".to_owned()),
+        ("POST", "/files/".to_owned()),
+        ("POST", "/files/_".to_owned()),
+        ("POST", "/files/@acme".to_owned()),
         ("GET", url.clone()),
-        ("GET", format!("/assets/_/{digest}")),
-        ("GET", format!("/assets/@acme/{digest}")),
+        ("GET", format!("/files/_/{digest}")),
+        ("GET", format!("/files/@acme/{digest}")),
     ] {
         let (status, _, body) = send(&h, m, &p, &[], sized("anybody's")).await;
         assert_eq!(status, 401, "{m} {p}: {body}");
@@ -1142,25 +1142,25 @@ async fn a_file_is_for_whoever_knows_its_digest() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body, "acme's");
     let (status, _, body) =
-        send(&h, "GET", &format!("/assets/@acme/{digest}"), &[OUTSIDER], nothing()).await;
+        send(&h, "GET", &format!("/files/@acme/{digest}"), &[OUTSIDER], nothing()).await;
     assert_eq!(status, 200, "{body}");
 
     let missing = flob::Digest::from_bytes(b"never uploaded").into_string();
-    let theirs = send(&h, "GET", &format!("/assets/{}/{missing}", id(b.tenant)), &[OUTSIDER], nothing()).await;
-    let none = send(&h, "GET", &format!("/assets/{}/{missing}", id(b.other)), &[OUTSIDER], nothing()).await;
-    let nobody = send(&h, "GET", &format!("/assets/@nobody/{digest}"), &[OUTSIDER], nothing()).await;
+    let theirs = send(&h, "GET", &format!("/files/{}/{missing}", id(b.tenant)), &[OUTSIDER], nothing()).await;
+    let none = send(&h, "GET", &format!("/files/{}/{missing}", id(b.other)), &[OUTSIDER], nothing()).await;
+    let nobody = send(&h, "GET", &format!("/files/@nobody/{digest}"), &[OUTSIDER], nothing()).await;
     assert_eq!(theirs.0, 404, "{}", theirs.2);
     assert_eq!((none.0, &none.2), (theirs.0, &theirs.2));
     assert_eq!((nobody.0, &nobody.2), (theirs.0, &theirs.2));
 
     let (status, _, body) =
-        send(&h, "POST", &format!("/assets/{}", id(b.tenant)), &[OUTSIDER], sized("other's")).await;
+        send(&h, "POST", &format!("/files/{}", id(b.tenant)), &[OUTSIDER], sized("other's")).await;
     assert_eq!(status, 201, "{body}");
     b.assets
         .claim(&b.tenant, Some(&Asset::from_json(&uploaded(&body)).unwrap()))
         .await
         .expect("put in the namespace the path named");
-    let (status, _, body) = send(&h, "POST", "/assets/@acme", &[OUTSIDER], sized("by alias")).await;
+    let (status, _, body) = send(&h, "POST", "/files/@acme", &[OUTSIDER], sized("by alias")).await;
     assert_eq!(status, 201, "{body}");
     assert_eq!(b.download(b.tenant, uploaded(&body)["ref"]["digest"].as_str().unwrap()).await.as_deref(), Some("by alias"));
 }
@@ -1185,11 +1185,11 @@ async fn a_policy_decides_the_file_methods() {
         Ok(None)
     });
     let h = fleet::serve(db, "assets".into()).1.unwrap();
-    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized("x")).await;
+    let (status, _, body) = send(&h, "POST", "/files/", &[MEMBER], sized("x")).await;
     assert_eq!(status, 403, "{body}");
     assert_eq!(code_of(&body), "permission_denied");
     let (status, _, body) =
-        send(&h, "GET", &format!("/assets/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
+        send(&h, "GET", &format!("/files/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         *asked.lock().unwrap(),
@@ -1198,7 +1198,7 @@ async fn a_policy_decides_the_file_methods() {
 
     let h = b.files(None);
     let (status, _, body) =
-        send(&h, "POST", "/assets/", &[MEMBER, ("x-refuse-file", "1")], sized("refused")).await;
+        send(&h, "POST", "/files/", &[MEMBER, ("x-refuse-file", "1")], sized("refused")).await;
     assert_eq!(status, 403, "{body}");
     assert!(body.contains("application interceptor refused this file"), "{body}");
     let refused = flob::Digest::from_bytes(b"refused").into_string();
@@ -1228,14 +1228,14 @@ async fn the_file_methods_draw_on_the_callers_bucket() {
         config.with_default_header("authorization", http::HeaderValue::from_static("Bearer member")),
     );
     robots.list(request(json!({}))).await.unwrap();
-    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], sized("x")).await;
+    let (status, _, body) = send(&h, "POST", "/files/", &[MEMBER], sized("x")).await;
     assert_eq!(status, 201, "{body}");
 
     // Two of two: the upload took the second, so the RPC has none.
     let err = robots.list(request(json!({}))).await.err().unwrap();
     assert_eq!(err.code, ErrorCode::ResourceExhausted, "{err}");
     let (status, _, body) =
-        send(&h, "GET", &format!("/assets/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
+        send(&h, "GET", &format!("/files/{}/{digest}", id(b.tenant)), &[MEMBER], nothing()).await;
     assert_eq!(status, 429, "{body}");
     assert_eq!(code_of(&body), "resource_exhausted");
 }
@@ -1252,7 +1252,7 @@ async fn a_file_too_large_or_of_another_type_is_not_kept() {
     );
     let h = b.files(None);
     let content = "nine byte";
-    let (status, headers, body) = send(&h, "POST", "/assets/", &[MEMBER], sized(content)).await;
+    let (status, headers, body) = send(&h, "POST", "/files/", &[MEMBER], sized(content)).await;
     assert_eq!(status, 413, "{body}");
     assert_eq!(code_of(&body), "resource_exhausted");
     // Refused before its body was read, whose rest is then not read either.
@@ -1263,7 +1263,7 @@ async fn a_file_too_large_or_of_another_type_is_not_kept() {
         Ok::<_, std::io::Error>(bytes_of("nine ")),
         Ok(bytes_of("byte")),
     ]));
-    let (status, _, body) = send(&h, "POST", "/assets/", &[MEMBER], streamed).await;
+    let (status, _, body) = send(&h, "POST", "/files/", &[MEMBER], streamed).await;
     assert_eq!(status, 413, "{body}");
 
     let err = b
@@ -1277,7 +1277,7 @@ async fn a_file_too_large_or_of_another_type_is_not_kept() {
     let (status, _, body) = send(
         &h,
         "POST",
-        "/assets/",
+        "/files/",
         &[MEMBER, ("content-type", "multipart/form-data; boundary=x")],
         sized("x"),
     )
@@ -1307,7 +1307,7 @@ async fn an_upload_outlasts_the_call_timeout() {
     let (status, _, body) = send(
         &h,
         "POST",
-        "/assets/",
+        "/files/",
         &[MEMBER],
         paydirt_server::axum::body::Body::from_stream(slow),
     )
@@ -1332,13 +1332,13 @@ async fn a_file_is_named_by_alias_or_as_the_callers_own() {
     let h = b.files(None);
     let content = "named by alias";
     let digest = flob::Digest::from_bytes(content.as_bytes()).into_string();
-    let (status, _, body) = send(&h, "POST", "/assets/@acme", &[MEMBER], sized(content)).await;
+    let (status, _, body) = send(&h, "POST", "/files/@acme", &[MEMBER], sized(content)).await;
     assert_eq!(status, 201, "{body}");
     assert!(b.assets.open(&b.tenant, &digest).await.is_ok(), "in acme's namespace");
 
     for p in [
-        format!("/assets/@acme/{digest}"),
-        format!("/assets/_/{digest}"),
+        format!("/files/@acme/{digest}"),
+        format!("/files/_/{digest}"),
         b.assets.url(&b.tenant, &digest),
     ] {
         let (status, _, body) = send(&h, "GET", &p, &[MEMBER], nothing()).await;
@@ -1350,7 +1350,7 @@ async fn a_file_is_named_by_alias_or_as_the_callers_own() {
     let (status, _, body) = send(
         &h,
         "POST",
-        "/assets/@acme",
+        "/files/@acme",
         &[MEMBER, ("content-type", "application/json")],
         sized(&json!({"ref":{"digest":asked,"size":"5"}}).to_string()),
     )
@@ -1358,16 +1358,16 @@ async fn a_file_is_named_by_alias_or_as_the_callers_own() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         serde_json::from_str::<Value>(&body).unwrap(),
-        json!({"upload":{"method":"POST","url":format!("/assets/{}", id(b.tenant))}})
+        json!({"upload":{"method":"POST","url":format!("/files/{}", id(b.tenant))}})
     );
 
     let missing = flob::Digest::from_bytes(b"nowhere").into_string();
     let none = send(&h, "GET", &b.assets.url(&b.tenant, &missing), &[MEMBER], nothing()).await;
-    let nobody = send(&h, "GET", &format!("/assets/@nobody/{digest}"), &[MEMBER], nothing()).await;
+    let nobody = send(&h, "GET", &format!("/files/@nobody/{digest}"), &[MEMBER], nothing()).await;
     assert_eq!(nobody.0, 404, "{}", nobody.2);
     assert_eq!((none.0, &none.2), (nobody.0, &nobody.2));
 
-    let (status, _, body) = send(&h, "GET", &format!("/assets/@acme/{digest}"), &[], nothing()).await;
+    let (status, _, body) = send(&h, "GET", &format!("/files/@acme/{digest}"), &[], nothing()).await;
     assert_eq!(status, 401, "{body}");
 }
 
