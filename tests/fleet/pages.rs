@@ -44,7 +44,7 @@ async fn direct_and_network_pages_return_all_rows_and_preserve_the_original_curs
                 Call {
                     entity: "app.Robot".into(),
                     method: "List".into(),
-                    request: json!({"size":2,"order":1,"after":after}),
+                    request: json!({"size":2,"order":"ROBOT_LIST_ORDER_ALIAS","after":after}),
                 },
             )
             .unwrap();
@@ -73,7 +73,7 @@ async fn direct_and_network_pages_return_all_rows_and_preserve_the_original_curs
         http::HeaderValue::from_static("Bearer member"),
     );
     let rpc = RobotServiceClient::new(HttpClient::plaintext(), config);
-    let request: RobotListRequest = serde_json::from_value(json!({"size":2,"order":1})).unwrap();
+    let request: RobotListRequest = serde_json::from_value(json!({"size":2,"order":"ROBOT_LIST_ORDER_ALIAS"})).unwrap();
     let rows = paydirt::page::all(
         &request,
         |q| &mut q.after,

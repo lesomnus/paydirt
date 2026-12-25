@@ -12,6 +12,7 @@ include!("app.payday.holder_svc.g.rs");
 include!("app.payday.outbox.rs");
 include!("app.payday.owed.rs");
 include!("app.payday.rowseal.rs");
+include!("app.payday.storemark.rs");
 include!("app.robot.rs");
 include!("app.robot_svc.g.rs");
 #[allow(
@@ -43,6 +44,7 @@ pub mod __buffa {
         include!("app.payday.outbox.__view.rs");
         include!("app.payday.owed.__view.rs");
         include!("app.payday.rowseal.__view.rs");
+        include!("app.payday.storemark.__view.rs");
         include!("app.robot.__view.rs");
         include!("app.robot_svc.g.__view.rs");
         pub mod oneof {
@@ -109,6 +111,7 @@ pub mod __buffa {
         reg.register_json_any(super::__OUTBOX_JSON_ANY);
         reg.register_json_any(super::__OWED_JSON_ANY);
         reg.register_json_any(super::__ROW_SEAL_JSON_ANY);
+        reg.register_json_any(super::__STORE_MARK_JSON_ANY);
         reg.register_json_any(super::__CELL_JSON_ANY);
         reg.register_json_any(super::__ROBOT_JSON_ANY);
         reg.register_json_any(super::__CELL_ADD_REQUEST_JSON_ANY);
@@ -309,6 +312,10 @@ pub use self::__buffa::view::OwedOwnedView;
 pub use self::__buffa::view::RowSealView;
 #[doc(inline)]
 pub use self::__buffa::view::RowSealOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StoreMarkView;
+#[doc(inline)]
+pub use self::__buffa::view::StoreMarkOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::CellView;
 #[doc(inline)]

@@ -10,6 +10,7 @@ include!("payday.read_resource.rs");
 include!("payday.access.rs");
 include!("payday.asset.rs");
 include!("payday.grant.rs");
+include!("payday.image.rs");
 include!("payday.watch.rs");
 include!("payday.resource.rs");
 include!("payday.token.rs");
@@ -40,6 +41,7 @@ pub mod __buffa {
         include!("payday.access.__view.rs");
         include!("payday.asset.__view.rs");
         include!("payday.grant.__view.rs");
+        include!("payday.image.__view.rs");
         include!("payday.watch.__view.rs");
         include!("payday.resource.__view.rs");
         include!("payday.token.__view.rs");
@@ -75,10 +77,13 @@ pub mod __buffa {
         reg.register_json_any(super::entity::__TRAIL_JSON_ANY);
         reg.register_json_any(super::entity::trail::__RECORDED_JSON_ANY);
         reg.register_json_any(super::entity::trail::__OFF_JSON_ANY);
+        reg.register_json_any(super::entity::__CLOSED_JSON_ANY);
+        reg.register_json_any(super::entity::closed::__VERB_JSON_ANY);
         reg.register_json_any(super::entity::__SEARCH_JSON_ANY);
         reg.register_json_any(super::entity::__COLUMN_JSON_ANY);
         reg.register_json_any(super::entity::__FORMER_JSON_ANY);
         reg.register_json_any(super::entity::__GLOBAL_JSON_ANY);
+        reg.register_json_any(super::entity::global::__WRITES_JSON_ANY);
         reg.register_json_any(super::entity::__ERASE_JSON_ANY);
         reg.register_json_any(super::entity::__HARD_JSON_ANY);
         reg.register_json_any(super::entity::__LIST_JSON_ANY);
@@ -116,6 +121,9 @@ pub mod __buffa {
         reg.register_json_any(super::__GRANT_WATCH_READY_JSON_ANY);
         reg.register_json_any(super::__GRANT_LIST_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GRANT_LIST_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__EDITABLE_IMAGE_JSON_ANY);
+        reg.register_json_any(super::__IMAGE_JSON_ANY);
+        reg.register_json_any(super::__IMAGE_CROP_JSON_ANY);
         reg.register_json_any(super::__WATCH_REQUEST_JSON_ANY);
         reg.register_json_any(super::__WATCH_EVENT_JSON_ANY);
         reg.register_json_any(super::__SEARCH_REQUEST_JSON_ANY);
@@ -236,6 +244,18 @@ pub use self::__buffa::view::GrantListRequestOwnedView;
 pub use self::__buffa::view::GrantListResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::GrantListResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableImageView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableImageOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageCropView;
+#[doc(inline)]
+pub use self::__buffa::view::ImageCropOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::WatchRequestView;
 #[doc(inline)]

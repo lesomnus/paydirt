@@ -7,8 +7,9 @@
 pub enum RobotListOrder {
     /// The list's own order, which a request that names none gets.
     ROBOT_LIST_ORDER_UNSPECIFIED = 0i32,
-    ROBOT_LIST_ORDER_ALIAS = 1i32,
-    ROBOT_LIST_ORDER_ALIAS_DESC = 2i32,
+    /// The others, each numbered by its name: a number is one order's for good.
+    ROBOT_LIST_ORDER_ALIAS = 2099675479i32,
+    ROBOT_LIST_ORDER_ALIAS_DESC = 1640916041i32,
 }
 impl RobotListOrder {
     ///Idiomatic alias for [`Self::ROBOT_LIST_ORDER_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -118,8 +119,10 @@ impl ::buffa::Enumeration for RobotListOrder {
     fn from_i32(value: i32) -> ::core::option::Option<Self> {
         match value {
             0i32 => ::core::option::Option::Some(Self::ROBOT_LIST_ORDER_UNSPECIFIED),
-            1i32 => ::core::option::Option::Some(Self::ROBOT_LIST_ORDER_ALIAS),
-            2i32 => ::core::option::Option::Some(Self::ROBOT_LIST_ORDER_ALIAS_DESC),
+            2099675479i32 => ::core::option::Option::Some(Self::ROBOT_LIST_ORDER_ALIAS),
+            1640916041i32 => {
+                ::core::option::Option::Some(Self::ROBOT_LIST_ORDER_ALIAS_DESC)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -3867,6 +3870,10 @@ pub const __ROBOT_LIST_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry =
     from_json: ::buffa::type_registry::any_from_json::<RobotListResponse>,
     is_wkt: false,
 };
+/// RobotFilter is one thing a list of Robots is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -4038,8 +4045,8 @@ pub struct RobotWatchRequest {
     /// Which rows to watch, each named by its filter's ref. A filter that names
     /// no row is refused, though List takes it: what a stream is about is the
     /// rows its filters name, resolved once when it opens, and not what a List
-    /// of the same filters would answer later. The first message is that List's
-    /// answer now.
+    /// of the same filters would answer later. It begins with that List's answer
+    /// now.
     ///
     /// Required, and bounded as a List's filters are. A watch with no filters
     /// would be the whole table, forever, which is the one shape that has no cap
@@ -4052,7 +4059,8 @@ pub struct RobotWatchRequest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub filters: ::buffa::alloc::vec::Vec<RobotFilter>,
-    /// Skip what is there now and send only what changes from here.
+    /// Skip what is there now and send only what changes from here. A row erased
+    /// before this stream sent it is then not said.
     ///
     /// Off by default, and the default is the safe one: a client that does not
     /// know the current state and did not ask for it holds something wrong until
@@ -4206,7 +4214,7 @@ pub const __ROBOT_WATCH_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry =
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct RobotWatchResponse {
-    /// What changed, or -- in the first message -- everything that matches.
+    /// What changed, or -- as the stream begins -- a page of what matches.
     ///
     /// Field 1: `items`
     #[serde(
@@ -4369,8 +4377,8 @@ pub struct RobotWatchItem {
     /// caller of *that* RPC asked for and not the write it became, so an RPC
     /// written by hand is here under its own name.
     ///
-    /// Empty in the first message, which is not something anybody asked for -- it
-    /// is what is already there.
+    /// Empty for what a stream begins with, which is not something anybody asked
+    /// for -- it is what is already there.
     ///
     /// Field 3: `action`
     #[serde(

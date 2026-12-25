@@ -32,6 +32,10 @@ const OWN: &[(&str, &str)] = &[
     ("outbox", include_str!("../upstream/payday/outbox.proto")),
     ("owed", include_str!("../upstream/payday/owed.proto")),
     ("rowseal", include_str!("../upstream/payday/rowseal.proto")),
+    (
+        "storemark",
+        include_str!("../upstream/payday/storemark.proto"),
+    ),
     ("tenant", include_str!("../upstream/payday/tenant.proto")),
 ];
 

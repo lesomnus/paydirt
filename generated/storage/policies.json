@@ -97,6 +97,18 @@
           },
           {
             "name": "counterpart_tenant_id"
+          },
+          {
+            "name": "action"
+          },
+          {
+            "name": "domain"
+          },
+          {
+            "name": "trace_id"
+          },
+          {
+            "name": "caller_id"
           }
         ],
         "max": 200,
@@ -112,6 +124,11 @@
             "field": {
               "name": "id"
             }
+          }
+        ],
+        "range": [
+          {
+            "name": "date_created"
           }
         ],
         "size": 50
@@ -457,6 +474,18 @@
           "tenant_id"
         ]
       }
+    },
+    "fields": {},
+    "methods": {}
+  },
+  "app.StoreMark": {
+    "entity": {
+      "domain": 253,
+      "erase": {
+        "hard": {}
+      },
+      "global": {},
+      "own": "OWN_STORE_MARK"
     },
     "fields": {},
     "methods": {}
