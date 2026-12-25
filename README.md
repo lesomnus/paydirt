@@ -243,8 +243,10 @@ and such a POST is still served as a call, which payday answers 404.
 
 A call that panics is answered `internal error`, said on the log as `panic (/pkg.Service/Method): …`,
 and leaves its connection and the server serving; so does one that panics in the store's
-thread, whose transaction is thrown away. A session cookie this server does not know is
-cleared, and a method the deployment made public then serves the call as nobody's. An app
+thread, whose transaction is thrown away. A method the deployment made public serves
+a call whose credential names nobody here -- a session this server does not know, whose
+cookie is cleared, an expired or unknown token -- as nobody's, and says why on the log; one
+that could not be asked about is `Unavailable`. An app
 made before this takes `store.serve(packet)`, and the uses of `refused` in
 `authorize_cost`, from the current `src/transport.rs` for the last two.
 
