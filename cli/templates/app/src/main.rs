@@ -110,6 +110,8 @@ struct Config {
     #[serde(default)]
     watch: Watch,
     authentication: Option<paydirt_server::authentication::Config>,
+    /// A page's sign-in through an issuer (`Database::sign_in_routes`).
+    sign_in: Option<paydirt_server::sign_in::Config>,
     #[serde(default)]
     serving: paydirt_server::Serving,
     rate: Option<paydirt_server::Rate>,
@@ -310,6 +312,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Some(auth) = config.authentication {
         db = db.with_authentication(auth)?;
+    }
+    if let Some(page) = config.sign_in {
+        db = db.with_sign_in(page)?;
     }
     if let Ok(path) = std::env::var(paydirt::environment::PAYDIRT_POLICY_FILE) {
         let refresh = std::env::var(paydirt::environment::PAYDIRT_POLICY_REFRESH_MS)

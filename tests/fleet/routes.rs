@@ -4,6 +4,7 @@ pub fn http(db: &fleet::transport::Database, door: &paydirt_server::webcall::Doo
         .route("/login", get(|| async { "token" }))
         .route("/teapot", get(|| async { StatusCode::IM_A_TEAPOT }))
         .merge(fleet::portrait::routes(db, door))
+        .merge(db.sign_in_routes(door))
 }
 
 pub fn policy(

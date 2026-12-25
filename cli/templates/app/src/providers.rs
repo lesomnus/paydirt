@@ -1,16 +1,28 @@
 use super::{Database, Principal, tokens};
 use connectrpc::{ConnectError, RequestContext};
-use paydirt_server::authentication::{Config, Evidence, Verifier};
-use paydirt_store::auth::Sessions;
+use paydirt_server::{
+    authentication::{Config, Evidence, SESSION_COOKIE as COOKIE, Verifier},
+    axum::Router,
+    sign_in::{self, Claims, session::{self, Cookies, Who}},
+    webcall::Door,
+};
+use paydirt_store::{Packet, auth::Sessions};
+use serde_json::json;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 #[derive(Clone)]
 pub(super) struct Verified(pub Evidence);
 pub(super) struct Providers {
     verifier: Verifier,
     bindings: HashMap<String, Principal>,
-    sessions: Option<Sessions>,
+    cookies: Option<Cookies>,
+    /// The issuer whose access tokens are taken.
+    issuer: Option<String>,
+    /// A page's sign-in through an issuer ([Database::with_sign_in]).
+    page: Option<sign_in::Page>,
 }
-const COOKIE: &str = "__Host-pd_session";
+/// A holder an issuer named by their identifier, as a session is bound to
+/// them: no credential's binding is spelled so.
+const HOLDER: &str = "holder:";
 fn cookie(ctx: &RequestContext) -> Result<Option<&str>, ConnectError> {
     let mut found = None;
     for h in ctx.headers().get_all("cookie").iter() {
@@ -31,25 +43,22 @@ fn cookie(ctx: &RequestContext) -> Result<Option<&str>, ConnectError> {
     Ok(found)
 }
 impl Providers {
-    pub(super) fn uses_session(&self,ctx:&RequestContext)->Result<bool,ConnectError>{Ok(self.sessions.is_some() && ctx.header("authorization").is_none() && cookie(ctx)?.is_some())}
+    pub(super) fn uses_session(&self,ctx:&RequestContext)->Result<bool,ConnectError>{Ok(self.cookies.is_some() && ctx.header("authorization").is_none() && cookie(ctx)?.is_some())}
     pub(super) async fn verify(
         &self,
         ctx: &RequestContext,
     ) -> Result<Option<Evidence>, ConnectError> {
         if ctx.header("authorization").is_none()
-            && let Some(sessions) = &self.sessions
+            && let Some(cookies) = &self.cookies
             && let Some(key) = cookie(ctx)?
         {
             // A session this server no longer has is refused with its cookie cleared.
-            return paydirt_server::authentication::session(sessions, COOKIE, ctx, key).map(Some);
+            return paydirt_server::authentication::session(cookies.sessions(), COOKIE, ctx, key).map(Some);
         }
         self.verifier.resolve(ctx).await
     }
     pub(super) fn principal(&self, e: &Evidence, action: &str) -> Result<Principal, ConnectError> {
-        let mut p =
-            self.bindings.get(&e.binding).cloned().ok_or_else(|| {
-                ConnectError::unauthenticated("identity has no application binding")
-            })?;
+        let p = self.bound(e)?;
         if e.actions
             .as_ref()
             .is_some_and(|v| !v.iter().any(|a| paydirt::tenant::covers(a, action)))
@@ -58,6 +67,20 @@ impl Providers {
                 "method outside token grant",
             ));
         }
+        Ok(p)
+    }
+    /// Who `e` is here, narrowed as its credential is.
+    fn bound(&self, e: &Evidence) -> Result<Principal, ConnectError> {
+        let mut p = self
+            .bindings
+            .get(&e.binding)
+            .cloned()
+            .or_else(|| {
+                let (tenant, actor) = e.binding.strip_prefix(HOLDER)?.split_once('/')?;
+                let one = json!({HOLDER: {"tenant": tenant, "actor": actor}});
+                tokens(&one.to_string()).ok()?.remove(HOLDER)
+            })
+            .ok_or_else(|| ConnectError::unauthenticated("identity has no application binding"))?;
         let narrow = |current: &mut Option<Vec<Vec<u8>>>, remote: &Option<Vec<Vec<u8>>>| {
             if let Some(allowed) = remote {
                 *current = Some(match current.take() {
@@ -76,6 +99,32 @@ impl Providers {
         p.frame.token_scope = e.scope.clone();
         Ok(p)
     }
+    /// The session `e` signs a browser in to.
+    fn who(&self, e: &Evidence) -> Result<Who, ConnectError> {
+        let p = self.bound(e)?;
+        let name = |v: &[u8]| paydirt::format_id(v).unwrap_or_default();
+        let names = |v: &Option<Vec<Vec<u8>>>| v.as_ref().map(|v| v.iter().map(|id| name(id)).collect());
+        // Two narrowings of what it may call, kept apart: a name says both.
+        let actions = match (&p.methods, &e.actions) {
+            (None, None) => None,
+            (held, token) => Some(
+                (held.iter().flatten().cloned())
+                    .chain(token.iter().flatten().map(|a| format!("token:{a}")))
+                    .chain(token.iter().map(|_| "token:".to_owned()))
+                    .collect(),
+            ),
+        };
+        let id = name(p.frame.actor.as_ref().or(p.frame.account.as_ref()).map_or(&[], |v| v));
+        let tenant = name(&p.frame.tenant);
+        Ok(Who {
+            principal: serde_json::to_string(e).map_err(|_| ConnectError::internal("session encoding"))?,
+            identity: session::identity(&id, &tenant, names(&p.frame.tenants), names(&p.frame.sets), actions),
+            id,
+            tenant,
+            until: e.expires,
+            ..Default::default()
+        })
+    }
 }
 impl Database {
     pub fn with_authentication(mut self, config: Config) -> Result<Self, String> {
@@ -85,9 +134,94 @@ impl Database {
         self.providers = Some(Arc::new(Providers {
             verifier,
             bindings,
-            sessions: config.sessions.then(Sessions::default),
+            cookies: config.sessions.then(|| Cookies::new(Sessions::default())),
+            issuer: config.oidc.map(|o| o.issuer),
+            page: None,
         }));
         Ok(self)
+    }
+    /// A page's sign-in through the issuer `config` names, which
+    /// [Self::sign_in_routes] serves. After [Self::with_authentication], and
+    /// before this is cloned.
+    pub fn with_sign_in(mut self, config: sign_in::Config) -> Result<Self, String> {
+        let providers = self
+            .providers
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .filter(|p| p.cookies.is_some())
+            .ok_or("sign_in ends in a session: set authentication.sessions")?;
+        // `oidc:SUBJECT` in `bindings` names a subject and not whose.
+        if providers.issuer.as_ref().is_some_and(|i| *i != config.issuer) {
+            return Err("sign_in.issuer and authentication.oidc.issuer are not one issuer".into());
+        }
+        providers.page = Some(sign_in::Page::new(config)?);
+        Ok(self)
+    }
+    /// Where a page signs in, for `routes::http` to mount: `/session`, and
+    /// `/oidc/` through the issuer [Self::with_sign_in] named. Nothing
+    /// without `authentication.sessions`.
+    ///
+    /// A `POST /session` signs in whoever its `authorization` or its client
+    /// certificate says, for as long as that lasts. An app with a form of its
+    /// own mounts `sign_in::session::routes` itself, and reads the form there.
+    pub fn sign_in_routes(&self, door: &Door) -> Router {
+        let Some(providers) = self.providers.clone() else {
+            return Router::new();
+        };
+        let Some(cookies) = &providers.cookies else {
+            return Router::new();
+        };
+        let cookies = cookies.clone().origins(door.origins());
+        let mut routes = Router::new();
+        if let Some(page) = &providers.page {
+            let db = self.clone();
+            routes = page.routes(cookies.clone(), move |c| {
+                let db = db.clone();
+                async move { db.signed_in(c).await }
+            });
+        }
+        routes.merge(session::routes(cookies, move |head, _| {
+            let providers = providers.clone();
+            async move {
+                let ctx = RequestContext::new(head.headers).with_extensions(head.extensions);
+                let e = providers.verifier.resolve(&ctx).await?;
+                providers.who(&e.ok_or_else(|| ConnectError::unauthenticated("no credential"))?)
+            }
+        }))
+    }
+    /// Who somebody the issuer signed in is here: whom `bindings` has for
+    /// `oidc:SUBJECT`, or the holder whose identifier the subject is, with the
+    /// whole of what they may do. Anybody else is refused. An app that finds
+    /// its people by another column asks its rows here.
+    async fn signed_in(&self, c: Claims) -> Result<Who, ConnectError> {
+        let providers = self.providers.as_ref().ok_or_else(|| ConnectError::internal("no providers"))?;
+        let mut e = Evidence {
+            binding: format!("oidc:{}", c.subject),
+            method: "oidc".into(),
+            authenticated_at: c.authenticated_at,
+            expires: None,
+            actions: None,
+            tenants: None,
+            sets: None,
+            scope: String::new(),
+        };
+        if !providers.bindings.contains_key(&e.binding) {
+            let nobody = || ConnectError::permission_denied("the subject is nobody here");
+            let holder = paydirt::parse_id(&c.subject)
+                .filter(|id| paydirt::has_domain(id, 2))
+                .ok_or_else(nobody)?;
+            let tenant = {
+                let _guard = self.lock.lock_arc().await;
+                self.send(Packet::TenantOfHolder { holder: holder.to_vec() }).await?
+            };
+            use base64::Engine;
+            let tenant = tenant
+                .as_str()
+                .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+                .ok_or_else(nobody)?;
+            e.binding = format!("{HOLDER}{}/{}", hex::encode(tenant), hex::encode(holder));
+        }
+        providers.who(&e)
     }
     /// Called by an application's login handler after its normal authentication gate.
     pub fn login_cookie(
@@ -106,30 +240,21 @@ impl Database {
                 "login requires fresh credentials",
             ));
         }
-        let sessions = self
+        let (providers, cookies) = self
             .providers
             .as_ref()
-            .and_then(|p| p.sessions.as_ref())
+            .and_then(|p| Some((p, p.cookies.clone()?)))
             .ok_or_else(|| ConnectError::failed_precondition("sessions are disabled"))?;
         evidence.live()?;
-        let key = sessions
-            .issue(
-                serde_json::to_string(evidence)
-                    .map_err(|_| ConnectError::internal("session encoding"))?,
-                identity.into(),
-                ttl,
-            )
-            .map_err(super::error)?;
-        Ok(format!(
-            "{COOKIE}={key}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={}",
-            ttl.as_secs()
-        ))
+        let who = Who { identity: identity.into(), ..providers.who(evidence)? };
+        let cookie = cookies.lifetime(ttl).mint(who).map_err(super::error)?;
+        cookie.to_str().map(str::to_owned).map_err(|_| ConnectError::internal("session cookie"))
     }
     pub fn logout_cookie(&self, ctx: &RequestContext) -> Result<String, ConnectError> {
         if let Some(key) = cookie(ctx)?
-            && let Some(s) = self.providers.as_ref().and_then(|p| p.sessions.as_ref())
+            && let Some(c) = self.providers.as_ref().and_then(|p| p.cookies.as_ref())
         {
-            s.revoke(key)
+            c.sessions().revoke(key)
         }
         Ok(paydirt_server::authentication::cleared(COOKIE))
     }

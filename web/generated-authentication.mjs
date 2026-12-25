@@ -125,5 +125,18 @@ try{
  execFileSync(process.env.GENERATED_APP,["app.Holder","Erase",JSON.stringify({id:device.toString("base64")})],{env,cwd:tmp});
  const missingHolder=await call("Who",null,{cookie:proof});
  assert.equal(missingHolder.status,401);keeps(missingHolder,"a live session was cleared for naming nobody");await denied(missingHolder,"unauthenticated");
+ // `/session`, which the app mounts from one function: a page exchanges the credential it has for a cookie.
+ const at=(method,headers={})=>fetch("http://"+address+"/session",{method,headers});
+ const begun=await at("POST",{authorization:"Bearer opaque"});assert.equal(begun.status,204,await begun.clone().text());
+ const [given]=begun.headers.getSetCookie();for(const a of ["__Host-pd_session=","Secure","HttpOnly","Path=/","SameSite=Lax"])assert(given.includes(a),given);
+ const signed={cookie:given.split(";")[0]};
+ const which=await(await at("GET",signed)).json();assert.match(which.identity,/^[0-9a-f]{16}$/);assert.equal(which.tenantId,uuid(tenant));
+ await ok(await call("Who",null,{...signed,"payday-identity":which.identity}),3);
+ await denied(await call("Who",null,{...signed,"payday-identity":"other"}),"unauthenticated");
+ for(const headers of [{},{authorization:"Bearer unknown"}]){const r=await at("POST",headers);assert.equal(r.status,401);keeps(r)}
+ const foreign=await at("POST",{authorization:"Bearer opaque",origin:"http://elsewhere.example"});assert.equal(foreign.status,403);keeps(foreign);
+ const ended=await at("DELETE",signed);assert.equal(ended.status,204);assert.deepEqual(ended.headers.getSetCookie(),[cleared]);
+ const asked=await at("GET",signed);assert.equal(asked.status,401);clears(asked);
+ await denied(await call("Who",null,signed),"unauthenticated");
  console.log("Verified OIDC audience, expiry, rotated keys, remote grants and browser cookie sessions end to end.");
 }finally{if(child){const ended=new Promise(r=>child.once("exit",r));child.kill();await ended}await stop(provider);await rm(tmp,{recursive:true,force:true})}

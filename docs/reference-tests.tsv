@@ -261,7 +261,7 @@ notify_test.go	388	TestNotifySharesTheBusinessTransaction	verified	store/sqlite+
 notify_test.go	440	TestNotifyListenReconcilesCreationReceiptsAndPolicyRevocation	verified	connect/postgres+nats	web/generated-replicas.mjs#L86	-	
 notify_test.go	498	TestNotifyCrossReplicaListen	verified	connect/postgres+nats	web/generated-replicas.mjs#L86	-	
 notify_test.go	564	TestNotifyPolicyReadsTheBusinessTransaction	verified	store/sqlite+postgres	runtime/tests/notify_policy.rs#L61	-	
-oidc_test.go	62	TestAPageSignsInThroughAnIssuerAndIsServedAsSomebody	tracked			210	
+oidc_test.go	62	TestAPageSignsInThroughAnIssuerAndIsServedAsSomebody	verified	connect/cookies-sqlite	tests/fleet/sign_in.rs#L106	-	
 opensearch_test.go	113	TestOpenSearchFindsWhatACallSavedAtOnce	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L385	-	
 opensearch_test.go	235	TestOpenSearchDownIsUnavailableAndWritesGoOn	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L528	-	
 opensearch_test.go	281	TestOpenSearchReindexesWithoutInterruption	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L575	-	
