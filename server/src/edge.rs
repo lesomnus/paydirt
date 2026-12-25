@@ -39,6 +39,21 @@ fn fail(status: StatusCode, code: &str, message: String) -> Response {
     )
 }
 
+/// A path that is read and never written to, asked by another method.
+pub(crate) fn refused_method(path: &str, method: &Method) -> Response {
+    let mut res = fail(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "unimplemented",
+        format!("{path} does not take {method}; it takes GET, HEAD"),
+    );
+    res.headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+    res
+}
+pub(crate) async fn only_read(req: Request<Body>) -> Response {
+    refused_method(req.uri().path(), req.method())
+}
+
 fn said(status: StatusCode, body: String) -> Response {
     let mut res = Response::new(Body::from(body));
     *res.status_mut() = status;

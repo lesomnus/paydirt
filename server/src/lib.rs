@@ -150,6 +150,26 @@ pub struct Serving {
     pub deadline_ms: Option<u64>,
     pub max_message_bytes: Option<usize>,
     pub otlp_traces_endpoint: Option<String>,
+    /// How long the server goes on as it was once it is told to stop, while
+    /// `/readyz` answers 503 ([ready::Ready::stop]): payday's `serve.Stop.Drain`.
+    /// None where nothing is said. Whatever sends the signal has to wait that
+    /// much longer before it kills.
+    #[serde(default)]
+    pub drain_ms: u64,
+    /// Serves gRPC's reflection, which tells the whole schema to anybody
+    /// ([reflection]). Off unless it is said.
+    #[serde(default)]
+    pub allow_reflection: bool,
+    /// A built single-page app, served at every path nothing else takes ([page]).
+    pub page: Option<page::Config>,
+    /// What `/readyz` asks. The app hands it in, and with none neither probe
+    /// is served.
+    #[serde(skip)]
+    pub ready: Option<Arc<ready::Ready>>,
+    /// The app's schema as a `google.protobuf.FileDescriptorSet`, for
+    /// `allow_reflection`. The app hands it in.
+    #[serde(skip)]
+    pub descriptors: Option<&'static [u8]>,
     /// The full name of the message each RPC path (`app.RobotService/List`)
     /// takes, which a body that is not one is told it is not. The app hands
     /// it in from its descriptors.
@@ -262,6 +282,34 @@ pub fn connect_service(router: Arc<connectrpc::Router>, spec: &Serving) -> Resul
     Ok(Router::new().fallback_service(service))
 }
 
+/// What a listener answers where the app has no route of its own: the calls of
+/// `router`, and beside them what `spec` asks for of the process -- the probes,
+/// reflection, and the page at every path that is nobody else's. An app's route
+/// at one of these paths is the app's.
+fn beside_calls(router: Arc<connectrpc::Router>, spec: &mut Serving) -> Result<Router> {
+    let calls = connect_service(router.clone(), spec)?;
+    let mut routes = ready::mount(Router::new(), spec);
+    if spec.allow_reflection {
+        let schema = spec
+            .descriptors
+            .ok_or("serving.allow_reflection: this app hands the server no schema to tell")?;
+        let service =
+            ConnectRpcService::from_arc(Arc::new(reflection::router(schema, router.methods())?));
+        for path in reflection::paths() {
+            routes = routes.route_service(&path, service.clone());
+        }
+    }
+    let Some(page) = spec.page.take() else {
+        return Ok(routes.fallback_service(calls));
+    };
+    let services = router
+        .methods()
+        .filter_map(|m| m.trim_start_matches('/').split_once('/'))
+        .map(|(service, _)| service.to_owned())
+        .collect();
+    Ok(routes.fallback_service(page::beside(calls, services, page::Page::new(page)?)))
+}
+
 /// The most a message may be under `spec`.
 pub(crate) fn message_bytes(spec: &Serving) -> usize {
     spec.max_message_bytes.unwrap_or(MESSAGE_BYTES)
@@ -279,12 +327,12 @@ impl Host {
     /// Mount application HTTP handlers on the same listener and CORS stack as Connect and gRPC.
     pub async fn bind_with_routes(
         addr: SocketAddr,
-        spec: Serving,
+        mut spec: Serving,
         service_name: &str,
         router: impl Into<Arc<connectrpc::Router>>,
         app: Router,
     ) -> Result<Self> {
-        let service = connect_service(router.into(), &spec)?;
+        let service = beside_calls(router.into(), &mut spec)?;
         let primary = spec.tls.map(tls).transpose()?;
         let web = spec
             .web
@@ -423,6 +471,9 @@ impl Listener {
                 }
             }
         }
+        // Closed first: a caller that comes now is refused and goes to another
+        // process, rather than waiting on one that answers nobody new.
+        drop(self.socket);
         while connections.join_next().await.is_some() {}
         Ok(())
     }
@@ -528,4 +579,7 @@ impl Limiter {
 
 pub mod assets;
 pub mod authentication;
+pub mod page;
+pub mod ready;
+mod reflection;
 pub mod webcall;

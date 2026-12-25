@@ -69,6 +69,11 @@ pub async fn serve(h: &Handler, req: Request) -> Response {
             body: Box::new(body),
         })
         .await;
+    written(res)
+}
+
+/// `res` as the server writes it.
+pub(crate) fn written(res: handler::Response) -> Response {
     let mut out = Response::new(match res.body {
         handler::Body::Empty => Body::empty(),
         handler::Body::Full(b) => Body::from(b),
