@@ -290,14 +290,7 @@ async fn test_handler_routes() {
     assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&hs, "allow"), "POST");
 
-    let (st, hs, _) = do_(
-        &h,
-        Method::POST,
-        &format!("/files/{t}/{digest}"),
-        b"x",
-        &[],
-    )
-    .await;
+    let (st, hs, _) = do_(&h, Method::POST, &format!("/files/{t}/{digest}"), b"x", &[]).await;
     assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&hs, "allow"), "GET, HEAD");
 
