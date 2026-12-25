@@ -12,6 +12,27 @@ type Object = Map<String, Value>;
 /// below them.
 pub const MAX_SELECT_DEPTH: usize = 8;
 
+/// What a read of a row holds it for, until its transaction ends.
+#[derive(Clone, Copy)]
+pub(crate) enum Lock {
+    /// A write of it: the lock its `UPDATE` takes anyway, one statement
+    /// earlier. A transaction that has added a row referring to this one holds
+    /// `FOR KEY SHARE` on it, which this does not wait for: two of them that
+    /// each then write it both commit, where `FOR UPDATE` is a deadlock.
+    Write,
+    /// Its removal, whose `DELETE` takes `FOR UPDATE`. The rows that link to
+    /// it are taken away before, so one being added is waited for here.
+    Delete,
+}
+impl Lock {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Write => " FOR NO KEY UPDATE",
+            Self::Delete => " FOR UPDATE",
+        }
+    }
+}
+
 impl Transaction<'_> {
     pub(crate) fn field_type<'a>(&'a self, f: &'a Field) -> Result<&'a Field> {
         if f.target.is_empty() {
@@ -276,7 +297,7 @@ impl Transaction<'_> {
         check_reference(self.model, e, key, at)
     }
     pub(crate) fn lookup(&mut self, e: &Entity, key: &Value, lock: bool) -> Result<Value> {
-        self.lookup_at(e, key, lock, "")
+        self.lookup_at(e, key, lock.then_some(Lock::Write), "")
     }
     /// The row `key` names, read with the wall: by its key, or by a name,
     /// each row the name goes through read with the wall of its own entity
@@ -287,7 +308,7 @@ impl Transaction<'_> {
         &mut self,
         e: &Entity,
         key: &Value,
-        lock: bool,
+        lock: Option<Lock>,
         at: &str,
     ) -> Result<Value> {
         self.check_reference(e, key, at)?;
@@ -309,10 +330,9 @@ impl Transaction<'_> {
             let p = q.param(b, self.db.dialect());
             where_.push(format!("r.{}={p}", quote(&f.column())));
         }
-        let suffix = if lock && self.db.dialect() == Dialect::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
+        let suffix = match lock {
+            Some(lock) if self.db.dialect() == Dialect::Postgres => lock.sql(),
+            _ => "",
         };
         q.sql = format!(
             "SELECT {} AS value FROM {} AS r WHERE {}{suffix}",
@@ -722,14 +742,14 @@ impl Transaction<'_> {
         // is looked for too, as the gate's read of the edge refuses it first:
         // whatever row the request names, it is answered for this.
         self.check_edges(e, req, |f| !f.immutable)?;
-        // Read under the row's lock: `FOR UPDATE` on PostgreSQL, and on SQLite
-        // the write transaction, which is begun IMMEDIATE and so is the only
+        // Read under the row's lock: `FOR NO KEY UPDATE` on PostgreSQL, and on
+        // SQLite the write transaction, which is begun IMMEDIATE and so is the only
         // one. The version this write stamps is decided from what this read
         // finds, so a writer that waits here stamps past the one it waited
         // for. Without the lock it would read the row as it was, wait only at
         // its UPDATE, and stamp a version earlier than the one it overwrites
         // (runtime/tests/reference_cases/times.rs).
-        let row = self.lookup_at(e, &req["ref"], true, "ref")?;
+        let row = self.lookup_at(e, &req["ref"], Some(Lock::Write), "ref")?;
         let mut q = Query::new("");
         let mut sets = Vec::new();
         for f in &e.fields {
@@ -815,7 +835,11 @@ impl Transaction<'_> {
         self.image(e, updated, &Value::Null)
     }
     pub(crate) fn erase(&mut self, e: &Entity, reference: &Value) -> Result<Value> {
-        let row = match self.lookup_at(e, reference, true, "") {
+        let lock = match e.erased() {
+            Some(_) => Lock::Write,
+            None => Lock::Delete,
+        };
+        let row = match self.lookup_at(e, reference, Some(lock), "") {
             Ok(row) => row,
             Err(e) if e.code == "not_found" => return Ok(json!({"erased":false})),
             Err(e) => return Err(e),
@@ -954,7 +978,7 @@ impl Transaction<'_> {
             "List" => self.list(e, req),
             "Get" => {
                 self.selection(e, &req["select"])?;
-                let row = self.lookup_at(e, &req["ref"], false, "ref")?;
+                let row = self.lookup_at(e, &req["ref"], None, "ref")?;
                 self.image(e, row, &req["select"])
             }
             "Patch" => self.patch(e, req, "Patch"),

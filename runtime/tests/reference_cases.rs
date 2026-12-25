@@ -2267,5 +2267,8 @@ mod relation;
 #[path = "reference_cases/refused.rs"]
 mod refused;
 
+#[path = "reference_cases/range.rs"]
+mod range;
+
 #[path = "reference_cases/trail.rs"]
 mod trail;

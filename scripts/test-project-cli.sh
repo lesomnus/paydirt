@@ -49,7 +49,7 @@ grep -Fq '"@lesomnus/payday": "^0.1.12"' sandbox/package.json
 mkdir -p sandbox/node_modules/@lesomnus/grpc-dgram
 echo '{"version":"0.1.0"}' >sandbox/node_modules/@lesomnus/grpc-dgram/package.json
 if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
-grep -Fq 'sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.1' "$work/diag"
+grep -Fq 'sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.4' "$work/diag"
 rm -rf sandbox/node_modules sandbox/sandbox.js
 touch sandbox/client.js sandbox/modules.js sandbox/link.ts
 sed -i 's|"@lesomnus/grpc-dgram": "^0.1.4"|"@lesomnus/grpc-dgram": "0.1.0"|' sandbox/package.json

@@ -439,9 +439,7 @@ pub fn generate(work: &Path) -> Result<()> {
             let request = if method["client_stream"] == true {
                 "Ok(serde_json::Value::Null)".into()
             } else {
-                format!(
-                    "serde_json::to_value({arg}.to_owned_message()).map_err(|_|connectrpc::ConnectError::invalid_argument(\"invalid access request\"))"
-                )
+                format!("::paydirt::refusal::request(&{arg}.to_owned_message())")
             };
             let finish = if method["server_stream"] == true {
                 format!(
@@ -668,7 +666,7 @@ pub fn generate(work: &Path) -> Result<()> {
         /// claimed, and `None` when it sets none.
         #[allow(dead_code)]
         async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(db: &Database, ctx: &RequestContext, entity: &'static str, method: &'static str, fields: &'static [::paydirt::asset::gate::Field], request: &M) -> Result<Option<M>, ::connectrpc::ConnectError> {
-            let value = ::serde_json::to_value(request).map_err(|_| ::connectrpc::ConnectError::invalid_argument("invalid request"))?;
+            let value = ::paydirt::refusal::request(request)?;
             let claimed = ::paydirt::asset::gate::claim(db.assets().map(|s| &**s), method, fields, &value, |row| db.asset_tenant(ctx, entity, row)).await?;
             claimed.map(|v| ::serde_json::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
         }

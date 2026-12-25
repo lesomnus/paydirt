@@ -39,7 +39,88 @@ fn to_cursor(field: &Field, v: &Value) -> Result<Value> {
     Ok(v.clone())
 }
 
+/// A field of an entity's `<Entity>Filter` but its `ref`: what a filter that
+/// sets it holds a row to.
+pub(crate) struct Condition<'a> {
+    pub name: String,
+    pub number: u32,
+    field: &'a Field,
+    side: Side,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Is,
+    From,
+    Until,
+}
+/// The condition the filter field `json` is, by what `list` declares: a field
+/// of `by` is the entity's own, at its number, and one of `range` is two, the
+/// halves of `[<field>_from, <field>_until)`, at `1000 + 2n` and `1001 + 2n`.
+pub(crate) fn condition<'a>(e: &'a Entity, list: &Value, json: &str) -> Option<Condition<'a>> {
+    let declared = |key: &str| {
+        list[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| e.field(v["name"].as_str()?).ok())
+    };
+    let by = declared("by").map(|f| (f.name.clone(), f.number, f, Side::Is));
+    let range = declared("range").flat_map(|f| {
+        let n = 1000 + 2 * f.number;
+        [
+            (format!("{}_from", f.name), n, f, Side::From),
+            (format!("{}_until", f.name), n + 1, f, Side::Until),
+        ]
+    });
+    by.chain(range)
+        .find(|(name, ..)| heck::AsLowerCamelCase(name).to_string() == json)
+        .map(|(name, number, field, side)| Condition {
+            name,
+            number,
+            field,
+            side,
+        })
+}
+/// Whether the interval from `a` until `b` holds anything: two bounds of one
+/// field, which is a time or an integer.
+fn before(a: &Bind, b: &Bind) -> bool {
+    match (a, b) {
+        (Bind::Text(a), Bind::Text(b)) => a < b,
+        (Bind::Integer(a), Bind::Integer(b)) => a < b,
+        (Bind::Big(a), Bind::Big(b)) => a < b,
+        _ => false,
+    }
+}
+
 impl Transaction<'_> {
+    /// The rows whose `c.field` is on the side of the bound `v` that `c` says.
+    /// A NULL is on neither. An interval that holds nothing is refused at its
+    /// `_until`, since no row could match it.
+    fn bounded(
+        &mut self,
+        q: &mut Query,
+        filter: &Value,
+        c: &Condition<'_>,
+        v: &Value,
+    ) -> Result<String> {
+        let bound = |name: &str, v: &Value| value::bind(c.field, v).map_err(|err| err.at(name));
+        let from = format!("{}_from", c.field.name);
+        if c.side == Side::Until
+            && let Some(v0) = filter.get(heck::AsLowerCamelCase(&from).to_string())
+            && !before(&bound(&from, v0)?, &bound(&c.name, v)?)
+        {
+            let until = &c.name;
+            return Err(Fault::field(
+                until,
+                &format!(
+                    "{from} is not before {until}, and the interval is [{from}, {until}): it holds nothing, so no row could match"
+                ),
+            ));
+        }
+        let param = q.param(bound(&c.name, v)?, self.db.dialect());
+        let op = if c.side == Side::From { ">=" } else { "<" };
+        Ok(format!("r.{}{op}{param}", quote(&c.field.column())))
+    }
     fn same(&mut self, q: &mut Query, f: &Field, v: &Value) -> Result<String> {
         let bound = match self.resolved(f, v) {
             Ok(b) => b,
@@ -83,17 +164,13 @@ impl Transaction<'_> {
                     and.push(self.same(q, f, part)?);
                 }
             } else {
-                let name = spec["by"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v["name"].as_str())
-                    .find(|field| heck::AsLowerCamelCase(*field).to_string() == *name)
-                    .ok_or_else(|| {
-                        Fault::field(&heck::AsSnakeCase(name).to_string(), "undeclared filter")
-                    })?;
-                let f = e.field(name).map_err(Fault::invalid)?;
-                if f.collection == "map" {
+                let c = condition(e, spec, name).ok_or_else(|| {
+                    Fault::field(&heck::AsSnakeCase(name).to_string(), "undeclared filter")
+                })?;
+                let (name, f) = (c.name.as_str(), c.field);
+                if c.side != Side::Is {
+                    and.push(self.bounded(q, filter, &c, v)?);
+                } else if f.collection == "map" {
                     let entries = v
                         .as_object()
                         .ok_or_else(|| Fault::field(name, "expected label map"))?;
@@ -120,7 +197,7 @@ impl Transaction<'_> {
             }
         }
         if and.is_empty() {
-            return Err(Fault::invalid("filter names nothing"));
+            return Err(Fault::invalid("a filter that names nothing"));
         }
         Ok(format!("({})", and.join(" AND ")))
     }

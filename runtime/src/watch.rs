@@ -10,7 +10,49 @@ pub(crate) fn install(db: &mut dyn Driver) -> Result<()> {
         INSERT INTO paydirt_watch_clock (id,revision) VALUES (1,0) ON CONFLICT (id) DO NOTHING;
         CREATE TABLE IF NOT EXISTS paydirt_watch_state (entity TEXT NOT NULL, object_id TEXT NOT NULL, revision BIGINT NOT NULL, action TEXT NOT NULL, PRIMARY KEY (entity,object_id));")
 }
+/// The fields the filter `f` sets beside its `ref`. A map is set when it holds
+/// something, and anything else by being there: a zero is a condition.
+fn beside<'a>(e: &'a Entity, f: &'a Value) -> impl Iterator<Item = &'a str> {
+    let map = |k: &str| {
+        e.fields
+            .iter()
+            .any(|f| f.json == k && f.collection == "map")
+    };
+    f.as_object()
+        .into_iter()
+        .flatten()
+        .filter(move |(k, v)| *k != "ref" && !(**v == json!({}) && map(k)))
+        .map(|(k, _)| k.as_str())
+}
+/// Whether a Watch of `e` takes the filter `f`: it names a row, and that is all.
+pub(crate) fn takes(e: &Entity, f: &Value) -> bool {
+    f.get("ref").is_some() && beside(e, f).next().is_none()
+}
+
 impl Transaction<'_> {
+    /// Why a Watch does not take the filter `f` of `e`, if it does not. A List
+    /// reads every field a filter sets as one more condition, so a stream that
+    /// went on the `ref` and dropped the rest would be the same filter meaning
+    /// two things. The field named is the lowest numbered.
+    fn untaken(&self, e: &Entity, f: &Value) -> Option<Fault> {
+        if f.get("ref").is_none() {
+            return Some(Fault::invalid(
+                "a watch says which rows it is about by naming them",
+            ));
+        }
+        let list = self.policies.get(&e.name).map(|p| &p.entity["list"]);
+        let (_, also) = beside(e, f)
+            .map(
+                |k| match list.and_then(|list| crate::list::condition(e, list, k)) {
+                    Some(c) => (c.number, c.name),
+                    None => (u32::MAX, heck::AsSnakeCase(k).to_string()),
+                },
+            )
+            .min()?;
+        Some(Fault::invalid(format!(
+            "a watch takes a ref and nothing beside it, and this filter also sets {also}, which only a List applies"
+        )))
+    }
     pub(crate) fn changed(&mut self, e: &Entity, row: &Value, method: &str) -> Result<()> {
         if !self
             .policies
@@ -64,26 +106,23 @@ impl Transaction<'_> {
                 ))
                 .at("filters")
             })?;
-        let rev = self.watch_clock()?;
         let key = e.key().map_err(Fault::internal)?;
+        let mut rev = 0;
         let mut ids = Vec::new();
+        // Filter by filter, each for what it says and then for its row: one
+        // whose row is missing is answered before a later one is looked at.
         for (i, f) in fs.iter().enumerate() {
-            let row = self
-                .lookup(
-                    e,
-                    f.get("ref").ok_or_else(|| {
-                        Fault::invalid("a watch says which rows it is about by naming them")
-                            .at(&format!("filters[{i}]"))
-                    })?,
-                    false,
-                )
-                // At the reference, whatever of it is wrong, as payday's.
-                .map_err(|err| match err.code.as_str() {
-                    "invalid_argument" => {
-                        Fault::invalid(err.message).at(&format!("filters[{i}].ref"))
-                    }
-                    _ => err,
-                })?;
+            if let Some(err) = self.untaken(e, f) {
+                return Err(err.at(&format!("filters[{i}]")));
+            }
+            // At the reference, whatever of it is wrong, as payday's.
+            self.check_reference(e, &f["ref"], "")
+                .map_err(|err| Fault::invalid(err.message).at(&format!("filters[{i}].ref")))?;
+            if i == 0 {
+                // Before the first row, and not before a request that reads none.
+                rev = self.watch_clock()?;
+            }
+            let row = self.lookup(e, &f["ref"], false)?;
             let id = &row[&key.json];
             if !ids.contains(id) {
                 ids.push(id.clone());

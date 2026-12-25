@@ -175,8 +175,8 @@ const SANDBOX_PAGE: &[(&str, &str, &str)] = &[
     ),
     (
         "@lesomnus/grpc-dgram",
-        "0.1.1",
-        "an older one starts the server without its env",
+        "0.1.4",
+        "an older one drops a refusal's fields and reason, and does not ask for a door",
     ),
 ];
 fn sandbox_page() -> Vec<(&'static str, &'static str, &'static str)> {
@@ -567,7 +567,7 @@ mod tests {
         fs::create_dir_all(dir.join("node_modules/@lesomnus/grpc-dgram")).unwrap();
         let write = |payday: &str| {
             let deps = serde_json::json!({"dependencies": {
-                "@lesomnus/payday": payday, "@lesomnus/grpc-dgram": "^0.1.1"}});
+                "@lesomnus/payday": payday, "@lesomnus/grpc-dgram": "^0.1.4"}});
             fs::write(dir.join("package.json"), deps.to_string()).unwrap();
         };
         write("^0.1.2");
@@ -582,14 +582,14 @@ mod tests {
 
         write("^0.1.12");
         let installed = dir.join("node_modules/@lesomnus/grpc-dgram/package.json");
-        fs::write(&installed, r#"{"version":"0.1.0"}"#).unwrap();
+        fs::write(&installed, r#"{"version":"0.1.3"}"#).unwrap();
         let err = sandbox_floors(root.path()).unwrap_err().to_string();
         assert_eq!(
             err,
-            "sandbox/node_modules has @lesomnus/grpc-dgram 0.1.0, below 0.1.1: an older one starts the server without its env. Run `npm install` in sandbox/"
+            "sandbox/node_modules has @lesomnus/grpc-dgram 0.1.3, below 0.1.4: an older one drops a refusal's fields and reason, and does not ask for a door. Run `npm install` in sandbox/"
         );
 
-        fs::write(&installed, r#"{"version":"0.1.1"}"#).unwrap();
+        fs::write(&installed, r#"{"version":"0.1.4"}"#).unwrap();
         sandbox_floors(root.path()).unwrap();
         // A range that is not a plain version is the app's own.
         write("file:../payday/ts");
@@ -621,6 +621,6 @@ mod tests {
         .unwrap();
         let after: Value = serde_json::from_str(&report.edits[0].after).unwrap();
         assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.1.12");
-        assert_eq!(after["dependencies"]["@lesomnus/grpc-dgram"], "0.1.1");
+        assert_eq!(after["dependencies"]["@lesomnus/grpc-dgram"], "0.1.4");
     }
 }

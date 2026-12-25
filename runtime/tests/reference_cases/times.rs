@@ -405,3 +405,79 @@ fn an_erase_that_keeps_the_row_stamps_a_version_past_the_one_it_held() {
         );
     });
 }
+
+/// payday's version_test.go:252: two transactions that each add a row of a
+/// tenant and then write the tenant both commit. Each holds `FOR KEY SHARE` on
+/// the tenant for its row's foreign key, which a write's `FOR NO KEY UPDATE`
+/// does not wait for; read `FOR UPDATE`, each waited for the other. `name` is
+/// written, since no foreign key can name it. PostgreSQL's: SQLite writes one
+/// transaction at a time.
+#[test]
+fn two_transactions_adding_to_a_tenant_both_write_it() {
+    use std::{sync::mpsc, time::Duration};
+    backends(|f, url, _| {
+        if !url.starts_with("postgres") {
+            return;
+        }
+        // An entity that is watched ticks the one watch clock as it is written,
+        // so the second Add would wait for the first transaction, and the two
+        // would never hold the tenant at once.
+        let mut unwatched = f.policies.clone();
+        for p in unwatched.as_object_mut().unwrap().values_mut() {
+            if let Some(entity) = p["entity"].as_object_mut() {
+                entity.remove("watch");
+            }
+        }
+        let mut setup = f.open(url, &unwatched, false);
+        let (t, _) = world(&mut setup);
+        let who = frame(t, paydirt::mint(2), &[t], "");
+        let (done, finished) = mpsc::channel();
+        // Each is told by the other that its row was added. A side that fails
+        // hangs up, and the other then fails too rather than wait.
+        let (to_second, from_first) = mpsc::channel();
+        let (to_first, from_second) = mpsc::channel();
+        let sides = [
+            ("first", to_second, from_second),
+            ("second", to_first, from_first),
+        ];
+        for (alias, added, other) in sides {
+            let mut db = f.open(url, &unwatched, false);
+            let (who, done) = (who.clone(), done.clone());
+            std::thread::spawn(move || {
+                let mut run = || -> paydirt_store::Result<Value> {
+                    let id = || alias.to_owned();
+                    db.handle(Packet::Begin {
+                        id: id(),
+                        frame: who.clone(),
+                    })?;
+                    let add = json!({"tenant":owner(t),"alias":alias});
+                    db.handle(Packet::Call {
+                        id: id(),
+                        call: call("Robot", "Add", add),
+                    })?;
+                    added.send(()).unwrap();
+                    other.recv_timeout(Duration::from_secs(20)).unwrap();
+                    let name = json!({"ref":owner(t),"dateUpdatedForce":true,"name":format!("named by {alias}")});
+                    db.handle(Packet::Call {
+                        id: id(),
+                        call: call("Tenant", "Patch", name),
+                    })?;
+                    db.handle(Packet::Finish {
+                        id: id(),
+                        commit: true,
+                    })
+                };
+                done.send(run()).unwrap();
+            });
+        }
+        drop(done);
+        for _ in 0..2 {
+            finished
+                .recv_timeout(Duration::from_secs(30))
+                .expect("a transaction never ended")
+                .unwrap();
+        }
+        let robots = invoke(&mut setup, &who, call("Robot", "List", json!({}))).unwrap();
+        assert_eq!(robots["items"].as_array().unwrap().len(), 2);
+    });
+}

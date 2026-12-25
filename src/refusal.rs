@@ -162,6 +162,30 @@ pub fn violating<'a>(
     err.with_detail(detail("google.rpc.BadRequest", &all))
 }
 
+/// `request` as the JSON a store is handed. A value JSON has no form for, such
+/// as a `Timestamp` out of its range, is refused at its field.
+pub fn request<T: Serialize>(request: &T) -> Result<serde_json::Value, ConnectError> {
+    let mut track = serde_path_to_error::Track::new();
+    let json = serde_path_to_error::Serializer::new(serde_json::value::Serializer, &mut track);
+    request.serialize(json).map_err(|err| {
+        let why = err.to_string();
+        let path = track.path();
+        if path.iter().next().is_none() {
+            return ConnectError::invalid_argument(why);
+        }
+        // The path is of JSON names, and a violation's of proto names.
+        let mut field = String::new();
+        for c in path.to_string().chars() {
+            if c.is_ascii_uppercase() {
+                field.push('_');
+            }
+            field.push(c.to_ascii_lowercase());
+        }
+        let err = ConnectError::invalid_argument(format!("{field}: {why}"));
+        violating([(&*field, &*why)], err)
+    })
+}
+
 /// The reason of payday's `err` says, if it says one this server knows.
 pub fn reason_of(err: &ConnectError) -> Option<Reason> {
     let said = said(err)?;
@@ -326,6 +350,41 @@ mod tests {
             reason_of(&because(Reason::RowInUse, app)),
             Some(Reason::RowInUse)
         );
+    }
+
+    #[test]
+    fn a_value_json_has_no_form_for_is_refused_at_its_field() {
+        struct Never;
+        impl Serialize for Never {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("no time"))
+            }
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Filter {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            date_attested_from: Option<Never>,
+        }
+        #[derive(Serialize)]
+        struct List {
+            filters: Vec<Filter>,
+        }
+        let of = |vs: Vec<Option<Never>>| List {
+            filters: vs
+                .into_iter()
+                .map(|date_attested_from| Filter { date_attested_from })
+                .collect(),
+        };
+        assert_eq!(
+            request(&of(vec![None])).unwrap(),
+            serde_json::json!({"filters":[{}]})
+        );
+        let err = request(&of(vec![None, Some(Never)])).unwrap_err();
+        let field = "filters[1].date_attested_from";
+        assert_eq!(violations(&err), [(field.into(), "no time".into())]);
+        assert_eq!(err.message.as_deref(), Some(&*format!("{field}: no time")));
+        assert!(violations(&request(&Never).unwrap_err()).is_empty());
     }
 
     #[test]
