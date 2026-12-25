@@ -160,7 +160,25 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(count("NotificationRecord"),1);assert(count("Outbox")>0);
     await start();
     for(let i=0;i<120 && (count("NotificationRecord")||count("Outbox"));i++)await delay(50);
-    assert.equal(count("NotificationRecord"),0);assert.equal(count("Outbox"),0);await stop();
+    assert.equal(count("NotificationRecord"),0);assert.equal(count("Outbox"),0);
+    // A queue far longer than a subscriber's backlog, all of it of the row this stream is
+    // about, is drained without cutting the stream off.
+    const robots=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
+    const open=robots.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:20000})[Symbol.asyncIterator]();
+    assert.equal((await open.next()).value.items.length,1);
+    const columns=sql('PRAGMA table_info("pd_app__Outbox")').map(c=>c[1]);
+    const row=i=>columns.map(c=>c==="f1"?i:`"${c}"`).join();
+    sql("CREATE TABLE queued AS SELECT * FROM \"pd_app__Outbox\" WHERE 0");
+    sql(`CREATE TRIGGER keep_queued AFTER INSERT ON "pd_app__Outbox" WHEN (SELECT count(*) FROM queued)=0 BEGIN INSERT INTO queued SELECT * FROM "pd_app__Outbox" WHERE f1=NEW.f1; END`);
+    invoke("app.Robot","Patch",{ref:{id:robot.id},alias:"seen",dateUpdatedForce:true});
+    sql("DROP TRIGGER keep_queued");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000) INSERT INTO "pd_app__Outbox" SELECT ${row("randomblob(16)")} FROM queued,n`);
+    assert.equal((await open.next()).value.items[0].value.alias,"seen");
+    const cut=open.next().then(()=>"another change",e=>String(e));
+    for(let i=0;i<400 && count("Outbox");i++)await delay(20);
+    assert.equal(count("Outbox"),0);
+    assert.equal(await Promise.race([cut,delay(300).then(()=>"open")]),"open");
+    await stop();await cut;
     await configure({broker:"none"});await start();
     const service=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
     const stream=service.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:3000});

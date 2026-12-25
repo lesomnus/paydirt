@@ -430,8 +430,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tokio::select! {_=stop.cancelled()=>return Ok(()),_=tick.tick()=>{}}
-                    if let Err(err) = store.drain(&*broker, paydirt_store::outbox::DRAIN_SIZE).await {
-                        eprintln!("outbox drain failed: {err}");
+                    // Half of what a subscriber may have waiting at a time, with a
+                    // moment for it to be taken: a queue published as fast as it
+                    // is read cuts off every subscriber there is.
+                    const AT_ONCE: usize = paydirt::watch::BACKLOG / 2;
+                    loop {
+                        match store.drain_once(&*broker, AT_ONCE as u32).await {
+                            Ok(AT_ONCE) => tokio::time::sleep(Duration::from_millis(16)).await,
+                            Ok(_) => break,
+                            Err(err) => {
+                                eprintln!("outbox drain failed: {err}");
+                                break;
+                            }
+                        }
                     }
                 }
             }
