@@ -62,8 +62,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ));
     }
     Store::open(url, MODEL, POLICIES)?.seed(rows)?;
-    // The holder's identifier in the form, believed.
-    let cookies = Cookies::new(Default::default()).insecure();
+    let web = std::env::var("PAYDIRT_SDK_WEB").ok();
+    // The holder's identifier in the form, believed, from a page of the web
+    // listener's origin too.
+    let cookies = Cookies::new(Default::default())
+        .insecure()
+        .origins(web.as_slice());
     let sign_in = session::routes(cookies.clone(), move |_, form| {
         let form: Value = serde_json::from_slice(&form).unwrap_or_default();
         let id = form["Id"].as_str().unwrap_or_default().to_owned();
@@ -109,7 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(files) = files {
         app = app.merge(asset_routes(files));
     }
-    if let Ok(origin) = std::env::var("PAYDIRT_SDK_WEB") {
+    if let Some(origin) = web {
         let host = paydirt_server::Host::bind_with_routes(
             "127.0.0.1:0".parse()?,
             paydirt_server::Serving {
