@@ -6,11 +6,11 @@ use flob::{AddMeta, Digest};
 
 impl Store {
     /// What a row keeps of the asset `a` a request wrote: its file found
-    /// among what `tenant`'s namespace holds, or the store's pool -- uploaded
-    /// under another namespace -- and taken into it, or `embedded` stored
-    /// there, with a `ref` of the store's own writing: the size the store
-    /// says and the URL [Store::url] writes. A request's `url` is not read,
-    /// and its `size`, said, is held to the store's. `None` is `None`.
+    /// among what `tenant`'s namespace holds and nowhere else, or `embedded`
+    /// stored there, with a `ref` of the store's own writing: the size the
+    /// store says and the URL [Store::url] writes. A request's `url` is not
+    /// read, and its `size`, said, is held to the store's. `None` is `None`.
+    /// `tenant` is the row's, which is not always the caller's.
     ///
     /// A refusal names its field relative to the asset, and a caller puts it
     /// under its own with [super::at].
@@ -72,12 +72,19 @@ impl Store {
     }
 
     /// The size of `d` in the tenant's namespace, held to what the request
-    /// said: there, or taken from the pool into it.
+    /// said, and unclaimable where the namespace does not hold it.
+    ///
+    /// The namespace, and nothing else. What another tenant's namespace
+    /// holds, or the store's pool, is not looked for: [flob::PoolLinker] would
+    /// put a file in this namespace on the strength of its digest alone, and
+    /// a caller who knew a digest of another tenant's would have the file.
+    /// The refusal is that of a digest nobody holds, by the same requests to
+    /// the store, whatever size was said. A copy between two tenants is
+    /// [Store::copy], the app's to call.
     pub(crate) async fn find(&self, tenant: &Tenant, d: &Digest, said: i64) -> Result<u64, Error> {
-        let held = self.held_in(tenant);
-        let size = match size_in(&*held, d).await {
+        let size = match size_in(&*self.held_in(tenant), d).await {
             Ok(size) => size,
-            Err(flob::Error::NotExist) => link_pool(&*held, d, said).await?,
+            Err(flob::Error::NotExist) => return Err(unclaimable()),
             Err(e) => return Err(failed(e)),
         };
         check_size(said, size)?;
@@ -93,29 +100,6 @@ impl Store {
             Err(flob::Error::AlreadyExists(d)) => Ok((d, b.len() as u64)),
             Err(e) => Err(failed(e)),
         }
-    }
-}
-
-/// Takes `d` from the pool of `held` into it, and answers with its size: the
-/// refusal of an unclaimable digest where the pool does not hold it or the
-/// store cannot link from its pool, and that of a size not said where the
-/// pool's blob is of another.
-async fn link_pool(held: &dyn flob::Store, d: &Digest, said: i64) -> Result<u64, Error> {
-    let Some(l) = flob::as_pool_linker(held) else {
-        return Err(unclaimable());
-    };
-    if said < 0 {
-        // No blob is of a size less than nothing; flob takes none to check.
-        return Err(wrong_size());
-    }
-    let size = (said > 0).then_some(said as u64);
-    match l.link_pool(d, size, Default::default()).await {
-        Ok(m) => Ok(m.size),
-        // Linked by another claim of the same file since the look above.
-        Err(flob::Error::AlreadyExists(_)) => size_in(held, d).await.map_err(failed),
-        Err(flob::Error::NotExist) => Err(unclaimable()),
-        Err(flob::Error::DigestMismatch) => Err(wrong_size()),
-        Err(e) => Err(failed(e)),
     }
 }
 

@@ -397,8 +397,8 @@ mod operator_file_tests {
 
     /// TestACommandUploadsForTheTenantItIsTold: a caller who sees two tenants
     /// attaches a file to a row of the one that is not their own. Without
-    /// --files-for the file goes to their own tenant's namespace, and the row
-    /// takes it from there; with it, to the row's. An identifier of something
+    /// --files-for the file goes to their own tenant's namespace, which the row
+    /// does not take from; with it, to the row's. An identifier of something
     /// else is the command line's mistake.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_command_uploads_for_the_tenant_it_is_told() {
@@ -409,10 +409,11 @@ mod operator_file_tests {
         let other = paydirt::format_id(&s.other).unwrap();
 
         let (r, _) = s.run(&["robot", "add", "@other/arm-01", &req], true).await;
-        r.unwrap();
-        let (r, _) = s.run(&["robot", "add", "--files-for", &other, "@other/arm-03", &req], true).await;
-        r.unwrap();
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("ref.digest") && e.contains("--files-for <tenant>"), "{e}");
         for alias in ["arm-01", "arm-03"] {
+            let (r, _) = s.run(&["robot", "add", "--files-for", &other, &format!("@other/{alias}"), &req], true).await;
+            r.unwrap();
             let v = s.robot(s.other, alias).expect(alias);
             assert_eq!(v["manual"]["ref"]["digest"], digest(content));
             assert_eq!(v["manual"]["ref"]["url"], s.assets.url(&s.other, &digest(content)));

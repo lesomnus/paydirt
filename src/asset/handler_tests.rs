@@ -631,12 +631,11 @@ async fn test_handler_asks_nothing_of_the_namespace() {
 /// Stores whose namespaces sign download and upload URLs, as flob's S3 stores
 /// do, over a memory pool: a download URL names the namespace, the digest and
 /// the time it is good for; an upload URL the digest and the time. `fail`
-/// makes every signature fail, and `unavailable` every upload's unavailable.
+/// makes every signature of a download fail.
 #[derive(Default)]
 struct Signing {
     pool: MemStores,
     fail: std::sync::atomic::AtomicBool,
-    unavailable: std::sync::atomic::AtomicBool,
     signed: AtomicUsize,
 }
 struct SigningStore {
@@ -727,12 +726,6 @@ impl flob::UploadPresigner for SigningStore {
         ttl: Duration,
     ) -> BoxFuture<'a, flob::Result<flob::PresignedUpload>> {
         Box::pin(async move {
-            if self.of.fail.load(Ordering::SeqCst) {
-                return Err(flob::Error::other("the bucket is away"));
-            }
-            if self.of.unavailable.load(Ordering::SeqCst) {
-                return Err(flob::Error::PresignUnavailable);
-            }
             self.of.signed.fetch_add(1, Ordering::SeqCst);
             Ok(flob::PresignedUpload {
                 pooled: false,
@@ -1022,20 +1015,19 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
         assert_eq!(code, "invalid_argument");
         assert!(msg.contains("ref.size"), "{msg}");
 
-        // Held by another tenant's namespace: in the pool, and taken from
-        // there into the namespace the ask is for.
+        // Held by another tenant's namespace alone: to be sent, as what
+        // nobody holds is, and nothing taken into this one.
         let theirs = b"theirs, asked about";
         let d = upload(&s, &other, theirs).await;
+        let (st, _, a, _) = ask(&h, "/files/", &ask_body(theirs)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            a,
+            json!({"upload": {"method": "POST", "url": format!("/files/{m}")}})
+        );
         assert_eq!(
             read(&s, &mine, &d).await.unwrap_err().code,
             ErrorCode::NotFound
-        );
-        let (st, _, a, _) = ask(&h, "/files/", &ask_body(theirs)).await;
-        assert_eq!(st, StatusCode::OK);
-        assert!(a.get("asset").is_some(), "{a}");
-        assert_eq!(
-            read(&s, &mine, &d).await.expect("taken into the namespace"),
-            theirs
         );
     })
     .await;
@@ -1069,7 +1061,7 @@ async fn test_an_ask_is_held_to_the_limit() {
 
     let (st, _, a, _) = ask(&h, "/files/", &ask_of(&digest_of(b"eight by"), 8)).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["method"], "PUT", "exactly the limit is signed");
+    assert_eq!(a["upload"]["method"], "POST", "exactly the limit is taken");
     assert_eq!(chain.calls.load(Ordering::SeqCst), 1);
 
     let x = digest_of(b"x");
@@ -1100,73 +1092,35 @@ async fn test_an_ask_is_held_to_the_limit() {
     assert!(namespaces(&signing.pool).await.is_empty(), "nor was kept");
 }
 
-/// TestAnAskOfAStoreThatSignsUploads.
+/// TestAnAskOfAStoreThatSignsUploads, as far as flob.rs goes: what the store
+/// signs is an upload to its pool, which no claim takes from, so none is asked
+/// for and the bytes come here (paydirt#204).
 #[tokio::test]
 async fn test_an_ask_of_a_store_that_signs_uploads() {
     let signing = Arc::new(Signing::default());
     let s = Arc::new(new_store(
         Arc::new(Shared(signing.clone())),
-        Options {
-            upload_ttl: Some(Duration::from_secs(40)),
-            ..Default::default()
-        },
+        Options::default(),
     ));
     let (tenant, other) = (new_tenant(), new_tenant());
     let h = Handler::new(s.clone(), Arc::new(as_(tenant)));
     let content = b"to the bucket";
-    let digest = digest_of(content);
+    let here = json!({"upload": {"method": "POST", "url": format!("/files/{}", id(&tenant))}});
 
-    let before = std::time::SystemTime::now();
-    let (st, _, a, _) = ask(&h, "/files/_", &ask_body(content)).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["method"], "PUT");
-    assert_eq!(
-        a["upload"]["url"],
-        format!("https://bucket.example/blob/{digest}?ttl=40s")
-    );
-    assert_eq!(
-        a["upload"]["headers"],
-        json!({"content-length": "1", "x-amz-checksum-sha256": "c3VtCg=="})
-    );
-    let expires = httpdate_of(a["upload"]["expires"].as_str().unwrap());
-    let secs =
-        |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    assert!(
-        secs(expires) >= secs(before) + 40
-            && secs(expires) <= secs(std::time::SystemTime::now()) + 40
-    );
-    assert_eq!(
-        read(&s, &tenant, &digest).await.unwrap_err().code,
-        ErrorCode::NotFound,
-        "nothing is in the namespace until a claim"
-    );
+    // Held by nobody, and then by another tenant: the same answer.
+    for _ in 0..2 {
+        let (st, _, a, _) = ask(&h, "/files/_", &ask_body(content)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(a, here);
+        upload(&s, &other, content).await;
+    }
+    assert_eq!(signing.signed.load(Ordering::SeqCst), 0);
 
-    // In the pool: nothing to send, and nothing signed.
-    upload(&s, &other, content).await;
-    signing.signed.store(0, Ordering::SeqCst);
+    // Sent for this one: nothing to send.
+    upload(&s, &tenant, content).await;
     let (st, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
     assert_eq!(st, StatusCode::OK);
     assert!(a.get("asset").is_some(), "{a}");
-    assert_eq!(signing.signed.load(Ordering::SeqCst), 0);
-
-    let more = b"not signed";
-    signing.unavailable.store(true, Ordering::SeqCst);
-    let (st, _, a, _) = ask(&h, "/files/", &ask_body(more)).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["method"], "POST");
-    assert_eq!(a["upload"]["url"], format!("/files/{}", id(&tenant)));
-
-    signing.unavailable.store(false, Ordering::SeqCst);
-    signing.fail.store(true, Ordering::SeqCst);
-    let (st, _, _, b) = ask(&h, "/files/", &ask_body(more)).await;
-    assert_eq!(st, StatusCode::OK);
-    let b = String::from_utf8_lossy(&b);
-    assert!(
-        b.contains(&format!(r#""url":"/files/{}""#, id(&tenant))),
-        "{b}"
-    );
-    assert!(said().contains("did not sign an upload"));
-    assert!(!b.contains("away"));
 }
 
 /// An RFC 3339 time, as a client reads `expires`.

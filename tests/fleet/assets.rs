@@ -318,41 +318,41 @@ async fn a_file_goes_up_is_written_on_a_row_and_comes_down() {
     assert_eq!(violated(&err), ["manual.ref.size"]);
 }
 
-/// TestAFileOfAnotherTenantIsClaimedByItsDigest: a digest uploaded under
-/// another tenant's namespace is taken into this one's by a row that names it,
-/// whether a row of the other refers to it or not; until then it is not
-/// downloaded from this tenant's.
+/// TestAFileOfAnotherTenantIsNotClaimedByItsDigest: a digest another tenant's
+/// namespace holds, a row of it refers to it or not, is to a row of this one a
+/// digest nobody holds, whatever size is said, and the other's is as it was.
+/// The app's own copy is taken.
 #[tokio::test]
-async fn a_file_of_another_tenant_is_claimed_by_its_digest() {
+async fn a_file_of_another_tenant_is_not_claimed_by_its_digest() {
     let b = build();
-    let s = b.served();
-    let h = b.files(None);
+    let (s, h) = (b.served(), b.files(None));
     let uploaded = b.uploaded_for(b.other, "other's, uploaded").await;
     let held = b.uploaded_for(b.other, "other's, held").await;
-    b.assets
-        .claim(&b.other, Some(&Asset::from_json(&held).unwrap()))
-        .await
-        .unwrap();
+    let theirs = Asset::from_json(&held).unwrap();
+    b.assets.claim(&b.other, Some(&theirs)).await.unwrap();
     for (what, a) in [("uploaded", uploaded), ("held", held)] {
-        let url = b.url(b.tenant, &a);
-        let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
-        assert_eq!(status, 404, "{what}: {body}");
-        let v = row(s
-            .robots
-            .add(request(json!({"tenant":b.tenant_ref(),"alias":format!("arm-{what}"),"manual":a})))
-            .await
-            .unwrap()
-            .into_owned());
+        let (url, content) = (b.url(b.tenant, &a), format!("other's, {what}"));
+        let add = |a: &Value| request(json!({"tenant":b.tenant_ref(),"alias":format!("arm-{what}"),"manual":a}));
+        for size in [0, content.len(), content.len() + 1] {
+            let sized = |mut a: Value| { a["ref"]["size"] = json!(size.to_string()); a };
+            let err = s.robots.add(add(&sized(a.clone()))).await.err().unwrap();
+            assert_eq!((err.code, violated(&err)), (ErrorCode::FailedPrecondition, vec!["manual.ref.digest".to_owned()]));
+            let none = s.robots.add(add(&sized(nowhere("never uploaded")))).await.err().unwrap();
+            assert_eq!(format!("{err:?}"), format!("{none:?}"), "told from a digest nobody holds");
+        }
+        assert_eq!(send(&h, "GET", &url, &[MEMBER], nothing()).await.0, 404, "{what}");
+        assert_eq!(b.download(b.other, &url).await.as_ref(), Some(&content), "the other's is the other's");
+        b.assets.copy(&b.other, &b.tenant, a["ref"]["digest"].as_str().unwrap()).await.unwrap();
+        let v = row(s.robots.add(add(&a)).await.expect("a refused write stored a row").into_owned());
         assert_eq!(v["manual"]["ref"]["url"], url, "{what}");
         let (status, _, body) = send(&h, "GET", &url, &[MEMBER], nothing()).await;
-        assert_eq!(status, 200, "{what}: {body}");
-        assert_eq!(body, format!("other's, {what}"));
+        assert_eq!((status.as_u16(), body), (200, content));
     }
 }
 
 /// TestACallerOfSeveralTenantsClaimsInTheRowsTenant: one call may see several
 /// tenants and write in any of them, and the file is the row's tenant's --
-/// never the caller's own, wherever it was uploaded.
+/// never the caller's own, which a row of the other does not take from.
 #[tokio::test]
 async fn a_caller_of_several_tenants_claims_in_the_rows_tenant() {
     let b = build();
@@ -369,13 +369,13 @@ async fn a_caller_of_several_tenants_claims_in_the_rows_tenant() {
         .into_owned());
     assert_eq!(v["manual"]["ref"]["url"], b.url(b.other, &theirs));
 
-    // A file uploaded for the caller's own tenant is taken into the row's.
-    let v = row(s
-        .robots
-        .add(request(json!({"tenant":other,"alias":"arm-02","manual":mine})))
-        .await
-        .unwrap()
-        .into_owned());
+    // One uploaded for the caller's own is refused until sent for the other.
+    let add = || request(json!({"tenant":other,"alias":"arm-02","manual":mine}));
+    let err = s.robots.add(add()).await.err().unwrap();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition, "{err}");
+    assert_eq!(violated(&err), ["manual.ref.digest"]);
+    b.uploaded_for(b.other, "for acme").await;
+    let v = row(s.robots.add(add()).await.unwrap().into_owned());
     assert_eq!(
         v["manual"]["ref"]["url"],
         b.url(b.other, &mine),
@@ -650,8 +650,8 @@ async fn an_add_many_refusal_says_which_item_and_which_field() {
 
 /// TestAFileIsTheTenantsOfItsRowHoweverFarAway: a pairing reaches its tenant
 /// through its lead robot, and its file is claimed for that tenant on an Add
-/// and on a Patch; a tenant's own file is attached by a Patch, and refused on
-/// an Add.
+/// and on a Patch, and no other's; a tenant's own is attached by a Patch, not
+/// by an Add.
 #[tokio::test]
 async fn a_file_is_the_tenants_of_its_row_however_far_away() {
     let b = build();
@@ -696,15 +696,15 @@ async fn a_file_is_the_tenants_of_its_row_however_far_away() {
         .into_owned());
     assert_eq!(v["plan"]["ref"]["url"], b.url(b.tenant, &again));
 
-    // Uploaded for another tenant, and taken into the row's.
+    // Uploaded for another tenant: refused, and taken once the app copied it.
     let theirs = b.uploaded_for(b.other, "another tenant's plan").await;
-    let v = row(s
-        .pairings
-        .patch(request(json!({"ref":{"id":v["id"]},"plan":theirs})))
-        .await
-        .unwrap()
-        .into_owned());
-    assert_eq!(v["plan"]["ref"]["url"], b.url(b.tenant, &theirs));
+    let patch = || request(json!({"ref":{"id":v["id"]},"plan":theirs}));
+    let err = s.pairings.patch(patch()).await.err().unwrap();
+    assert_eq!((err.code, violated(&err)), (ErrorCode::FailedPrecondition, vec!["plan.ref.digest".to_owned()]));
+    let kept = row(s.pairings.get(request(json!({"ref":{"id":v["id"]}}))).await.unwrap().into_owned());
+    assert_eq!(kept["plan"]["ref"]["url"], b.url(b.tenant, &again), "the refused patch changed the plan");
+    b.assets.copy(&b.other, &b.tenant, theirs["ref"]["digest"].as_str().unwrap()).await.unwrap();
+    assert_eq!(row(s.pairings.patch(patch()).await.unwrap().into_owned())["plan"]["ref"]["url"], b.url(b.tenant, &theirs));
 
     // the tenant's own
     let err = s
@@ -726,16 +726,16 @@ async fn a_file_is_the_tenants_of_its_row_however_far_away() {
         .into_owned());
     assert_eq!(v["logo"]["ref"]["url"], b.url(b.tenant, &logo));
 
-    // Another tenant's upload is taken into this one's, and another tenant's
+    // Another tenant's upload is not this one's to attach, and another tenant's
     // row is not one this caller can attach anything to.
     let theirs = b.uploaded_for(b.other, "other's logo").await;
-    let v = row(s
+    let err = s
         .tenants
         .patch(request(json!({"ref":t,"logo":theirs,"dateUpdatedForce":true})))
         .await
-        .unwrap()
-        .into_owned());
-    assert_eq!(v["logo"]["ref"]["url"], b.url(b.tenant, &theirs));
+        .err()
+        .unwrap();
+    assert_eq!((err.code, violated(&err)), (ErrorCode::FailedPrecondition, vec!["logo.ref.digest".to_owned()]));
     let err = s
         .tenants
         .patch(request(json!({"ref":{"id":STANDARD.encode(b.other)},
@@ -1399,8 +1399,8 @@ async fn a_represented_call_claims_where_both_parties_see() {
             config.clone().with_default_header("authorization", http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap()),
         )
     };
-    let a = b.uploaded_for(b.other, "a represented call's manual").await;
-    let url = b.url(b.tenant, &a);
+    let a = json!({"embedded":STANDARD.encode("a represented call's manual")});
+    let url = b.url(b.tenant, &nowhere("a represented call's manual"));
     let err = robots("away")
         .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-away","manual":a})))
         .await
@@ -2031,4 +2031,52 @@ async fn a_file_in_the_database_is_in_its_tables_for_the_next_process() {
     let c = files_of(&again.listening(None).await, Some("member"));
     let down = c.download(&Asset::from_json(&v["manual"]).unwrap()).await.unwrap();
     assert_eq!(down, content);
+}
+
+/// TestARowKeepsThePathItWasWrittenAt: the path of `assets.path` is in each
+/// row's URL, so one written under another is served by nothing here -- and its
+/// file is held all the same -- until the row is written again with the file it
+/// holds, which gives it the URL of now.
+#[tokio::test]
+async fn a_row_keeps_the_path_it_was_written_at() {
+    let stores: Arc<dyn flob::Stores> = Arc::new(flob::MemStores::new());
+    let old = asset::Config {
+        path: Some("/assets/".into()),
+        ..Default::default()
+    };
+    let mut b = build_with(stores.clone(), old);
+    let (status, _, body) = send(&b.files(None), "POST", "/assets/", &[MEMBER], sized("a manual")).await;
+    assert_eq!(status, 201, "{body}");
+    let manual = uploaded(&body);
+    let v = row(b
+        .served()
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm-01","manual":manual})))
+        .await
+        .unwrap()
+        .into_owned());
+    let old = v["manual"]["ref"]["url"].as_str().unwrap().to_owned();
+    assert!(old.starts_with("/assets/"), "{old}");
+
+    // The next start of the server, on the same database and files.
+    b.assets = asset::Config::default().on(stores).unwrap();
+    let (s, h) = (b.served(), b.files(None));
+    let got = row(s.robots.get(request(json!({"ref":{"id":v["id"]}}))).await.unwrap().into_owned());
+    assert_eq!(got["manual"]["ref"]["url"], old, "the row keeps the URL it was written with");
+    let (status, _, body) = send(&h, "GET", &old, &[MEMBER], nothing()).await;
+    assert_eq!(status, 404, "{body}");
+    let digest = manual["ref"]["digest"].as_str().unwrap();
+    let (_, kept) = b.database(None).asset_erase(&b.tenant, &[digest]).await.unwrap();
+    assert_eq!(kept, [digest], "a row of the old path refers to its file");
+
+    let v = row(s
+        .robots
+        .patch(request(json!({"ref":{"id":v["id"]},"manual":got["manual"],"dateUpdatedForce":true})))
+        .await
+        .unwrap()
+        .into_owned());
+    let now = v["manual"]["ref"]["url"].as_str().unwrap();
+    assert!(now.starts_with("/files/"), "{now}");
+    let (status, _, body) = send(&h, "GET", now, &[MEMBER], nothing()).await;
+    assert_eq!((status.as_u16(), body.as_str()), (200, "a manual"));
 }

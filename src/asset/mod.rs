@@ -5,12 +5,15 @@
 //! A client uploads a file and has its digest; a write whose request carries
 //! that digest is claimed by the gate ([gate]) for the tenant of the row, and
 //! what [Store::claim] answers is what the row keeps. The digest is the access
-//! right: whoever knows it, and may call the upload and the download methods,
-//! may write it on a row and download it. Files are kept in a flob namespace a
-//! tenant ([namespace_of]), and one the namespace does not hold and the
-//! store's pool does is taken into it by a claim. A file nothing refers to is
-//! kept: nothing here removes one, but [Store::erase], [Store::erase_unheld]
-//! and [Store::empty], which an app calls.
+//! right within a tenant: whoever knows it, and may call the upload and the
+//! download methods, may write it on a row and download it. Files are kept in a
+//! flob namespace a tenant ([namespace_of]), and a file comes to be in one
+//! because its bytes were sent for that tenant -- an upload, or `embedded` in
+//! a write -- or because the app copied it there ([Store::copy]). The digest of
+//! a file of another tenant's alone puts nothing there and tells nothing: a
+//! claim and an ask answer it as one nobody holds. A file nothing refers to
+//! is kept: nothing here removes one, but [Store::erase],
+//! [Store::erase_unheld] and [Store::empty], which an app calls.
 mod ask;
 pub mod bridge;
 #[cfg(test)]
@@ -20,6 +23,7 @@ mod claim;
 #[cfg(all(feature = "asset-client", not(target_arch = "wasm32")))]
 pub mod client;
 mod config;
+mod copy;
 mod error;
 pub mod gate;
 pub mod handler;

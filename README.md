@@ -34,7 +34,7 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 - **Schema and storage.** CI compares all 46 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
-- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. Its files go up and down through `box.assets` in both modes: a follower's through the leader, held to the limit, refused to an unknown caller, cut `Unavailable` by a disconnection or a leader that goes, kept beside the database across every page closing, read by a follower that takes over, and removed by a reset. Payday's page-side file suite (`files.test.ts`) runs from the pinned checkout through `scripts/test-asset-client.sh`, with the published `AssetClient`, against both servers on SQLite and on PostgreSQL. With the Rust server keeping its files in a bucket (versitygw, `scripts/versitygw.sh`), the same suite and `tests/fleet/files-s3.test.ts` send the bytes straight to the bucket by the `PUT` the store signed and download them by `307` and by `Accept: application/json`, and `web/s3-browser.mjs` does it from a page on another origin in Chromium. `tests/asset_s3.rs` holds the file handler to that bucket. [SDK runner](scripts/test-sdk.sh) · [File suite runner](scripts/test-asset-client.sh) · [Browser contract test](web/generated-browser.mjs)
+- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. Its files go up and down through `box.assets` in both modes: a follower's through the leader, held to the limit, refused to an unknown caller, cut `Unavailable` by a disconnection or a leader that goes, kept beside the database across every page closing, read by a follower that takes over, and removed by a reset. Payday's page-side file suite (`files.test.ts`) runs from the pinned checkout through `scripts/test-asset-client.sh`, with the published `AssetClient`, against both servers on SQLite and on PostgreSQL. With the Rust server keeping its files in a bucket (versitygw, `scripts/versitygw.sh`), the same suite and `tests/fleet/files-s3.test.ts` send the bytes through the server and download them from the bucket by `307` and by `Accept: application/json`, and `web/s3-browser.mjs` does it from a page on another origin in Chromium. `tests/asset_s3.rs` holds the file handler to that bucket. [SDK runner](scripts/test-sdk.sh) · [File suite runner](scripts/test-asset-client.sh) · [Browser contract test](web/generated-browser.mjs)
 
 The root `robot/` crate is the original compatibility fixture for Go's `internal/apptest`. It has its own handwritten handlers and smaller API. The CLI scaffold and generated Fleet tests above demonstrate the application development workflow.
 
@@ -218,7 +218,7 @@ A field that is a `payday.Asset` holds a file by digest (payday's
 after the call is admitted, for the tenant of the row: the row's first hop for an
 Add, the row itself for a Patch or an Apply, read through the caller's wall. The
 write goes on with the claimed file: the digest found in the tenant's namespace
-(or taken from the store's pool), the store's size, and a `ref.url` the server
+(and nowhere else), the store's size, and a `ref.url` the server
 writes. A write behind the gate is stored as written. A tenant's Add that sets a
 file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
 gate could not claim for one tenant.
@@ -267,15 +267,15 @@ let s3 = S3Stores::new(S3Config {
 let assets = Some(config.assets.on(std::sync::Arc::new(s3))?);
 ```
 
-On such a store the bytes go between the client and the bucket, as payday's
-do: an upload asked about first is answered with a `PUT` the bucket signed,
-whose signature covers the file's SHA-256, its length,
-`content-type: application/octet-stream` and `if-none-match: *`, and a `GET` is
-answered `307` to a URL the bucket signed (or with the URL, for
-`Accept: application/json`). A store that signs no upload (`S3DirectAdd::Never`,
-a service that does not check the checksum, a file over 5 GiB) sends the client
-to the server's own upload path, and a `HEAD` or a download the store fails to
-sign is answered with the bytes. flob's S3 client is rustls on ring; the
+On such a store a download goes between the client and the bucket, as payday's
+does: a `GET` is answered `307` to a URL the bucket signed (or with the URL, for
+`Accept: application/json`); a `HEAD` or a download the store fails to
+sign is answered with the bytes. An upload goes through the server: what
+flob.rs signs puts the bytes in the bucket's pool, where only the digest says
+whose they are, and a row takes only a file sent for its own tenant
+([#204](https://github.com/lesomnus/paydirt/issues/204)); `upload_ttl_ms`
+decides nothing until it can. An app that has decided a file of one tenant may be
+another's copies it with `Store::copy`. flob's S3 client is rustls on ring; the
 server's TLS names aws-lc-rs, and both run in one process. An app made before
 this adds `"assets-s3"` to the features of its native `paydirt` dependency to
 name the S3 store.
@@ -363,7 +363,7 @@ source app schema. The Go comparison also runs Payday's original sandbox page.
 | writes.test.ts | Native Go and Rust servers, mutation reconciliation |
 | sandbox.browser.test.ts | Chromium, Go sandbox and generated Rust server/database workers |
 | files.test.ts (`scripts/test-asset-client.sh`) | Native Go and Rust servers on SQLite and PostgreSQL, the file route through the gate, sessions, refusals |
-| files.test.ts, files-s3.test.ts, s3-browser.mjs | Rust server with its files in a bucket (versitygw): direct upload, download by `307` and by JSON, a page on another origin |
+| files.test.ts, files-s3.test.ts, s3-browser.mjs | Rust server with its files in a bucket (versitygw): upload through the server, download from the bucket by `307` and by JSON, a page on another origin |
 | entities.test.ts | Generated service and entity registries |
 | events.test.ts | Generated event types and Any decoding |
 | jsonschema.test.ts | JSON schemas from generated messages |
