@@ -1,6 +1,7 @@
 //! What the listener makes of a request before and after a handler has it: a
-//! handler that panics (payday's `grpcx/recover_test.go`), and a method an
-//! app's own route does not take (`web/web_test.go`).
+//! handler that panics (payday's `grpcx/recover_test.go`), which requests are
+//! calls beside a page, and a method an app's own route does not take
+//! (`web/web_test.go`).
 use axum::routing::{any, post};
 use buffa_types::google::protobuf::{Empty, EmptyView};
 use connectrpc::{
@@ -10,7 +11,7 @@ use connectrpc::{
 };
 use futures_util::{StreamExt, stream};
 use paydirt::spin::{Lease, Workers};
-use paydirt_server::{Host, Serving};
+use paydirt_server::{Host, Serving, page};
 use std::sync::{Arc, Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -304,4 +305,74 @@ async fn a_method_an_apps_route_does_not_take_is_json() {
     );
     let own = c.ask("GET", "/own", "", b"").await.unwrap();
     assert_eq!((own.status, own.body.as_str()), (405, ""));
+}
+
+/// payday's TestAPageMayRouteOnAnythingIncludingAServiceName and
+/// TestACallThatSaysNothingGetsTheApp: beside a page, a request is a call that
+/// is addressed to a service and says it is a call.
+#[tokio::test]
+async fn beside_a_page_a_call_says_that_it_is_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("index.html"), "the page").unwrap();
+    let page: page::Config =
+        serde_json::from_value(serde_json::json!({"dir": tmp.path()})).unwrap();
+    let spec = Serving {
+        page: Some(page),
+        ..Default::default()
+    };
+    let at = served(service(Default::default()), Default::default(), spec).await;
+    let mut c = Wire::to(&at).await;
+    let get = "/unit.Calls/Get";
+
+    let got = c.ask("GET", get, "", b"").await.unwrap();
+    assert_eq!((got.status, got.body.as_str()), (200, "the page"));
+    let silent = "content-type: application/json\r\n";
+    let got = c.ask("POST", get, silent, b"{}").await.unwrap();
+    assert_eq!(got.status, 405, "{}", got.body);
+    assert!(got.body.contains("it takes GET, HEAD"), "{}", got.body);
+
+    // The page does not read what it refuses, which ends that connection.
+    let mut c = Wire::to(&at).await;
+    let got = c.ask("POST", get, CALL, b"{}").await.unwrap();
+    assert_eq!((got.status, got.body.as_str()), (200, "{}"));
+    let empty = b"\0\0\0\0\0";
+    for (path, kind) in [
+        ("/unit.Calls/Wait", "application/connect+proto"),
+        (get, "application/grpc-web+proto"),
+    ] {
+        // The stream stays open: its head is what is asked about.
+        let mut c = TcpStream::connect(&at).await.unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nhost: a\r\ncontent-type: {kind}\r\ncontent-length: 5\r\n\r\n"
+        );
+        c.write_all(head.as_bytes()).await.unwrap();
+        c.write_all(empty).await.unwrap();
+        let mut b = [0; 512];
+        let n = c.read(&mut b).await.unwrap();
+        let head = String::from_utf8_lossy(&b[..n]).into_owned();
+        assert!(head.contains(&format!("content-type: {kind}")), "{head}");
+    }
+    let asked = format!("{get}?connect=v1&encoding=json&message=%7B%7D");
+    let got = c.ask("GET", &asked, "", b"").await.unwrap();
+    assert_ne!(got.body, "the page", "a Connect GET is a call");
+}
+
+/// Where no page is served nothing else is at a service's name, and a request
+/// by hand that does not say it is a call is served as one. payday answers it
+/// 404 (README, "Probes, a stop, reflection and the page").
+#[tokio::test]
+async fn with_no_page_a_call_need_not_say_so() {
+    let at = served(
+        service(Default::default()),
+        Default::default(),
+        Serving::default(),
+    )
+    .await;
+    let silent = "content-type: application/json\r\n";
+    let got = Wire::to(&at)
+        .await
+        .ask("POST", "/unit.Calls/Get", silent, b"{}")
+        .await
+        .unwrap();
+    assert_eq!((got.status, got.body.as_str()), (200, "{}"));
 }
