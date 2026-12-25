@@ -43,6 +43,7 @@ pub mod search;
 pub mod secrets;
 mod seen;
 mod session;
+pub mod slug;
 mod tenancy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tenant_keys;

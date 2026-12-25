@@ -2,7 +2,11 @@ mod first;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use diesel::{Connection, RunQueryDsl, sql_types::BigInt, sqlite::SqliteConnection};
-use paydirt_store::{Call, Fault, Packet, Policies, Scope, Store};
+use paydirt_store::{
+    Call, Fault, Packet, Policies, Scope, Store,
+    domain::Domains,
+    slug::{self, Slug},
+};
 use serde_json::{Value, json};
 use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -125,21 +129,14 @@ impl AppDatabase {
             ))
         };
         let who = who.trim();
-        let key = match who.strip_prefix('@') {
-            Some(name) => {
-                let (tenant, alias) = name
-                    .split_once('/')
-                    .filter(|_| !name.contains('#'))
-                    .ok_or_else(|| nobody("this is not a name"))?;
-                json!({"slug": {"tenant": {"alias": tenant}, "alias": alias}})
-            }
-            None => {
-                let uuid = who.len() == 36 && [8, 13, 18, 23].iter().all(|&i| who.as_bytes()[i] == b'-');
-                let digits = if uuid { who.replace('-', "") } else { who.to_owned() };
-                let id = hex::decode(digits).ok().filter(|id| id.len() == 16);
-                let id = id.ok_or_else(|| nobody("this is not a name"))?;
-                json!({"id": STANDARD.encode(id)})
-            }
+        let key = if slug::is(who) {
+            // A credential says who, and never of what kind: no word is known here.
+            let name = Slug::parse(who, &Domains::default()).map_err(|_| nobody("this is not a name"))?;
+            let tenant = name.tenant().ok_or_else(|| nobody("this names no tenant"))?;
+            json!({"slug": {"tenant": {"alias": tenant}, "alias": name.alias()}})
+        } else {
+            let id = paydirt::parse_id(who).ok_or_else(|| nobody("this is not a name"))?;
+            json!({"id": STANDARD.encode(id)})
         };
         let policies: Policies = serde_json::from_str(POLICIES).map_err(|e| Fault::internal(e.to_string()))?;
         let entity = |own: &str| {

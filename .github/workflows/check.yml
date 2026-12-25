@@ -66,6 +66,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive.tgz" -C "$RUNNER_TEMP"
           PATH="$RUNNER_TEMP/$archive:$PATH" scripts/wasm.sh
       - run: scripts/upstream.sh
+      - name: Read identifiers, aliases and slugs as payday's shared vectors say
+        run: cargo test --locked -p paydirt-store --features sqlite --test vectors -- --ignored
       - name: Exercise both backends from Chromium
         working-directory: web
         run: |
