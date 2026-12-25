@@ -64,7 +64,7 @@ export const close=()=>box.close();
 export async function opfs(){const names=[];for await(const [name] of (await navigator.storage.getDirectory()).entries())names.push(name);return names.sort()}
 // The page's files (payday's AssetClient, given box.assets): each request travels the
 // connection the calls take, to the handler the native server serves over HTTP.
-const filesOf=token=>new AssetClient({...box.assets,headers:{authorization:"Bearer "+token}});
+const filesOf=token=>new AssetClient({...box.assets,path:"/files/",headers:{authorization:"Bearer "+token}});
 const named=e=>"code:"+(String(e).match(/\\[(\\w+)\\]/)?.[1]??String(e));
 const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),v=>v.toString(16).padStart(2,"0")).join("");
 // size random bytes, uploaded as token and written on a new robot: the robot, and the bytes' SHA-256.
@@ -242,7 +242,7 @@ async function contract(browser,url,[tenant,other]){
     // held to the limit; refused to a caller nobody knows; and cut by a disconnection.
     const file=await call(page,"upload","a",tenant,"tab-file",3<<20);
     assert.equal(typeof file,"object",String(file));
-    assert.match(file.url,/^\/assets\/[^/]+\/sha256:[0-9a-f]{64}$/);
+    assert.match(file.url,/^\/files\/[^/]+\/sha256:[0-9a-f]{64}$/);
     assert.equal(await call(page,"download","a",file.robot),file.sent);
     assert.equal(await call(page,"over","a",false),"code:resource_exhausted");
     assert.equal(await call(page,"over","a",true),"413 resource_exhausted");
