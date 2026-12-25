@@ -136,8 +136,31 @@ fn path_value<'a, 's>(
     }
     row
 }
+/// Whether a message of type `ty` is a list, whose rows are its `items`: what a
+/// List answers with, or an RPC of the app's own in the same shape. An entity
+/// is a row and never a list, though it may have a field of that name.
+pub(super) fn is_list(ty: &str, schema: &Value, policies: &paydirt_store::Policies) -> bool {
+    !policies.contains_key(ty)
+        && schema[ty]["fields"].as_array().is_some_and(|fs| {
+            fs.iter().any(|f| {
+                f["name"] == "items"
+                    && f["target"]
+                        .as_str()
+                        .is_some_and(|t| !t.is_empty() && schema[t]["map"] != true)
+            })
+        })
+}
+/// The rows of an answer: the `items` of a list, else the message itself.
+pub(super) fn rows(v: &Value, list: bool) -> &[Value] {
+    if list {
+        v["items"].as_array().map(Vec::as_slice).unwrap_or_default()
+    } else {
+        std::slice::from_ref(v)
+    }
+}
 pub(super) fn table(
     v: &Value,
+    list: bool,
     entity: &str,
     schema: &Value,
     declared: &Value,
@@ -191,11 +214,7 @@ pub(super) fn table(
         )?;
         *header = true;
     }
-    let rows = v["items"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_else(|| std::slice::from_ref(v));
-    for item in rows {
+    for item in rows(v, list) {
         let row = if watch { &item["value"] } else { item };
         let cells = columns
             .iter()
@@ -216,9 +235,6 @@ pub(super) fn table(
             })
             .collect::<Vec<_>>();
         writeln!(out, "{}", cells.join("\t"))?;
-    }
-    if let Some(next) = v["next"].as_str().filter(|s| !s.is_empty()) {
-        writeln!(out, "next\t{next}")?;
     }
     out.flush()?;
     Ok(())

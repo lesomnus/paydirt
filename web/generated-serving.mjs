@@ -78,19 +78,19 @@ try{
  }
  const item={tenant:{id:id.toString("base64")},alias:"never-added"};
  const bulk=await rpc(main,"/app.RobotService/AddMany",{items:[item,item,item]},{client:true});
- assert.equal(JSON.parse(bulk.body).code,"resource_exhausted");
+ const refused=JSON.parse(bulk.body);assert.equal(refused.code,"invalid_argument");assert.equal(refused.details[0].type,"google.rpc.ErrorInfo");assert.match(refused.message,/ask for less/);assert.match(Buffer.from(refused.details[0].value,"base64").toString(),/CALL_TOO_COSTLY/);
  // payday's TestSearchCostsOneForEachTypeItSearches: a search costs one for each type it
  // searches -- every type that declares one when it names none, four here, past this
  // limit's two -- and however often a type is named, no more than there are types.
  const searched=async types=>{await delay(150);return JSON.parse((await rpc(main,"/payday.ResourceService/Search",{query:"arm",types},{client:true})).body);};
  const types=JSON.parse(await readFile(join(process.env.CELL_PROJECT,"generated/storage/search.json"),"utf8")).map(n=>n.entity);
  assert.equal(types.length,4);
- assert.equal((await searched([])).code,"resource_exhausted");
+ assert.equal((await searched([])).code,"invalid_argument");
  assert.deepEqual(await searched(["app.Robot"]),{});
  assert.deepEqual(await searched(["app.Robot","shared.Thing"]),{});
  assert.deepEqual(await searched(["app.Robot","app.Robot"]),{});
- assert.equal((await searched(Array(types.length+5).fill("app.Robot"))).code,"resource_exhausted");
- assert.equal((await searched(types)).code,"resource_exhausted");
+ assert.equal((await searched(Array(types.length+5).fill("app.Robot"))).code,"invalid_argument");
+ assert.equal((await searched(types)).code,"invalid_argument");
  await delay(150);
  const slow=await rpc(main,"/app.RobotService/Pause",{value:900},{client:true});
  assert.equal(JSON.parse(slow.body).code,"deadline_exceeded");

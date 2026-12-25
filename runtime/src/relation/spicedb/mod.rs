@@ -663,7 +663,7 @@ impl Adapter {
     /// person and once for the device of a represented call and meets the
     /// two. Nobody to ask about is no set at all. An engine that cannot answer
     /// is `Unavailable`, and more sets than [super::DEFAULT_MOST] is
-    /// `ResourceExhausted`: no Guard stands between it and the caller to say a
+    /// `FailedPrecondition`: no Guard stands between it and the caller to say a
     /// bound or turn an error into a status.
     pub fn sets(
         self: &Arc<Self>,
@@ -709,10 +709,13 @@ impl Adapter {
                     .await
                     .map_err(|_| unavailable())?;
                 if over {
-                    return Err(connectrpc::ConnectError::resource_exhausted(format!(
-                        "relations: this caller may read more than {} of {entity}",
-                        super::DEFAULT_MOST
-                    )));
+                    return Err(paydirt::refusal::refuse(
+                        paydirt::refusal::Reason::TooManyReadable,
+                        format!(
+                            "relations: this caller may read more than {} of {entity}",
+                            super::DEFAULT_MOST
+                        ),
+                    ));
                 }
                 Ok(Some(ids))
             }) as BoxFuture<'static, _>

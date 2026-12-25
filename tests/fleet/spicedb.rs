@@ -703,7 +703,7 @@ async fn spicedb_lists_exactly_what_get_allows() {
 
     // And more than the bound is refused, not cut short.
     let s = w.serve(w.engine.client(), defaults(), Options { most: readable.len() - 1, ..Default::default() });
-    code(&ask!(s.of("viewer").robots, list, json!({"size":4})), connectrpc::ErrorCode::ResourceExhausted, "over the bound");
+    code(&ask!(s.of("viewer").robots, list, json!({"size":4})), connectrpc::ErrorCode::FailedPrecondition, "over the bound");
     assert_eq!(listed(&s.of("owner"), 4).await.0, [w.robot], "a caller under the bound is listed as before");
 }
 

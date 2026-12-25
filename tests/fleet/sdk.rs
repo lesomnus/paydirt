@@ -1,9 +1,12 @@
-//! Pinned SDK test server. Only this localhost fixture accepts Payday's Plain sign-in form.
+//! The server payday's page-side suites start by `PDTEST_TESTSRV`: what payday's
+//! `internal/apptest/ts/CONFORMANCE.md` asks of one, over the fleet app. Which of
+//! it holds is `docs/page-suites.md`.
 //!
-//! It prints its Connect address and then its HTTP address, where a page signs
-//! in (`/session`) and uploads and downloads files (`/assets/`), as payday's
-//! `internal/apptest/testsrv` does: files in memory, a megabyte at most. The
-//! database is SQLite unless `PAYDIRT_SDK_DSN` names a PostgreSQL one.
+//! It takes no arguments and prints its gRPC address and then its HTTP address,
+//! where a page signs in (`/session`) and uploads and downloads files (`/files/`),
+//! as payday's `internal/apptest/testsrv` does: files in memory, a megabyte at most. On
+//! SIGTERM it stops and takes its database away. That is SQLite in a directory of
+//! its own unless `PAYDIRT_SDK_DSN` names a PostgreSQL one.
 //!
 //! `PAYDIRT_SDK_S3` (`http://<key>:<secret>@<host:port>/<bucket>`, as
 //! `scripts/versitygw.sh start` prints it) keeps the files in that bucket
@@ -32,6 +35,18 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 struct Issuer {
     sessions: Sessions,
     holders: Arc<HashMap<String, String>>,
+}
+
+/// The holders of `acme` this server knows a caller by. payday's believes any
+/// row of a holder; here the callers are fixed when the server starts, so `bob`,
+/// whom `writes.test.ts` adds and signs in as, is a row of the first ones.
+const HOLDERS: [&str; 2] = ["admin", "bob"];
+
+/// The principal `authorization: Plain @acme/<holder>` names, believed.
+fn believed(h: &HeaderMap) -> Option<String> {
+    let who = h.get("authorization")?.to_str().ok()?;
+    let who = who.strip_prefix("Plain @acme/")?;
+    HOLDERS.contains(&who).then(|| who.to_owned())
 }
 fn cookie(h: &HeaderMap) -> Option<&str> {
     h.get("cookie")?
@@ -89,10 +104,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut rows = vec![("app.Tenant".into(), json!({"id":tenant,"alias":"acme"}))];
     let mut holders = HashMap::new();
     let mut principals = json!({});
-    for who in ["admin", "bob"] {
+    for who in HOLDERS {
         let id = paydirt::mint(2);
         holders.insert(paydirt::format_id(&id).unwrap(), who.to_string());
-        principals[who] = json!({"tenant":hex::encode(t),"actor":hex::encode(id)});
+        // Every method, said: the trail is read by a caller granted it and by no other.
+        principals[who] =
+            json!({"tenant":hex::encode(t),"actor":hex::encode(id),"methods":["/*.*/*"]});
         rows.push((
             "app.Holder".into(),
             json!({"id":STANDARD.encode(id),"alias":who,"tenant":{"id":tenant}}),
@@ -130,10 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     .map(|s| Some(s.principal))
                     .map_err(error);
             }
-            Ok(
-                (h.get("authorization").and_then(|v| v.to_str().ok()) == Some("Plain @acme/admin"))
-                    .then(|| "admin".to_owned()),
-            )
+            Ok(believed(h))
         });
     let (routes, files) = serve(db, "sdk".into());
     let mut app = Router::new()
@@ -175,7 +189,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let rpc = connectrpc::Server::bind("127.0.0.1:0").await?;
     println!("{}\n{}", rpc.local_addr()?, http.local_addr()?);
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    tokio::select! {v=rpc.serve(routes)=>v?,v=axum::serve(http,app)=>v?};
+    // Returning, rather than dying of the signal, is what removes `temp`.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {v=rpc.serve(routes)=>v?,v=axum::serve(http,app)=>v?,_=term.recv()=>{}};
     Ok(())
 }
 

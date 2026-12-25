@@ -99,6 +99,14 @@ CREATE TABLE "pd_app__RowSeal" (
   "f8" BYTEA NOT NULL,
   "f9" TEXT NOT NULL
 );
+CREATE TABLE "pd_app__StoreMark" (
+  "f1" BYTEA NOT NULL PRIMARY KEY,
+  "f8" BIGINT NOT NULL,
+  "f9" TEXT NOT NULL,
+  "f10" TEXT NOT NULL,
+  "f11" TEXT NOT NULL,
+  "f15" TEXT NOT NULL
+);
 CREATE TABLE "pd_app__Tenant" (
   "f1" BYTEA NOT NULL PRIMARY KEY,
   "f4" TEXT NOT NULL,
@@ -126,7 +134,6 @@ ALTER TABLE "pd_app__Cell" ADD FOREIGN KEY ("f2") REFERENCES "pd_app__Tenant" ("
 ALTER TABLE "pd_app__Holder" ADD FOREIGN KEY ("f2") REFERENCES "pd_app__Tenant" ("f1");
 CREATE INDEX "pd_app__Holder__page" ON "pd_app__Holder" ("f2", "f15", "f1");
 CREATE UNIQUE INDEX "pd_app__Holder__slug" ON "pd_app__Holder" ("f4", "f2") WHERE "f14" IS NULL;
-CREATE INDEX "pd_app__Outbox__queue" ON "pd_app__Outbox" ("f1");
 CREATE INDEX "pd_app__Owed__owed" ON "pd_app__Owed" ("f15", "f1");
 ALTER TABLE "pd_app__Robot" ADD FOREIGN KEY ("f2") REFERENCES "pd_app__Tenant" ("f1");
 ALTER TABLE "pd_app__Robot" ADD FOREIGN KEY ("f3") REFERENCES "pd_app__Cell" ("f1");

@@ -51,7 +51,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 /// Where the files are served, and so the start of every `ref.url`.
-pub const DEFAULT_PATH: &str = "/assets/";
+pub const DEFAULT_PATH: &str = "/files/";
 /// The most one upload may be, in bytes: 64 MiB.
 pub const DEFAULT_UPLOAD_LIMIT: u64 = 64 << 20;
 /// The most `embedded` may be, in bytes: 64 KiB.

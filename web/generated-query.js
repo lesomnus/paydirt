@@ -1,5 +1,7 @@
 // The same generated TypeScript service exercises Go gRPC, Rust Connect and Rust dRPC.
-export async function queryScenario(robot, tenantId, options) {
+// `orders` is the generated RobotListOrder: an order's number is made of its name.
+export async function queryScenario(robot, orders, tenantId, options) {
+  for(const name of ["ALIAS","ALIAS_DESC"])if(!orders[name])throw Error("no order "+name);
   const ref = id => ({key:{case:"id",value:id}});
   const tenant=ref(tenantId);
   const rows=[];
@@ -11,7 +13,7 @@ export async function queryScenario(robot, tenantId, options) {
     try{await fn();return 0;}catch(e){return e.code;}
   }
   const report={};
-  for(const [name,order,reverse] of [["default",0,false],["alias",1,false],["descending",2,false],["reverse",1,true]]){
+  for(const [name,order,reverse] of [["default",0,false],["alias",orders.ALIAS,false],["descending",orders.ALIAS_DESC,false],["reverse",orders.ALIAS,true]]){
     const aliases=[];
     let after="";
     do{

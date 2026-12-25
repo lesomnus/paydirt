@@ -162,6 +162,7 @@ fn no_pattern_selects_a_recording_entity() {
         "app.Archived",
         "app.RowSeal",
         "app.Owed",
+        "app.StoreMark",
         "app.NotificationRecord",
         "app.Entitlement",
     ] {

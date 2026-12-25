@@ -1265,11 +1265,15 @@ pub const __ACCESS_LIST_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
     from_json: ::buffa::type_registry::any_from_json::<AccessListResponse>,
     is_wkt: false,
 };
+/// AccessFilter is one thing a list of Accesss is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct AccessFilter {
-    /// Field 1: `actor_id`
+    /// Field 8: `actor_id`
     #[serde(
         rename = "actorId",
         alias = "actor_id",
@@ -1285,7 +1289,7 @@ pub struct AccessFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub tenant_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 3: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     #[serde(
         rename = "actorTenantId",
         alias = "actor_tenant_id",
@@ -1293,7 +1297,7 @@ pub struct AccessFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub actor_tenant_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 4: `kind`
+    /// Field 11: `kind`
     #[serde(rename = "kind", skip_serializing_if = "::core::option::Option::is_none")]
     pub kind: ::core::option::Option<::buffa::alloc::string::String>,
     #[serde(skip)]
@@ -1377,17 +1381,17 @@ impl ::buffa::Message for AccessFilter {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
-        if let Some(ref v) = self.actor_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
         if let Some(ref v) = self.tenant_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
-        if let Some(ref v) = self.actor_tenant_id {
+        if let Some(ref v) = self.actor_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.kind {
             size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.actor_tenant_id {
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -1399,17 +1403,17 @@ impl ::buffa::Message for AccessFilter {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if let Some(ref v) = self.actor_id {
-            ::buffa::types::put_bytes_field(1u32, v, buf);
-        }
         if let Some(ref v) = self.tenant_id {
             ::buffa::types::put_bytes_field(2u32, v, buf);
         }
-        if let Some(ref v) = self.actor_tenant_id {
-            ::buffa::types::put_bytes_field(3u32, v, buf);
+        if let Some(ref v) = self.actor_id {
+            ::buffa::types::put_bytes_field(8u32, v, buf);
         }
         if let Some(ref v) = self.kind {
-            ::buffa::types::put_string_field(4u32, v, buf);
+            ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if let Some(ref v) = self.actor_tenant_id {
+            ::buffa::types::put_bytes_field(16u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1424,16 +1428,6 @@ impl ::buffa::Message for AccessFilter {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_bytes(
-                    self.actor_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
-                    buf,
-                )?;
-            }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1444,7 +1438,27 @@ impl ::buffa::Message for AccessFilter {
                     buf,
                 )?;
             }
-            3u32 => {
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.actor_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.kind.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            16u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -1456,16 +1470,6 @@ impl ::buffa::Message for AccessFilter {
                     buf,
                 )?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(
-                    self.kind.get_or_insert_with(::buffa::alloc::string::String::new),
-                    buf,
-                )?;
-            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1474,10 +1478,10 @@ impl ::buffa::Message for AccessFilter {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.actor_id = ::core::option::Option::None;
         self.tenant_id = ::core::option::Option::None;
-        self.actor_tenant_id = ::core::option::Option::None;
+        self.actor_id = ::core::option::Option::None;
         self.kind = ::core::option::Option::None;
+        self.actor_tenant_id = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -623,14 +623,7 @@
           "nullable": true
         }
       ],
-      "indexes": [
-        {
-          "name": "queue",
-          "fields": [
-            "id"
-          ]
-        }
-      ]
+      "indexes": []
     },
     {
       "name": "app.Owed",
@@ -795,6 +788,55 @@
           "number": 9,
           "kind": "UINT32",
           "collection": "list"
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "app.StoreMark",
+      "key": "id",
+      "fields": [
+        {
+          "name": "id",
+          "json": "id",
+          "number": 1,
+          "kind": "UUID",
+          "immutable": true,
+          "unique": true,
+          "default": ""
+        },
+        {
+          "name": "format",
+          "json": "format",
+          "number": 8,
+          "kind": "UINT32"
+        },
+        {
+          "name": "app",
+          "json": "app",
+          "number": 9,
+          "kind": "STRING"
+        },
+        {
+          "name": "payday",
+          "json": "payday",
+          "number": 10,
+          "kind": "STRING"
+        },
+        {
+          "name": "date_migrated",
+          "json": "dateMigrated",
+          "number": 11,
+          "kind": "TIME",
+          "default": ""
+        },
+        {
+          "name": "date_created",
+          "json": "dateCreated",
+          "number": 15,
+          "kind": "TIME",
+          "immutable": true,
+          "default": ""
         }
       ],
       "indexes": []

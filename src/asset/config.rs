@@ -4,7 +4,7 @@
 //! ```json
 //! "assets": {
 //!   "dir": "/var/lib/app/assets",
-//!   "path": "/assets/",
+//!   "path": "/files/",
 //!   "max_upload_size": 67108864,
 //!   "max_embedded_size": 65536,
 //!   "redirect_ttl_ms": 300000,

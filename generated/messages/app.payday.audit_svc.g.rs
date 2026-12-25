@@ -2159,11 +2159,15 @@ pub const __AUDIT_LIST_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry =
     from_json: ::buffa::type_registry::any_from_json::<AuditListResponse>,
     is_wkt: false,
 };
+/// AuditFilter is one thing a list of Audits is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct AuditFilter {
-    /// Field 1: `object_id`
+    /// Field 11: `object_id`
     #[serde(
         rename = "objectId",
         alias = "object_id",
@@ -2171,7 +2175,7 @@ pub struct AuditFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub object_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 2: `actor_id`
+    /// Field 8: `actor_id`
     #[serde(
         rename = "actorId",
         alias = "actor_id",
@@ -2179,7 +2183,7 @@ pub struct AuditFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub actor_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 3: `tenant_id`
+    /// Field 2: `tenant_id`
     #[serde(
         rename = "tenantId",
         alias = "tenant_id",
@@ -2187,7 +2191,7 @@ pub struct AuditFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub tenant_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 4: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     #[serde(
         rename = "actorTenantId",
         alias = "actor_tenant_id",
@@ -2195,7 +2199,7 @@ pub struct AuditFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub actor_tenant_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
-    /// Field 5: `counterpart_tenant_id`
+    /// Field 18: `counterpart_tenant_id`
     #[serde(
         rename = "counterpartTenantId",
         alias = "counterpart_tenant_id",
@@ -2203,6 +2207,53 @@ pub struct AuditFilter {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub counterpart_tenant_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
+    /// Field 10: `action`
+    #[serde(rename = "action", skip_serializing_if = "::core::option::Option::is_none")]
+    pub action: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 19: `domain`
+    #[serde(
+        rename = "domain",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub domain: ::core::option::Option<u32>,
+    /// Field 9: `trace_id`
+    #[serde(
+        rename = "traceId",
+        alias = "trace_id",
+        with = "::buffa::json_helpers::opt_bytes",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub trace_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
+    /// Field 23: `caller_id`
+    #[serde(
+        rename = "callerId",
+        alias = "caller_id",
+        with = "::buffa::json_helpers::opt_bytes",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub caller_id: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
+    /// date_created in \[from, until): from is in the interval and until is not.
+    /// Either alone bounds one side; a row with no date_created is in none.
+    ///
+    /// Field 1030: `date_created_from`
+    #[serde(
+        rename = "dateCreatedFrom",
+        alias = "date_created_from",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub date_created_from: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
+    /// Field 1031: `date_created_until`
+    #[serde(
+        rename = "dateCreatedUntil",
+        alias = "date_created_until",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub date_created_until: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2215,6 +2266,12 @@ impl ::core::fmt::Debug for AuditFilter {
             .field("tenant_id", &self.tenant_id)
             .field("actor_tenant_id", &self.actor_tenant_id)
             .field("counterpart_tenant_id", &self.counterpart_tenant_id)
+            .field("action", &self.action)
+            .field("domain", &self.domain)
+            .field("trace_id", &self.trace_id)
+            .field("caller_id", &self.caller_id)
+            .field("date_created_from", &self.date_created_from)
+            .field("date_created_until", &self.date_created_until)
             .finish()
     }
 }
@@ -2276,6 +2333,43 @@ impl AuditFilter {
         self.counterpart_tenant_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::action`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_action(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.action = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::domain`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_domain(mut self, value: u32) -> Self {
+        self.domain = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::trace_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_trace_id(
+        mut self,
+        value: impl Into<::buffa::alloc::vec::Vec<u8>>,
+    ) -> Self {
+        self.trace_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::caller_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_caller_id(
+        mut self,
+        value: impl Into<::buffa::alloc::vec::Vec<u8>>,
+    ) -> Self {
+        self.caller_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(AuditFilter);
 impl ::buffa::MessageName for AuditFilter {
@@ -2291,49 +2385,105 @@ impl ::buffa::Message for AuditFilter {
     /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
     /// compliant message will never overflow this type.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
-        if let Some(ref v) = self.object_id {
+        if let Some(ref v) = self.tenant_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.actor_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
-        if let Some(ref v) = self.tenant_id {
+        if let Some(ref v) = self.trace_id {
+            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.action {
+            size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.object_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.actor_tenant_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.counterpart_tenant_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if let Some(v) = self.domain {
+            size += 2u32 + ::buffa::types::uint32_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.caller_id {
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
+        }
+        if self.date_created_from.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.date_created_from.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.date_created_until.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.date_created_until.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if let Some(ref v) = self.object_id {
-            ::buffa::types::put_bytes_field(1u32, v, buf);
-        }
-        if let Some(ref v) = self.actor_id {
+        if let Some(ref v) = self.tenant_id {
             ::buffa::types::put_bytes_field(2u32, v, buf);
         }
-        if let Some(ref v) = self.tenant_id {
-            ::buffa::types::put_bytes_field(3u32, v, buf);
+        if let Some(ref v) = self.actor_id {
+            ::buffa::types::put_bytes_field(8u32, v, buf);
+        }
+        if let Some(ref v) = self.trace_id {
+            ::buffa::types::put_bytes_field(9u32, v, buf);
+        }
+        if let Some(ref v) = self.action {
+            ::buffa::types::put_string_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.object_id {
+            ::buffa::types::put_bytes_field(11u32, v, buf);
         }
         if let Some(ref v) = self.actor_tenant_id {
-            ::buffa::types::put_bytes_field(4u32, v, buf);
+            ::buffa::types::put_bytes_field(16u32, v, buf);
         }
         if let Some(ref v) = self.counterpart_tenant_id {
-            ::buffa::types::put_bytes_field(5u32, v, buf);
+            ::buffa::types::put_bytes_field(18u32, v, buf);
+        }
+        if let Some(v) = self.domain {
+            ::buffa::types::put_uint32_field(19u32, v, buf);
+        }
+        if let Some(ref v) = self.caller_id {
+            ::buffa::types::put_bytes_field(23u32, v, buf);
+        }
+        if self.date_created_from.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1030u32,
+                __cache.consume_next(),
+                buf,
+            );
+            self.date_created_from.write_to(__cache, buf);
+        }
+        if self.date_created_until.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1031u32,
+                __cache.consume_next(),
+                buf,
+            );
+            self.date_created_until.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2348,27 +2498,7 @@ impl ::buffa::Message for AuditFilter {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_bytes(
-                    self.object_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
-                    buf,
-                )?;
-            }
             2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_bytes(
-                    self.actor_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
-                    buf,
-                )?;
-            }
-            3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2378,7 +2508,47 @@ impl ::buffa::Message for AuditFilter {
                     buf,
                 )?;
             }
-            4u32 => {
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.actor_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.trace_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.action.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.object_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
+            16u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2390,7 +2560,7 @@ impl ::buffa::Message for AuditFilter {
                     buf,
                 )?;
             }
-            5u32 => {
+            18u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2402,6 +2572,47 @@ impl ::buffa::Message for AuditFilter {
                     buf,
                 )?;
             }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.domain = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.caller_id.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
+            1030u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.date_created_from.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            1031u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.date_created_until.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2410,11 +2621,17 @@ impl ::buffa::Message for AuditFilter {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.object_id = ::core::option::Option::None;
-        self.actor_id = ::core::option::Option::None;
         self.tenant_id = ::core::option::Option::None;
+        self.actor_id = ::core::option::Option::None;
+        self.trace_id = ::core::option::Option::None;
+        self.action = ::core::option::Option::None;
+        self.object_id = ::core::option::Option::None;
         self.actor_tenant_id = ::core::option::Option::None;
         self.counterpart_tenant_id = ::core::option::Option::None;
+        self.domain = ::core::option::Option::None;
+        self.caller_id = ::core::option::Option::None;
+        self.date_created_from = ::buffa::MessageField::none();
+        self.date_created_until = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }

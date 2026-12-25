@@ -1880,15 +1880,19 @@ impl ::serde::Serialize for AccessListResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// AccessFilter is one thing a list of Accesss is asked for: the rows
+/// that all it says is true of. A field compared for equality has the number
+/// of the entity's own field, `ref` that of the key, and the two that bound a
+/// field numbered n are 1000 + 2n and 1001 + 2n.
 #[derive(Clone, Debug, Default)]
 pub struct AccessFilterView<'a> {
-    /// Field 1: `actor_id`
+    /// Field 8: `actor_id`
     pub actor_id: ::core::option::Option<&'a [u8]>,
     /// Field 2: `tenant_id`
     pub tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 3: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     pub actor_tenant_id: ::core::option::Option<&'a [u8]>,
-    /// Field 4: `kind`
+    /// Field 11: `kind`
     pub kind: ::core::option::Option<&'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
@@ -1919,7 +1923,7 @@ impl<'a> ::buffa::MessageView<'a> for AccessFilterView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
-            1u32 => {
+            8u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -1933,14 +1937,14 @@ impl<'a> ::buffa::MessageView<'a> for AccessFilterView<'a> {
                 )?;
                 view.tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            3u32 => {
+            16u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.actor_tenant_id = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
-            4u32 => {
+            11u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -1984,17 +1988,17 @@ impl<'a> ::buffa::ViewEncode<'a> for AccessFilterView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
-        if let Some(ref v) = self.actor_id {
-            size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
-        }
         if let Some(ref v) = self.tenant_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
-        if let Some(ref v) = self.actor_tenant_id {
+        if let Some(ref v) = self.actor_id {
             size += 1u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         if let Some(ref v) = self.kind {
             size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if let Some(ref v) = self.actor_tenant_id {
+            size += 2u32 + ::buffa::types::bytes_encoded_len(v) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -2007,17 +2011,17 @@ impl<'a> ::buffa::ViewEncode<'a> for AccessFilterView<'a> {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if let Some(ref v) = self.actor_id {
-            ::buffa::types::put_bytes_field(1u32, v, buf);
-        }
         if let Some(ref v) = self.tenant_id {
             ::buffa::types::put_bytes_field(2u32, v, buf);
         }
-        if let Some(ref v) = self.actor_tenant_id {
-            ::buffa::types::put_bytes_field(3u32, v, buf);
+        if let Some(ref v) = self.actor_id {
+            ::buffa::types::put_bytes_field(8u32, v, buf);
         }
         if let Some(ref v) = self.kind {
-            ::buffa::types::put_string_field(4u32, v, buf);
+            ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if let Some(ref v) = self.actor_tenant_id {
+            ::buffa::types::put_bytes_field(16u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2145,7 +2149,7 @@ impl AccessFilterOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Field 1: `actor_id`
+    /// Field 8: `actor_id`
     #[must_use]
     pub fn actor_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().actor_id
@@ -2155,12 +2159,12 @@ impl AccessFilterOwnedView {
     pub fn tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().tenant_id
     }
-    /// Field 3: `actor_tenant_id`
+    /// Field 16: `actor_tenant_id`
     #[must_use]
     pub fn actor_tenant_id(&self) -> ::core::option::Option<&'_ [u8]> {
         self.0.reborrow().actor_tenant_id
     }
-    /// Field 4: `kind`
+    /// Field 11: `kind`
     #[must_use]
     pub fn kind(&self) -> ::core::option::Option<&'_ str> {
         self.0.reborrow().kind

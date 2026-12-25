@@ -52,8 +52,9 @@ function run(script = pathToFileURL(join(files, "server.js"))) {
 }
 const as = who => (who === undefined ? {} : { headers: { authorization: who } });
 const admin = as("Plain @acme/admin");
-const refused = (call, code, what) => assert.rejects(within(call, what), e => {
+const refused = (call, code, what, reason) => assert.rejects(within(call, what), e => {
   assert.equal(Code[e.code], code, `${what}: ${e}`);
+  if (reason) assert(e.details.some(d => d.type === "google.rpc.ErrorInfo" && Buffer.from(d.value).includes(reason)), `${what}: ${JSON.stringify(e.details)}`);
   return true;
 });
 const alias = value => ({ key: { case: "alias", value } });
@@ -100,7 +101,7 @@ assert.equal((await early.of("app.SettingService").get({ ref: alias("service") }
 const dev = box.connect({ door: "dev" }), unnamed = box.connect({ door: "" });
 const rename = name => ({ ref: id(acme.id), name, dateUpdatedForce: true });
 for (const [door, conn] of [["none", early], ["''", unnamed]]) {
-  await refused(conn.of("app.TenantService").patch(rename("Closed"), admin), "Unimplemented", `Patch by door ${door}`);
+  await refused(conn.of("app.TenantService").patch(rename("Closed"), admin), "Unimplemented", `Patch by door ${door}`, "METHOD_CLOSED");
   await refused(conn.of("app.HolderService").patch({ ref: id(holder.id), name: "x", dateUpdatedForce: true }, admin), "Unimplemented", `Patch by door ${door}`);
 }
 await refused(tenants.patch(rename("Closed")), "Unauthenticated", "a closed method, with no caller");

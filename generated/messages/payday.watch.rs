@@ -326,8 +326,10 @@ pub struct WatchEvent {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub kind: ::buffa::EnumValue<ChangeKind>,
-    /// Outermost operation: what a custom transaction was named, and otherwise
-    /// the same as method.
+    /// Outermost operation. For a write made while a unary RPC is served it is
+    /// that RPC, whatever a transaction inside it is named. For one made outside a
+    /// call -- a worker's -- it is what the custom transaction was named, and
+    /// otherwise the same as method.
     ///
     /// Field 7: `call_method`
     #[serde(

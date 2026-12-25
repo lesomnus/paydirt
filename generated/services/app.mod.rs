@@ -7,4 +7,5 @@ include!("app.payday.holder_svc.g.__connect.rs");
 include!("app.payday.outbox_svc.g.__connect.rs");
 include!("app.payday.owed_svc.g.__connect.rs");
 include!("app.payday.rowseal_svc.g.__connect.rs");
+include!("app.payday.storemark_svc.g.__connect.rs");
 include!("app.robot_svc.g.__connect.rs");

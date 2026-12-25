@@ -3,6 +3,7 @@ use crate::{
     driver::{Bind, Query},
     value,
 };
+use paydirt::refusal::Reason;
 use paydirt_model::{Entity, quote};
 use serde_json::{Value, json};
 
@@ -198,7 +199,10 @@ impl Transaction<'_> {
             [] if selected => Err(Fault::denied(
                 "account is not a member of the selected tenant",
             )),
-            [] => Err(Fault::precondition("account has no membership")),
+            [] => Err(Fault::refused(
+                Reason::NoTenant,
+                "account has no membership",
+            )),
             _ if selected => Err(Fault::precondition(
                 "account has multiple memberships in this tenant",
             )),

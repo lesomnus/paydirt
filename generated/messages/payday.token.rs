@@ -10,8 +10,11 @@ pub struct TokenIntrospectRequest {
     /// A secret in a request body, which is what it has to be: the whole question
     /// is what this string means, and the store cannot answer it from a hash the
     /// caller computed -- the parameters would be the caller's, and a store cannot
-    /// vouch for those. It is the same trade `VouchService` makes for a password
-    /// and is why both are refused over cleartext.
+    /// vouch for those.
+    ///
+    /// So whoever can read this connection can be every caller asked about on it.
+    /// Nothing in payday refuses to carry it in the clear: serve and dial the
+    /// store that answers this over TLS.
     ///
     /// Field 1: `token`
     #[serde(
@@ -258,6 +261,29 @@ pub struct TokenIntrospectResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub scope: ::buffa::alloc::string::String,
+    /// Which credential this is: the identifier of the row the store keeps the
+    /// token as -- the key, the delegation -- so that the calling app can name it
+    /// back to the store, to end it, say. Empty is a store that does not say.
+    ///
+    /// **Opaque here.** payday reads nothing of it and compares it with nothing:
+    /// it reaches the app's handlers on the frame (`frame.Frame.CredentialId`) as
+    /// it came. What it is, and what a call naming it is answered, is the store's.
+    ///
+    /// **Not a secret.** It names a row and opens nothing: presenting it is not
+    /// presenting the token. So a store answers an identifier of its own here,
+    /// and never the token or anything a token could be made from.
+    ///
+    /// It is the token's and not the actor's, as `scope` is: two keys of one
+    /// person answer two.
+    ///
+    /// Field 9: `credential_id`
+    #[serde(
+        rename = "credentialId",
+        alias = "credential_id",
+        with = "::buffa::json_helpers::bytes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
+    )]
+    pub credential_id: ::buffa::alloc::vec::Vec<u8>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -273,6 +299,7 @@ impl ::core::fmt::Debug for TokenIntrospectResponse {
             .field("date_expired", &self.date_expired)
             .field("date_authenticated", &self.date_authenticated)
             .field("scope", &self.scope)
+            .field("credential_id", &self.credential_id)
             .finish()
     }
 }
@@ -340,6 +367,9 @@ impl ::buffa::Message for TokenIntrospectResponse {
         if !self.scope.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.scope) as u32;
         }
+        if !self.credential_id.is_empty() {
+            size += 1u32 + ::buffa::types::bytes_encoded_len(&self.credential_id) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -376,6 +406,9 @@ impl ::buffa::Message for TokenIntrospectResponse {
         }
         if !self.scope.is_empty() {
             ::buffa::types::put_string_field(8u32, &self.scope, buf);
+        }
+        if !self.credential_id.is_empty() {
+            ::buffa::types::put_bytes_field(9u32, &self.credential_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -458,6 +491,13 @@ impl ::buffa::Message for TokenIntrospectResponse {
                 )?;
                 ::buffa::types::merge_string(&mut self.scope, buf)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.credential_id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -474,6 +514,7 @@ impl ::buffa::Message for TokenIntrospectResponse {
         self.date_expired = ::buffa::MessageField::none();
         self.date_authenticated = ::buffa::MessageField::none();
         self.scope.clear();
+        self.credential_id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -1,6 +1,6 @@
 # Paydirt
 
-Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `7eeb8aa`](https://github.com/lesomnus/payday/tree/7eeb8aaf478f32f7f6886a00596e90e48dd586da).
+Paydirt is a Rust port of the Payday application framework. Declare an entity in protobuf, generate its service and Diesel storage, and implement your domain RPCs as Rust service layers. The same generated app can serve Connect over HTTP with PostgreSQL or SQLite, or run inside a web page with a separate SQLite Worker. The compatibility baseline is [Go Payday at `b5302d0`](https://github.com/lesomnus/payday/tree/b5302d0e38f9ddf6a66fc562ca6e78fa53fdb37b).
 
 ## Create an app
 
@@ -30,11 +30,11 @@ In another terminal in the app directory, `node client.mjs` reads the deployment
 
 ## What is tested
 
-- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 653 reference app cases.
+- **Reference tests.** The [Go case ledger](docs/reference-tests.md) records the environment, Rust evidence and outstanding work for each of the 720 reference app cases.
 - **Schema and storage.** CI compares all 46 application and shared file descriptors with the Go reference. A new project receives Cell CRUD from its schema alone. Database tests cover guards and collection updates, alias uniqueness, keyset pages, watch cancellation, version checks and migration of an existing database.
 - **Application layers.** The same TypeScript clients run against the Go reference and the generated Rust service. The tests exercise Robot.Move, roles, tenant and group scope, account selection and revocation. A deliberate conflict on the second write in a custom Core verifies rollback of both rows, the audit trail and the outbox.
 - **Optional services.** Fleet enables event and fact history, notification inboxes and read markers, usage meters and entitlement grants. The linked matrix records the upstream cases and Rust tests for each. [Compatibility matrix](https://github.com/lesomnus/paydirt/issues/16)
-- **SDK.** CI runs Payday's original query, writes and store tests against both native implementations. It also runs the original sandbox suite against both implementations in Chromium, the Rust one started by `@lesomnus/payday/sandbox`. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. Its files go up and down through `box.assets` in both modes: a follower's through the leader, held to the limit, refused to an unknown caller, cut `Unavailable` by a disconnection or a leader that goes, kept beside the database across every page closing, read by a follower that takes over, and removed by a reset. Payday's page-side file suite (`files.test.ts`) runs from the pinned checkout through `scripts/test-asset-client.sh`, with the published `AssetClient`, against both servers on SQLite and on PostgreSQL. With the Rust server keeping its files in a bucket (versitygw, `scripts/versitygw.sh`), the same suite and `tests/fleet/files-s3.test.ts` send the bytes straight to the bucket by the `PUT` the store signed and download them by `307` and by `Accept: application/json`, and `web/s3-browser.mjs` does it from a page on another origin in Chromium. `tests/asset_s3.rs` holds the file handler to that bucket. [SDK runner](scripts/test-sdk.sh) · [File suite runner](scripts/test-asset-client.sh) · [Browser contract test](web/generated-browser.mjs)
+- **SDK.** CI runs Payday's page-side suites from the pinned checkout, as they are, against the native Rust server and against the Rust sandbox in Chromium. The cases that do not pass yet are [listed](docs/page-suites.tsv), and the job fails when another fails or one of those passes. The browser contract test runs the generated Rust Workers in both of its modes: `tab` reloads into a fresh database and writes nothing to OPFS; in `shared`, two pages use one server Worker and each calls as its own caller, the database outlives every page and is not seeded again, a follower takes over from a closed leader, `reset()` gives both pages first-state data, and a database another Worker holds is waited for and then refused with what held it. Its files go up and down through `box.assets` in both modes: a follower's through the leader, held to the limit, refused to an unknown caller, cut `Unavailable` by a disconnection or a leader that goes, kept beside the database across every page closing, read by a follower that takes over, and removed by a reset. Payday's page-side file suite (`files.test.ts`) runs from the pinned checkout through `scripts/test-asset-client.sh`, with the published `AssetClient`, against both servers on SQLite and on PostgreSQL. With the Rust server keeping its files in a bucket (versitygw, `scripts/versitygw.sh`), the same suite and `tests/fleet/files-s3.test.ts` send the bytes straight to the bucket by the `PUT` the store signed and download them by `307` and by `Accept: application/json`, and `web/s3-browser.mjs` does it from a page on another origin in Chromium. `tests/asset_s3.rs` holds the file handler to that bucket. [Page suites](docs/page-suites.md) · [SDK runner](scripts/test-sdk.sh) · [File suite runner](scripts/test-asset-client.sh) · [Browser contract test](web/generated-browser.mjs)
 
 The root `robot/` crate is the original compatibility fixture for Go's `internal/apptest`. It has its own handwritten handlers and smaller API. The CLI scaffold and generated Fleet tests above demonstrate the application development workflow.
 
@@ -63,7 +63,7 @@ Inside an app, run `paydirt sandbox init`, then `npm ci`, `npm run build:wasm` a
 
 In `tab` mode, Payday's default, the database is in memory and a reload is a fresh one. A sandbox started without `PAYDAY_SANDBOX_DIR` no longer remembers rows across reloads. In `shared` mode (`VITE_PAYDAY_SANDBOX=shared` for `npm run dev`), one tab runs the server for every tab of the origin, and Payday hands it `PAYDAY_SANDBOX_DIR`. The storage Worker then keeps the database in an OPFS sync-access-handle pool in that directory. It puts the first rows only into a database with no tables. A pool's handles are held for its Worker's life, so a server that starts while the Worker of a closed tab still holds them asks again for up to five seconds, then fails with a message that says so. Neither Worker needs cross-origin isolation.
 
-A page reaches the server's files with `box.assets`: `new AssetClient({...box.assets, headers})` uploads and downloads as it does against a server, and `src()` answers a `blob:` URL. Each request is one stream of `/payday.AssetBridge/Fetch` on the page's connection (`paydirt::asset::bridge`, payday's `asset/bridge.go`), which the server Worker hands to the file handler the native server serves over HTTP: the same routes, gate, limit and answers. The stream itself is passed by the app's interceptors; the request it carries is admitted as `/payday.AssetService/Upload` or `/Download`, with the headers the page's client sent and nothing of the stream's. A response cut short ends the stream `Unavailable`, and so does a disconnection, a reset or a change of the tab that runs the server. Without `PAYDAY_SANDBOX_DIR` the files are in the server Worker's memory. With it they are flob's OPFS store in `files/` under that directory (`paydirt::asset::sandbox`), beside the database, so a reset removes them with it. The store is one opener's at a time: a server that starts while the Worker of a closed tab still holds it asks again for up to two seconds, then fails with `PAYDAY_SANDBOX_DIR=…: the files at …: sandbox files: still held by another server after …`. A server that fails to start lets go of the store at once.
+A page reaches the server's files with `box.assets`: `new AssetClient({...box.assets, path: "/files/", headers})` uploads and downloads as it does against a server, and `src()` answers a `blob:` URL. Each request is one stream of `/payday.AssetBridge/Fetch` on the page's connection (`paydirt::asset::bridge`, payday's `asset/bridge.go`), which the server Worker hands to the file handler the native server serves over HTTP: the same routes, gate, limit and answers. The stream itself is passed by the app's interceptors; the request it carries is admitted as `/payday.AssetService/Upload` or `/Download`, with the headers the page's client sent and nothing of the stream's. A response cut short ends the stream `Unavailable`, and so does a disconnection, a reset or a change of the tab that runs the server. Without `PAYDAY_SANDBOX_DIR` the files are in the server Worker's memory. With it they are flob's OPFS store in `files/` under that directory (`paydirt::asset::sandbox`), beside the database, so a reset removes them with it. The store is one opener's at a time: a server that starts while the Worker of a closed tab still holds it asks again for up to two seconds, then fails with `PAYDAY_SANDBOX_DIR=…: the files at …: sandbox files: still held by another server after …`. A server that fails to start lets go of the store at once.
 
 A test may start the server otherwise with `env`, by the names in `paydirt::environment`. They are Paydirt's own, except the last, and no part of what a page may count on:
 
@@ -77,7 +77,7 @@ A test may start the server otherwise with `env`, by the names in `paydirt::envi
 | `PAYDIRT_SEEDS` | Rows for an empty database in place of the app's first rows: a JSON array of `{"entity": ..., "row": ...}`. |
 | `PAYDAY_SANDBOX_DIR` | Payday's. Absent or empty keeps the database and the files in memory. |
 
-The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `7eeb8aa`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
+The robot fixture's browser test starts its Workers through the same package. It imports Payday's upstream generated TypeScript service at commit `b5302d0`, and `@lesomnus/payday` and `@lesomnus/grpc-dgram` from npm. Both test clients send binary protobuf.
 
 ## Run the original Robot fixture
 
@@ -203,7 +203,7 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | `{"broker":"memory"}` | Subscribers and writers share one server process. |
 | `{"broker":"postgres"}` | Replicas share a PostgreSQL database. A subscriber listens on `payday_watch`. Set `dsn` to select a different broker database. |
 | `{"broker":"nats","dsn":"nats://localhost:4222","namespace":"fleet"}` | Core NATS routes by deployment, service, key and notification audience. All replicas of a deployment use the same namespace. Broker credentials need publish and subscribe within that namespace, including its two-token sync subjects used to confirm a subscription before sending the initial snapshot. |
-| `{"broker":"none"}` | Live subscriptions return FailedPrecondition. |
+| `{"broker":"none"}` | Live subscriptions are refused `Unimplemented`. |
 
 Subscriptions are installed before the initial snapshot or notification Ready.
 The server reads current authorized state after a signal. A reader the memory
@@ -236,7 +236,7 @@ in `app.json`, keep the files in the app's database, or hand a store in with `Da
 (`paydirt::asset::Config::on` over any `paydirt::asset::flob::Stores`):
 
 ```json
-"assets": {"dir": "/var/lib/app/assets", "path": "/assets/", "max_upload_size": 67108864,
+"assets": {"dir": "/var/lib/app/assets", "path": "/files/", "max_upload_size": 67108864,
            "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
 ```
 
@@ -306,7 +306,11 @@ origin send a custom account header adds, where its `src/main.rs` reads
 `PAYDIRT_ACCOUNT_HEADER`, the line that sets `web.account_header` on
 `config.serving.web` (as the current `src/main.rs` template does), and makes
 `config` mutable there.
-A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later.
+A page uses the `AssetClient` of `@lesomnus/payday` 0.1.12 or later. The files are
+served at `/files/`, as payday serves them; every 0.1 release of the client asks at
+`/assets/` when told nothing, so a page on one says `path: "/files/"`. An app whose
+rows were written before keeps `"path": "/assets/"` in `assets`: a row's `ref.url`
+has the path it was written at.
 
 An app made before this with no such field needs nothing: what is generated names
 no file unless the schema has one. Once it adds one, it needs the `assets` field
@@ -362,27 +366,19 @@ Generated entity call traits provide `list_all(&ctx, &request)`. The stream
 honors the input cursor and filters, follows empty pages with a continuation,
 and returns one error on a failed List or repeated token. Dropping it stops traversal.
 
-The `external-app` CI job runs the pinned Payday TypeScript suites through
-`scripts/test-sdk.sh`. Each uses TypeScript generated by Paydirt from the
-source app schema. The Go comparison also runs Payday's original sandbox page.
+The `page-suites` CI job runs Payday's own TypeScript suites, unchanged, from the
+pinned checkout through `scripts/test-sdk.sh`: all of them with a native Rust server
+in place of the Go one, and the browser suite with the Rust sandbox. It first holds
+the TypeScript `paydirt gen --ts` writes from the same schema to the files Payday's
+suites are compiled with. [docs/page-suites.md](docs/page-suites.md) says what the
+suites ask of a server, what is still patched, and which cases do not pass yet.
 
-| Upstream file | Runtime and behavior exercised |
+Files have runners of their own beside it:
+
+| File | Runtime and behavior exercised |
 | --- | --- |
-| client.test.ts | Native Go and Rust servers, cross-package service discovery, identity and wire errors |
-| query.test.ts | Native Go and Rust servers, cached queries and sign-in sessions |
-| writes.test.ts | Native Go and Rust servers, mutation reconciliation |
-| sandbox.browser.test.ts | Chromium, Go sandbox and generated Rust server/database workers |
 | files.test.ts (`scripts/test-asset-client.sh`) | Native Go and Rust servers on SQLite and PostgreSQL, the file route through the gate, sessions, refusals |
 | files.test.ts, files-s3.test.ts, s3-browser.mjs | Rust server with its files in a bucket (versitygw): direct upload, download by `307` and by JSON, a page on another origin |
-| entities.test.ts | Generated service and entity registries |
-| events.test.ts | Generated event types and Any decoding |
-| jsonschema.test.ts | JSON schemas from generated messages |
-| store.test.ts | Local SDK store and generated relationships |
-| idb.test.ts | IndexedDB store with fake-indexeddb |
-| device.test.ts | Browser device state and storage |
-| react.test.tsx | React subscriptions, jsdom and an in-process test transport |
-| code.test.tsx | Editor bindings in jsdom |
-| devtools.test.tsx | Devtools panel in jsdom with generated entity declarations |
 
 ### Write admission
 
