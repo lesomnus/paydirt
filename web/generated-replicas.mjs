@@ -8,6 +8,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createServer,connect} from "node:net";
 import {setTimeout as delay} from "node:timers/promises";
+import {freePorts,reached,started} from "./server-start.mjs";
 import {createClient} from "@connectrpc/connect";
 import {createConnectTransport} from "@connectrpc/connect-web";
 import {createFileRegistry,fromBinary} from "@bufbuild/protobuf";
@@ -19,10 +20,6 @@ const id=randomBytes(16); id[6]=128;id[8]=128;id[9]=1;
 const opts={headers:{authorization:"Bearer member"}};
 const reference=id=>({key:{case:"id",value:id}});
 const ddl=sql=>execFileSync("psql",[process.env.DATABASE_URL,"-Xq","-v","ON_ERROR_STOP=1","-c",sql],{stdio:"pipe"});
-async function port(){
-  const socket=createServer();await new Promise(r=>socket.listen(0,"127.0.0.1",r));
-  const port=socket.address().port;await new Promise(r=>socket.close(r));return port;
-}
 async function natsProxy(target){
   const sockets=new Set();let accepted=0;
   const server=createServer(front=>{
@@ -53,13 +50,11 @@ for(const broker of ["postgres",...(process.env.NATS_URL?["nats"]:[])]){
     await promisify(execFile)(app,["app.Tenant","Add",JSON.stringify({id:id.toString("base64"),alias:"replica"})],{cwd:folder,env});
     await promisify(execFile)(app,["app.Tenant","Add",JSON.stringify({id:other.toString("base64"),alias:"elsewhere"})],{cwd:folder,env});
     const clients=[],transports=[];
-    for(let i=0;i<2;i++){
-      const addr="127.0.0.1:"+await port();
+    for(const port of await freePorts(2)){
+      const addr="127.0.0.1:"+port;
       const child=spawn(app,[],{cwd:folder,env:{...env,PAYDIRT_LISTEN:addr},stdio:["ignore","ignore","inherit"]});
       const done=new Promise(resolve=>child.once("exit",resolve));servers.push({child,done});
-      let ready=false;
-      for(let n=0;n<150&&child.exitCode===null;n++){try{await fetch("http://"+addr);ready=true;break;}catch{await delay(30)}}
-      assert(ready);
+      await started(child,reached("http://"+addr));
       const transport=createConnectTransport({baseUrl:"http://"+addr,useBinaryFormat:true});
       transports.push(transport);clients.push(createClient(registry.getService("app.RobotService"),transport));
     }
@@ -132,8 +127,9 @@ for(const broker of ["postgres",...(process.env.NATS_URL?["nats"]:[])]){
 async function checkWorkerDiscovery(){
   const folder=await mkdtemp(join(tmpdir(),"paydirt-workers-")),db=join(folder,"store.sqlite");
   const env={...process.env,DATABASE_URL:db,PAYDIRT_PRINCIPALS:JSON.stringify({member:id.toString("hex")})};
-  const address="127.0.0.1:"+await port();
-  const configure=watch=>writeFile(join(folder,"app.json"),JSON.stringify({listen:address,service_name:"workers",allow_general_writes:true,watch,assets:{dir:"assets"}}));
+  let address;
+  // Each server this starts listens on a port of its own.
+  const configure=async watch=>{address="127.0.0.1:"+(await freePorts(1))[0];await writeFile(join(folder,"app.json"),JSON.stringify({listen:address,service_name:"workers",allow_general_writes:true,watch,assets:{dir:"assets"}}));};
   const tables=JSON.parse(await readFile(join(project,"generated/storage/model.json"),"utf8")).entities;
   const date="f"+tables.find(e=>e.name==="app.NotificationRecord").fields.find(f=>f.name==="date_created").number;
   const sql=statement=>JSON.parse(execFileSync("python3",["-c",`import sqlite3,sys,json
@@ -141,10 +137,9 @@ with sqlite3.connect(sys.argv[1]) as db:
     print(json.dumps(db.execute(sys.argv[2]).fetchall()))`,db,statement],{encoding:"utf8"}));
   let processHandle,exited;
   const start=async()=>{
-    processHandle=spawn(app,[],{env,cwd:folder,stdio:"ignore"});
+    processHandle=spawn(app,[],{env,cwd:folder,stdio:["ignore","ignore","inherit"]});
     exited=new Promise(resolve=>processHandle.once("exit",resolve));
-    for(let i=0;i<100;i++){if(processHandle.exitCode!==null)throw Error("worker server exited");try{await fetch("http://"+address);return;}catch{await delay(30)}}
-    throw Error("worker server did not start");
+    await started(processHandle,reached("http://"+address));
   };
   const stop=async()=>{if(processHandle){processHandle.kill("SIGTERM");await exited;processHandle=undefined;}};
   const invoke=(entity,method,arg)=>JSON.parse(execFileSync(app,[entity,method,JSON.stringify(arg)],{env,cwd:folder,encoding:"utf8"}));

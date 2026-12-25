@@ -12,6 +12,7 @@ import { createServer } from "vite";
 import { createClient,Code } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 
+import {freePorts,reached,started} from "./server-start.mjs";
 import {operatorScenario} from "./generated-operator.mjs";
 import {contractCases} from "./generated-contract.mjs";
 import {operatorSearchCases} from "./generated-operator-search.mjs";
@@ -46,9 +47,10 @@ const tenantRef=id=>({key:{case:"id",value:id}});
 const opts=token=>({headers:{authorization:"Bearer "+token}});
 const reference=process.env.PAYDIRT_TEST_MOVE==="1" && process.env.PAYDIRT_GO_REFERENCE ? await goReference(sandbox) : undefined;
 if(reference)await writeFile(process.env.CELL_PROJECT+"/query-reference.json",JSON.stringify(reference));
+const ports=await freePorts(2);
 let created = false;
 try {
-  for(const engine of ["postgres","sqlite"]){
+  for(const [i,engine] of ["postgres","sqlite"].entries()){
     let url=process.env.CELL_SQLITE_PATH;
     if(engine==="postgres"){
       ddl("CREATE SCHEMA "+schema);
@@ -69,7 +71,7 @@ try {
     const tenantNames=clients.map(p=>p.id.toString("hex"));
     const membership=accounts(tenantNames);
     if(process.env.PAYDIRT_TEST_MOVE==="1") Object.assign(principals,membership.principals);
-    const env={...process.env,DATABASE_URL:url,PAYDIRT_PRINCIPALS:JSON.stringify(principals),PAYDIRT_LISTEN:"127.0.0.1:"+process.env.CELL_PORT};
+    const env={...process.env,DATABASE_URL:url,PAYDIRT_PRINCIPALS:JSON.stringify(principals),PAYDIRT_LISTEN:"127.0.0.1:"+ports[i]};
     for(const {id} of clients)execFileSync(app,["app.Tenant","Add",JSON.stringify({id:id.toString("base64"),alias:id.toString("hex")})],{cwd:process.env.CELL_PROJECT,env});
     execFileSync(app,["app.Tenant","Add",JSON.stringify({id:searcher.id.toString("base64"),alias:"acme"})],{cwd:process.env.CELL_PROJECT,env});
     if(process.env.PAYDIRT_TEST_MOVE==="1"){
@@ -79,8 +81,7 @@ try {
     const exited=new Promise(resolve=>server.once("exit",resolve));
     try{
       const baseUrl="http://"+env.PAYDIRT_LISTEN;
-      let up=false; for(let i=0;i<150&&server.exitCode===null;i++){try{await fetch(baseUrl);up=true;break}catch{await delay(50)}}
-      assert(up,"generated server did not start");
+      await started(server,reached(baseUrl));
       const cell=createClient(CellService,createConnectTransport({baseUrl,useBinaryFormat:true}));
       const own=opts(primary.token), foreign=opts(other.token);
       const row=await cell.add({tenant:tenantRef(primary.id),alias:"dock"},own);

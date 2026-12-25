@@ -5,26 +5,25 @@ import {randomBytes} from "node:crypto";
 import {once} from "node:events";
 import {mkdtemp,rm,writeFile} from "node:fs/promises";
 import {connect} from "node:http2";
-import {createServer} from "node:net";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {setTimeout as delay} from "node:timers/promises";
+import {freePorts,reached,started} from "./server-start.mjs";
 const cwd=await mkdtemp(join(tmpdir(),"fleet-routes-"));
-const port=async()=>{const s=createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(r=>s.close(r));return p;};
-const main=await port(),browser=await port(), app=process.env.GENERATED_APP;
+const app=process.env.GENERATED_APP;let main,browser;
 const tenant=()=>{const b=randomBytes(16);b[6]=128;b[8]=128;b[9]=1;return b;};
-const acme=tenant(),elsewhere=tenant(),env={...process.env,DATABASE_URL:join(cwd,"app.db"),PAYDIRT_LISTEN:"127.0.0.1:"+main,PAYDIRT_PRINCIPALS:JSON.stringify({acme:acme.toString("hex"),elsewhere:elsewhere.toString("hex")})};
+const acme=tenant(),elsewhere=tenant(),env={...process.env,DATABASE_URL:join(cwd,"app.db"),PAYDIRT_PRINCIPALS:JSON.stringify({acme:acme.toString("hex"),elsewhere:elsewhere.toString("hex")})};
 let child,status;
 const stop=async()=>{if(child){child.kill();await status;child=undefined;}};
-const settings={listen:env.PAYDIRT_LISTEN,service_name:"web-contracts",allow_general_writes:true,watch:{broker:"memory"},assets:{dir:"assets"}};
+const settings={listen:"127.0.0.1:0",service_name:"web-contracts",allow_general_writes:true,watch:{broker:"memory"},assets:{dir:"assets"}};
 const origin="https://portal.example", route="/app.RobotService/List";
 const url=(p,path)=>"http://127.0.0.1:"+p+path;
 const call=(p,path,token,body={})=>fetch(url(p,path),{method:"POST",headers:{"content-type":"application/json","connect-protocol-version":"1","authorization":"Bearer "+token},body:JSON.stringify(body)});
-async function start(serving) {
+async function start(web) {
+  [main,browser]=await freePorts(2);env.PAYDIRT_LISTEN="127.0.0.1:"+main;
+  const serving=web?{web:{listen:"127.0.0.1:"+browser,...web}}:{};
   await writeFile(join(cwd,"app.json"),JSON.stringify({...settings,serving}));
-  child=spawn(app,[],{cwd,env,stdio:["ignore","ignore","pipe"]});status=once(child,"exit");
-  for(let i=0;i<140;i++){try{if((await fetch(url(main,"/teapot"))).status===418)return;}catch{}await delay(30);}
-  throw Error("application route was not mounted");
+  child=spawn(app,[],{cwd,env,stdio:["ignore","ignore","inherit"]});status=once(child,"exit");
+  await started(child,reached(url(main,"/teapot"),418));
 }
 // payday's web_test.go:260: a body that is not JSON, or JSON that is not the
 // request, is 400; too long 413 (429 is the rate limit's); a route that is
@@ -71,9 +70,9 @@ try{
   await writeFile(join(cwd,"app.json"),JSON.stringify(settings));
   for(const [id,alias] of [[acme,"acme"],[elsewhere,"elsewhere"]])execFileSync(app,["app.Tenant","Add",JSON.stringify({id:id.toString("base64"),alias})],{cwd,env});
   execFileSync(app,["app.Robot","Add",JSON.stringify({alias:"arm-01",tenant:{id:acme.toString("base64")}})],{cwd,env});
-  await start({});
+  await start();
   assert.equal((await fetch(url(main,"/teapot"))).status,418);await stop();
-  await start({web:{listen:"127.0.0.1:"+browser,origins:[origin]}});
+  await start({origins:[origin]});
   for(const p of [main,browser]){
     const mine=await call(p,route,"acme");assert.equal(mine.status,200);assert.deepEqual((await mine.json()).items.map(v=>v.alias),["arm-01"]);
     const other=await call(p,route,"elsewhere");assert.equal(other.status,200);assert.equal((await other.json()).items?.length??0,0);
@@ -94,7 +93,7 @@ try{
   assert.deepEqual((await (await call(main,route,"acme")).json()).items.map(r=>r.alias),["arm-01"]);
   await stop();
   env.FLEET_CONSOLE_TENANTS=[acme,elsewhere].map(b=>b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5")).join(",");
-  await start({});
+  await start();
   const expanded=await (await call(main,route,"acme")).json();assert.deepEqual(expanded.items.map(r=>r.alias).sort(),["arm-01","arm-02"]);
   const denied=await call(main,"/app.RobotService/Add","acme",{alias:"console-write",tenant:{id:acme.toString("base64")}});
   assert.equal(denied.status,403);assert.match((await denied.json()).message,/reads and does not write/);

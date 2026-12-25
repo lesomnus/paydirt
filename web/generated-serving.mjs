@@ -6,17 +6,13 @@ import http from "node:http";
 import https from "node:https";
 import {connect as h2connect} from "node:http2";
 import {once} from "node:events";
-import net from "node:net";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
+import {freePorts,started} from "./server-start.mjs";
 const cwd=await mkdtemp(join(tmpdir(),"paid-listen-")), binary=process.env.GENERATED_APP;
 const run=(cmd,args,env=process.env)=>execFileSync(cmd,args,{cwd,env,stdio:"pipe"});
-async function port(){
- const s=net.createServer();await new Promise(r=>s.listen(0,"127.0.0.1",r));
- const p=s.address().port;await new Promise(r=>s.close(r));return p;
-}
 const received=[];
 const collector=http.createServer(async(req,res)=>{
  const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -33,7 +29,7 @@ try{
    await writeFile(join(cwd,"ext"),name==="server"?"subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n":"extendedKeyUsage=clientAuth\n");
    openssl(`x509 -req -in ${name}.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out ${name}.pem -days 1 -extfile ext`);
  }
- const tls={cert:"server.pem",key:"server.key"}, main=await port(),web=await port();
+ const tls={cert:"server.pem",key:"server.key"}, [main,web]=await freePorts(2);
  const config={listen:`127.0.0.1:${main}`,service_name:"fleet-observed",watch:{broker:"memory"},allow_general_writes:true,assets:{dir:"assets"},rate:{burst:2,per_second:20},
    serving:{tls:{...tls,client_ca:"ca.pem"},deadline_ms:200,web:{listen:`127.0.0.1:${web}`,tls,origins:["https://portal.test"]},otlp_traces_endpoint:`http://127.0.0.1:${collector.address().port}/v1/traces`}};
  const id=randomBytes(16);id[6]=128;id[8]=128;id[9]=1;
@@ -55,8 +51,7 @@ try{
  }
  const settings="/app.SettingService/Get",setting={ref:{alias:"service"}};
  child=spawn(binary,[],{cwd,env,stdio:"inherit"});exited=new Promise(r=>child.once("exit",r));
- let ready=false;for(let i=0;i<160;i++){try{if((await rpc(main,settings,setting,{client:true})).status===200){ready=true;break;}}catch{}await delay(30);}
- assert(ready,"mTLS listener did not start");
+ await started(child,async()=>(await rpc(main,settings,setting,{client:true})).status===200);
  const verified=await rpc(main,"/app.RobotService/Who",{},{client:true,peerOnly:true});
  assert.equal(verified.status,200);assert.equal(JSON.parse(verified.body).value,1);
  await delay(120);
