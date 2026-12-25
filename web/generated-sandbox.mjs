@@ -84,12 +84,12 @@ const slug = (tenant, name) => ({ key: { case: "slug", value: { tenant: alias(te
 const holder = await holders.get({ ref: slug("acme", "admin") }, admin);
 const hex = Buffer.from(holder.id).toString("hex");
 const uuid = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-for (const who of [uuid, hex, uuid.toUpperCase(), " @acme/admin ", "@ACME/Admin"]) {
+for (const who of [uuid, hex, uuid.toUpperCase(), `{${uuid}}`, `urn:uuid:${uuid}`, " @acme/admin ", "@ACME/Admin", "@ acme / admin"]) {
   assert.deepEqual((await holders.get({ ref: id(holder.id) }, as("Plain " + who))).id, holder.id, who);
 }
 const tenantId = Buffer.from(acme.id).toString("hex");
 for (const who of [undefined, "Plain", "Plain  ", "plain @acme/admin", "Bearer @acme/admin", "Plain acme/admin", "Plain @acme", "Plain @acme/", "Plain @/admin",
-  "Plain @acme/nobody", "Plain @nowhere/admin", "Plain @acme/admin#holder", "Plain @acme/admin/x", "Plain " + tenantId, "Plain " + uuid.replace(/-/, ""), "Plain 0199c3f4-2a10-8abc-8a02-9f2e1c4d5b6a"]) {
+  "Plain @acme/nobody", "Plain @nowhere/admin", "Plain @acme/admin#holder", "Plain @acme/admin#", "Plain URN:UUID:" + uuid, "Plain @acme/admin/x", "Plain " + tenantId, "Plain " + uuid.replace(/-/, ""), "Plain 0199c3f4-2a10-8abc-8a02-9f2e1c4d5b6a"]) {
   await refused(holders.get({ ref: id(holder.id) }, as(who)), "Unauthenticated", String(who));
 }
 console.log("Plain: @tenant/holder and an identifier are believed, and anybody else is nobody");
@@ -163,6 +163,32 @@ console.log("a panic says goodbye on every port and is told as exited");
   await refused(conn.of("app.TenantService").get({ ref: id(tenant) }, admin), "Unauthenticated", "a first row the test replaced");
   await other.stop();
 }
+
+// One policy on both doors (payday's TestThePagesDoorsHaveOnePolicy): what it refuses
+// is refused before anything is said to be closed, by the transport or by the schema.
+{
+  const narrowed = run();
+  const methods = ["/app.TenantService/Get", "/app.GaugeService/Add", "/app.GaugeService/Patch"];
+  narrowed.start({ app, env: { PAYDIRT_POLICY: JSON.stringify({
+    roles: { "@acme/keeper": { methods } }, bindings: [{ role: "@acme/keeper", holder: "@acme/admin" }],
+  }) } });
+  assert.deepEqual(await narrowed.next(), { drpc: "ready" });
+  const doors = { app: narrowed.connect(), dev: narrowed.connect({ door: "dev" }) };
+  const tenant = await doors.app.of("app.TenantService").get({ ref: alias("acme") }, admin);
+  const gauge = await doors.app.of("app.GaugeService").add({ tenant: id(tenant.id), alias: "first" }, admin);
+  for (const [door, conn] of Object.entries(doors)) {
+    const rename = { ref: id(tenant.id), name: "Refused", dateUpdatedForce: true };
+    await refused(conn.of("app.TenantService").patch(rename, admin), "PermissionDenied", `a Patch the policy refuses by door ${door}`);
+    await refused(conn.of("app.GaugeService").apply({ ref: id(gauge.id) }, admin), "PermissionDenied", `an Apply the policy refuses by door ${door}`);
+    await refused(conn.of("app.GaugeService").erase(id(gauge.id), admin), "PermissionDenied", `a closed Erase the policy refuses by door ${door}`);
+    await refused(conn.of("app.TenantService").patch(rename), "Unauthenticated", `a Patch with no caller by door ${door}`);
+  }
+  const patch = { ref: id(gauge.id), alias: "second" };
+  await refused(doors.app.of("app.GaugeService").patch(patch, admin), "Unimplemented", "a Patch the policy lets through", "METHOD_CLOSED");
+  assert.equal((await doors.dev.of("app.GaugeService").patch(patch, admin)).alias, "second");
+  await narrowed.stop();
+}
+console.log("a role policy is asked on both doors, and before a method is said to be closed");
 
 // It does not come up: one error, in time, and nobody left waiting.
 for (const [what, start, message] of [
