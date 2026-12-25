@@ -760,12 +760,7 @@ mod sink_app_access {
                     "app.Access",
                     "/app.AccessService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -820,12 +815,7 @@ mod sink_app_access {
                     "app.AccessListResponse",
                     "/app.AccessService/List",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1004,12 +994,7 @@ mod sink_app_audit {
                     "app.Audit",
                     "/app.AuditService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1064,12 +1049,7 @@ mod sink_app_audit {
                     "app.AuditListResponse",
                     "/app.AuditService/List",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1254,12 +1234,7 @@ mod sink_app_cell {
                     "app.Cell",
                     "/app.CellService/Add",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1309,12 +1284,7 @@ mod sink_app_cell {
                     "app.Cell",
                     "/app.CellService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1367,12 +1337,7 @@ mod sink_app_cell {
                     "app.Cell",
                     "/app.CellService/Patch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1425,12 +1390,7 @@ mod sink_app_cell {
                     "app.Cell",
                     "/app.CellService/Apply",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1482,12 +1442,7 @@ mod sink_app_cell {
                     "app.CellEraseResponse",
                     "/app.CellService/Erase",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1781,12 +1736,7 @@ mod sink_app_holder {
                     "app.Holder",
                     "/app.HolderService/Add",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1841,12 +1791,7 @@ mod sink_app_holder {
                     "app.Holder",
                     "/app.HolderService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1901,12 +1846,7 @@ mod sink_app_holder {
                     "app.Holder",
                     "/app.HolderService/Patch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -1958,12 +1898,7 @@ mod sink_app_holder {
                     "app.HolderEraseResponse",
                     "/app.HolderService/Erase",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2021,12 +1956,7 @@ mod sink_app_holder {
                     "app.HolderListResponse",
                     "/app.HolderService/List",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2086,12 +2016,7 @@ mod sink_app_holder {
                     "app.HolderWatchResponse",
                     "/app.HolderService/Watch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2422,12 +2347,7 @@ mod sink_app_robot {
                     "app.Robot",
                     "/app.RobotService/Add",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2482,12 +2402,7 @@ mod sink_app_robot {
                     "app.RobotAddManyResponse",
                     "/app.RobotService/AddMany",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2543,12 +2458,7 @@ mod sink_app_robot {
                     "app.Robot",
                     "/app.RobotService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2603,12 +2513,7 @@ mod sink_app_robot {
                     "app.Robot",
                     "/app.RobotService/Patch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2663,12 +2568,7 @@ mod sink_app_robot {
                     "app.Robot",
                     "/app.RobotService/Apply",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2720,12 +2620,7 @@ mod sink_app_robot {
                     "app.RobotEraseResponse",
                     "/app.RobotService/Erase",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2783,12 +2678,7 @@ mod sink_app_robot {
                     "app.RobotListResponse",
                     "/app.RobotService/List",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2848,12 +2738,7 @@ mod sink_app_robot {
                     "app.RobotWatchResponse",
                     "/app.RobotService/Watch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -2914,12 +2799,7 @@ mod sink_app_robot {
                     "app.Robot",
                     "/app.RobotService/Move",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -3306,12 +3186,7 @@ mod sink_app_tenant {
                     "app.Tenant",
                     "/app.TenantService/Get",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -3366,12 +3241,7 @@ mod sink_app_tenant {
                     "app.Tenant",
                     "/app.TenantService/Patch",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
@@ -3445,12 +3315,7 @@ mod sink_app_tenant {
                     "app.TenantListResponse",
                     "/app.TenantService/List",
                     false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
                 )?;
                 let ctx = match self
                     .db
