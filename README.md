@@ -246,9 +246,14 @@ and leaves its connection and the server serving; so does one that panics in the
 thread, whose transaction is thrown away. A method the deployment made public serves
 a call whose credential names nobody here -- a session this server does not know, whose
 cookie is cleared, an expired or unknown token -- as nobody's, and says why on the log; one
-that could not be asked about is `Unavailable`. An app
-made before this takes `store.serve(packet)`, and the uses of `refused` in
-`authorize_cost`, from the current `src/transport.rs` for the last two.
+that could not be asked about is `Unavailable`. Whom such a call says it represents
+(`payday-presence`) is not looked at, and of several `authorization` headers on it the
+first `Bearer` one is the credential. An app
+made before this takes `store.serve(packet)`, and `one_credential` and the uses of `refused` in
+`authorize_cost`, from the current `src/transport.rs` for the last three.
+
+What a server or a page meets here that it would not with payday is listed in
+[the differences from the reference](docs/reference-tests.md#deliberate-differences-from-the-reference).
 
 An app made before this keeps its `src/main.rs` and has `page` and the
 stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`

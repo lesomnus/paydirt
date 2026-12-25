@@ -429,3 +429,57 @@ async fn a_token_nothing_holds_is_nobody_on_a_public_method() {
     assert!(!s.opened_for_nobody(), "read as the member");
     s.task.abort();
 }
+
+/// payday's gate (`auth/grpc.go`): whom a caller says it represents is read
+/// once there is a credential to represent them with, so a public method called
+/// with a presence and no credential is nobody's; and of several
+/// `authorization` headers the first of the scheme the server reads is the
+/// credential, whatever the others are, and there is none where none is. Off
+/// the public set the same calls are refused.
+#[tokio::test]
+async fn a_public_method_asks_nothing_of_what_comes_with_no_credential() {
+    const PUBLIC: &[&str] = &[THING_LIST];
+    let s = served_with(PUBLIC, None).await;
+    let thing = id_of(&s.under("shared.Thing", "Add", json!({"alias":"global"})));
+    let with = |headers: &[(&'static str, &'static str)]| {
+        let mut c = config(&s.endpoint, None);
+        for (k, v) in headers {
+            c = c.with_default_header(*k, http::HeaderValue::from_static(v));
+        }
+        ThingServiceClient::new(connectrpc::client::HttpClient::plaintext_http2_only(), c)
+    };
+    let none: &[&[(&str, &str)]] = &[
+        &[("payday-presence", "a-reference")],
+        &[("payday-subject", "somebody")],
+        &[("payday-recorded", "yes")],
+        &[("authorization", "Bearer nope"), ("payday-presence", "a-reference")],
+        &[("authorization", "Basic bWU="), ("authorization", "Digest x")],
+        &[("authorization", "Bearer nope"), ("authorization", "Bearer member")],
+        &[("authorization", "Basic bWU="), ("authorization", "Bearer nope")],
+    ];
+    for headers in none {
+        s.opened_for_nobody();
+        let c = with(headers);
+        let listed = c
+            .list(serde_json::from_value(json!({})).unwrap())
+            .await
+            .unwrap_or_else(|e| panic!("{headers:?}: {e:?}"))
+            .into_owned();
+        assert_eq!(listed.items.len(), 1, "{headers:?}");
+        assert!(s.opened_for_nobody(), "{headers:?}: read as nobody");
+        let err = c
+            .get(serde_json::from_value::<ThingGetRequest>(json!({"ref":{"id":STANDARD.encode(&thing)}})).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unauthenticated, "{headers:?}: {err:?}");
+    }
+    for headers in [
+        &[("authorization", "Bearer member"), ("authorization", "Bearer nope")],
+        &[("authorization", "Basic bWU="), ("authorization", "Bearer member")],
+    ] {
+        s.opened_for_nobody();
+        with(headers).list(serde_json::from_value(json!({})).unwrap()).await.unwrap();
+        assert!(!s.opened_for_nobody(), "{headers:?}: read as the member");
+    }
+    s.task.abort();
+}

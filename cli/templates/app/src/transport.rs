@@ -368,6 +368,30 @@ pub(crate) fn stands_refused(e: &ConnectError) -> bool {
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone)]
 pub(crate) struct Dev;
+/// `ctx` with the one `authorization` header payday reads of several: the first
+/// that is of the scheme this server reads, whatever the others are, and none
+/// where none is.
+fn one_credential(mut ctx: RequestContext) -> RequestContext {
+    let read = |v: &[u8]| {
+        v.starts_with(b"Bearer ") || cfg!(target_arch = "wasm32") && v.starts_with(b"Plain ")
+    };
+    let mut headers = ctx.headers().clone();
+    let first = headers.get_all("authorization").iter().find(|v| read(v.as_bytes())).cloned();
+    headers.remove("authorization");
+    if let Some(v) = first {
+        headers.insert("authorization", v);
+    }
+    let extensions = std::mem::take(ctx.extensions_mut());
+    let one = RequestContext::new(headers)
+        .with_deadline(ctx.deadline())
+        .with_extensions(extensions)
+        .with_spec(ctx.spec())
+        .with_protocol(ctx.protocol());
+    match ctx.path() {
+        Some(path) => one.with_path(path),
+        None => one,
+    }
+}
 /// Who a sandbox's `authorization: Plain` was read as.
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone)]
@@ -859,6 +883,14 @@ impl Database {
         #[cfg(target_arch = "wasm32")]
         let shut = shut && ctx.extensions().get::<Dev>().is_none();
         let opened = ctx.extensions().get::<Opened>().is_some();
+        if ctx.headers().get_all("authorization").iter().count() > 1 {
+            if !public || direct {
+                return Err(ConnectError::unauthenticated(
+                    "multiple authorization headers",
+                ));
+            }
+            ctx = one_credential(ctx);
+        }
         let resolved = if opened {
             ctx.extensions().get::<ResolvedKey>().map(|k| k.0.clone())
         } else {
@@ -868,11 +900,6 @@ impl Database {
                 .transpose()?
                 .flatten()
         };
-        if ctx.headers().get_all("authorization").iter().count() > 1 {
-            return Err(ConnectError::unauthenticated(
-                "multiple authorization headers",
-            ));
-        }
         let header = ctx.headers().get("authorization");
 
         let token = resolved.as_deref().or_else(|| {
@@ -935,12 +962,9 @@ impl Database {
         let Some(mut principal) = principal else {
             let refused = refused
                 .or_else(|| presented.then(|| refuse(Reason::UnknownToken, "no such token")));
-            if public
-                && !direct
-                && ["payday-presence", "payday-subject", "payday-recorded"]
-                    .iter()
-                    .all(|k| ctx.header(*k).is_none())
-            {
+            // Whom it says it represents is nothing: there is no credential to
+            // represent them with.
+            if public && !direct {
                 // The caller is told nothing of what was wrong, so the log is;
                 // but the cookie of a session this server does not know is
                 // cleared, or the page would send it with every call.
