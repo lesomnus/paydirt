@@ -149,3 +149,23 @@ main.write_text("mod notification_policy_fixture;\n" + main.read_text().replace(
     """ + point))
 
 main.write_text(main.read_text().replace("    if let Some(rate) = config.rate {","    db=routes::policy(db)?;\n    if let Some(rate) = config.rate {"))
+# A deployment that keeps its files in a bucket hands the store in where the starter reads
+# `assets` (README, Files): here the bucket FLEET_S3 names, when it names one.
+main = app / "src/main.rs"
+source = main.read_text()
+needle = "config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;"
+assert needle in source
+main.write_text(source.replace(needle, """match std::env::var("FLEET_S3") {
+        Ok(endpoint) => {
+            use paydirt::asset::flob::{Credentials, S3Config, S3Stores};
+            let s3 = S3Stores::new(S3Config {
+                endpoint,
+                bucket: "files".into(),
+                path_style: true,
+                credentials: Some(std::sync::Arc::new(Credentials { access_key_id: "id".into(), secret_access_key: "secret".into(), ..Default::default() })),
+                ..Default::default()
+            })?;
+            Some(config.assets.on(std::sync::Arc::new(s3))?)
+        }
+        Err(_) => """ + needle.rstrip(";") + """,
+    };"""))

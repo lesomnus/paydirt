@@ -1,6 +1,6 @@
 //! The file handler on S3 (flob's `S3Stores`, on versitygw in CI):
-//! uploaded through this server, for the tenant it is sent for (paydirt#204),
-//! and downloaded from the bucket by a URL it signed -- payday#447, which Go
+//! asked about first, sent straight to the bucket by a `PUT` the store
+//! signed, and downloaded from it by a URL it signed -- payday#447, which Go
 //! tried against MinIO in the pull request that brought it in, and
 //! `asset/assetclient/direct_test.go` against a fake bucket.
 //!
@@ -133,52 +133,60 @@ fn client() -> reqwest::Client {
     reqwest::Client::new()
 }
 
-/// TestADigestAloneReachesNothing, on a bucket that signs uploads: what flob.rs
-/// signs is an upload to the bucket's pool, and bytes there are in no tenant's
-/// namespace, so an ask is answered with the server's own upload path and a
-/// claim takes nothing from the pool -- a digest there is one nobody holds.
-/// Sent here, the file is the tenant's.
+/// The `PUT` an ask was answered with, sent as a client sends it.
+async fn put(up: &Value, body: &[u8]) -> reqwest::Response {
+    assert_eq!(up["method"], "PUT", "{up}");
+    let mut r = client()
+        .put(up["url"].as_str().unwrap())
+        .body(body.to_vec());
+    for (k, v) in up["headers"].as_object().into_iter().flatten() {
+        r = r.header(k.as_str(), v.as_str().unwrap());
+    }
+    r.send().await.unwrap()
+}
+
+/// TestAnAskOfAStoreThatSignsUploads, on a bucket: a file the store does not
+/// hold is answered with a `PUT` the bucket signed for a place of the
+/// tenant's own, whose signature covers the bytes; the bucket refuses others,
+/// and keeps these, which a claim of that tenant and of no other then takes
+/// into its namespace. Asked again, the file is there.
 #[tokio::test]
-async fn an_upload_to_the_pool_is_nobodys_and_an_ask_sends_it_here() {
+async fn an_ask_is_answered_with_a_put_the_bucket_signed() {
     let Some(c) = config("ask", flob::S3DirectAdd::Probe) else {
-        return skip("an_upload_to_the_pool_is_nobodys_and_an_ask_sends_it_here");
+        return skip("an_ask_is_answered_with_a_put_the_bucket_signed");
     };
     let s = store(c, 0);
     let h = Handler::new(s.clone(), Arc::new(Open));
     let content = b"straight to the bucket";
-    let digest = flob::Digest::from_bytes(content);
-
-    let held = s.stores().store(&paydirt::asset::namespace_of(&TENANT));
-    let up = flob::as_upload_presigner(&*held)
-        .unwrap()
-        .presign_add(
-            &digest,
-            content.len() as u64,
-            std::time::Duration::from_secs(60),
-        )
-        .await
-        .unwrap();
-    let mut r = client().put(&up.url).body(content.to_vec());
-    for (k, v) in &up.headers {
-        r = r.header(k.as_str(), v.as_str());
-    }
-    let res = r.send().await.unwrap();
-    assert!(res.status().is_success(), "{}", res.status());
-
-    let d = digest.into_string();
-    let a = paydirt::asset::Asset::from_json(&json!({"ref":{"digest":d}})).unwrap();
-    let err = s.claim(&TENANT, Some(&a)).await.unwrap_err();
-    assert_eq!(err.code, connectrpc::ErrorCode::FailedPrecondition, "{err}");
-    let path = format!("/files/{}", tenant());
     let (status, v) = ask(&h, content).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v, json!({"upload":{"method":"POST","url":path}}));
+    let up = &v["upload"];
+    let url = up["url"].as_str().unwrap();
+    assert!(url.starts_with("http") && url.contains("/up/"), "{v}");
+    assert!(up["expires"].is_string(), "{v}");
+    assert_eq!(
+        up["headers"]["content-type"], "application/octet-stream",
+        "{v}"
+    );
 
-    let kind = [("content-type", "application/octet-stream")];
-    let res = send(&h, Method::POST, &path, &kind, content).await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    // Of the length signed, and not the bytes.
+    let wrong = put(up, b"STRAIGHT to the bucket").await;
+    assert!(wrong.status().is_client_error(), "{}", wrong.status());
+    let res = put(up, content).await;
+    assert!(
+        res.status().is_success(),
+        "{}: {}",
+        res.status(),
+        res.text().await.unwrap()
+    );
+
+    let d = flob::Digest::from_bytes(content).into_string();
+    let a = paydirt::asset::Asset::from_json(&json!({"ref":{"digest":d}})).unwrap();
+    let other = s.claim(&[8; 16], Some(&a)).await.unwrap_err();
+    assert_eq!(other.code, connectrpc::ErrorCode::FailedPrecondition);
     let kept = s.claim(&TENANT, Some(&a)).await.unwrap().unwrap();
     assert_eq!(kept.reference().unwrap().size, content.len() as i64);
+
     let (status, v) = ask(&h, content).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(v["asset"]["ref"]["digest"], json!(d), "{v}");
@@ -243,57 +251,109 @@ async fn a_download_is_sent_to_the_bucket() {
     assert!(matches!(res.body, Body::Empty));
 }
 
-/// TestAnAskOfAStoreThatSignsNothing, on a bucket: a store that would not sign
-/// an upload -- one told never to (`S3DirectAdd::Never`), or a file over the
-/// 5 GiB one `PUT` takes -- sends the client to the server's own upload path,
-/// and the upload there goes to the bucket through the store.
-#[tokio::test]
-async fn a_store_that_signs_no_upload_sends_it_here() {
-    let Some(c) = config("never", flob::S3DirectAdd::Never) else {
-        return skip("a_store_that_signs_no_upload_sends_it_here");
-    };
-    let s = store(c, 0);
-    let h = Handler::new(s.clone(), Arc::new(Open));
-    let content = b"through the server";
-    let (status, v) = ask(&h, content).await;
-    assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(
-        v,
-        json!({"upload":{"method":"POST","url":format!("/files/{}", tenant())}})
-    );
-    let res = send(
-        &h,
-        Method::POST,
-        &format!("/files/{}", tenant()),
-        &[("content-type", "application/octet-stream")],
-        content,
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::CREATED);
-    assert!(
-        s.open(&TENANT, &flob::Digest::from_bytes(content).into_string())
-            .await
-            .is_ok()
-    );
+/// A service on this machine that holds nothing and answers every write with
+/// `status`, as payday's `s3test.Refusing`: 403 is a credential without the
+/// right the store needs, and 503 a service that gives no answer.
+fn refusing(status: u16) -> flob::S3Config {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let mut r = BufReader::new(c.unwrap());
+            let (mut head, mut length, mut line) = (String::new(), 0, String::new());
+            while r.read_line(&mut line).unwrap_or(0) > 2 {
+                if head.is_empty() {
+                    head = line.clone();
+                }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let _ = r.read_exact(&mut vec![0; length]);
+            let status = if head.starts_with("PUT") { status } else { 404 };
+            let _ = write!(
+                r.get_mut(),
+                "HTTP/1.1 {status} Refused\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
+    });
+    flob::S3Config {
+        endpoint,
+        bucket: "files".into(),
+        path_style: true,
+        credentials: Some(Arc::new(flob::Credentials {
+            access_key_id: "id".into(),
+            secret_access_key: "secret".into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
 
+/// TestCheckAsksABucketWhetherItSigns and
+/// TestAnUploadABucketWillNotSignIsRefused, of flob's own client: a bucket
+/// that will not sign is no start and `NO_DIRECT_UPLOAD`, one that gave no
+/// answer is a start and Unavailable, and neither sends the client here,
+/// unless the deployment takes the uploads itself.
+#[tokio::test]
+async fn a_bucket_that_signs_no_upload_is_refused() {
+    use paydirt::refusal::{Reason, reason_of};
+    let content = b"a file";
+    let d = flob::Digest::from_bytes(content);
+    for (c, reason, starts) in [
+        (refusing(403), Some(Reason::NoDirectUpload), false),
+        (refusing(503), None, true),
+        (
+            flob::S3Config {
+                direct_add: flob::S3DirectAdd::Never,
+                ..refusing(503)
+            },
+            Some(Reason::NoDirectUpload),
+            false,
+        ),
+    ] {
+        let s = store(c.clone(), 0);
+        match s.check().await {
+            Ok(()) => assert!(starts),
+            Err(why) => {
+                assert!(!starts, "{why}");
+                assert!(why.contains("assets.upload_through_server: true"), "{why}");
+            }
+        }
+        let err = s.ask(&TENANT, &d, 6).await.unwrap_err().into_connect();
+        assert_eq!(reason_of(&err), reason, "{err}");
+        if reason.is_none() {
+            assert_eq!(err.code, connectrpc::ErrorCode::Unavailable, "{err}");
+        }
+
+        let through = Options {
+            upload_through_server: true,
+            ..Default::default()
+        };
+        let s = Store::new(Arc::new(flob::S3Stores::new(c).unwrap()), through).unwrap();
+        s.check().await.unwrap();
+        let h = Handler::new(Arc::new(s), Arc::new(Open));
+        let (status, v) = ask(&h, content).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(
+            v,
+            json!({"upload":{"method":"POST","url":format!("/files/{}", tenant())}})
+        );
+    }
+}
+
+/// TestCheckOnS3, and TestAFileLargerThanABucketTakesIsTooLarge: a bucket that
+/// signs starts, and is not asked for more than the 5 GiB one `PUT` takes.
+#[tokio::test]
+async fn a_bucket_that_signs_starts_and_takes_one_put() {
     let Some(c) = config("large", flob::S3DirectAdd::Probe) else {
-        return;
+        return skip("a_bucket_that_signs_starts_and_takes_one_put");
     };
-    let h = Handler::new(store(c, 8 << 30), Arc::new(Open));
-    let d = flob::Digest::from_bytes(b"too large to sign").into_string();
-    let res = send(
-        &h,
-        Method::POST,
-        &format!("/files/{}", tenant()),
-        &[("content-type", "application/json")],
-        json!({"ref":{"digest":d,"size":(6u64 << 30).to_string()}})
-            .to_string()
-            .as_bytes(),
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(
-        json_of(res).await,
-        json!({"upload":{"method":"POST","url":format!("/files/{}", tenant())}})
-    );
+    let s = store(c, 8 << 30);
+    s.check().await.unwrap();
+    let d = flob::Digest::from_bytes(b"too large to sign");
+    let err = s.ask(&TENANT, &d, 6 << 30).await.unwrap_err();
+    assert!(err.is_too_large(), "{err}");
 }

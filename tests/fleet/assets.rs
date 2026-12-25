@@ -2080,3 +2080,156 @@ async fn a_row_keeps_the_path_it_was_written_at() {
     let (status, _, body) = send(&h, "GET", now, &[MEMBER], nothing()).await;
     assert_eq!((status.as_u16(), body.as_str()), (200, "a manual"));
 }
+
+/// TestAServerWhoseBucketSignsNoUploadDoesNotStart, of the app's own server:
+/// a bucket that refuses what it is asked is found out as the server starts,
+/// unless the deployment takes the uploads itself; one that gives no answer is
+/// no reason not to start.
+#[test]
+fn a_server_whose_bucket_signs_no_upload_does_not_start() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    // A bucket that answers every write with `status`.
+    let bucket = |status: u16| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut r = BufReader::new(c.unwrap());
+                let (mut length, mut line) = (0, String::new());
+                while r.read_line(&mut line).unwrap_or(0) > 2 {
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let _ = r.read_exact(&mut vec![0; length]);
+                let _ = write!(r.get_mut(), "HTTP/1.1 {status} Refused\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        at
+    };
+    // What the server said if it did not start, and none if it serves.
+    let refused = |status: u16, through: bool| -> Option<String> {
+        let dir = std::env::temp_dir().join(format!("fleet-bucket-{}", id(paydirt::mint(1))));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut config: Value = serde_json::from_slice(&std::fs::read(root.join("app.json")).unwrap()).unwrap();
+        config["assets"] = json!({"upload_through_server": through});
+        std::fs::write(dir.join("app.json"), config.to_string()).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_fleet"))
+            .current_dir(&dir)
+            .env("DATABASE_URL", dir.join("app.db"))
+            .env("PAYDIRT_LISTEN", port.to_string())
+            .env("FLEET_S3", bucket(status))
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..600 {
+            if server.try_wait().unwrap().is_some() {
+                let mut said = String::new();
+                server.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+                return Some(said);
+            }
+            if std::net::TcpStream::connect(port).is_ok() {
+                server.kill().unwrap();
+                server.wait().unwrap();
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        server.kill().unwrap();
+        panic!("neither served nor stopped");
+    };
+    let why = refused(403, false).expect("it served");
+    assert!(why.contains("403") && why.contains("assets.upload_through_server: true"), "{why}");
+    assert_eq!(refused(403, true), None);
+    assert_eq!(refused(503, false), None);
+}
+
+/// TestEraseNowOnABucket: the same as [erase_now_passes_over_what_a_row_refers_to]
+/// where the files are in a bucket a client uploads straight to. What goes is
+/// gone for a claim too, though the same bytes were sent again and wait in the
+/// bucket for a row, or never had one. On the bucket PAYDIRT_TEST_S3 names.
+#[tokio::test]
+async fn erase_now_on_a_bucket() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Ok(raw) = std::env::var("PAYDIRT_TEST_S3") else {
+        assert!(std::env::var_os("CI").is_none(), "CI names a bucket");
+        return eprintln!("skipped: PAYDIRT_TEST_S3 is not set");
+    };
+    let (auth, at) = raw.strip_prefix("http://").unwrap().split_once('@').unwrap();
+    let ((key, secret), (host, bucket)) = (auth.split_once(':').unwrap(), at.split_once('/').unwrap());
+    let stores = Arc::new(
+        flob::S3Stores::new(flob::S3Config {
+            endpoint: format!("http://{host}"),
+            bucket: bucket.into(),
+            prefix: format!("fleet-{}", id(paydirt::mint(1))),
+            path_style: true,
+            credentials: Some(Arc::new(flob::Credentials {
+                access_key_id: key.into(),
+                secret_access_key: secret.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let b = build_on(stores);
+    // A request that sends `content` straight to the bucket for the tenant, as
+    // an ask answers one.
+    let sign = async |content: &str| {
+        let d = flob::Digest::from_bytes(content.as_bytes());
+        match b.assets.ask(&b.tenant, &d, content.len() as i64).await.unwrap() {
+            asset::Ticket::Upload { method, url, headers, .. } => {
+                let path = url.strip_prefix(&format!("http://{host}")).expect("straight to the bucket");
+                let mut r = format!("{method} {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n");
+                for (k, v) in headers {
+                    r += &format!("{k}: {v}\r\n");
+                }
+                if !r.contains("content-length: ") {
+                    r += &format!("content-length: {}\r\n", content.len());
+                }
+                (d.into_string(), format!("{r}\r\n{content}"))
+            }
+            held => panic!("{held:?}"),
+        }
+    };
+    let send = async |request: &str| {
+        let mut c = tokio::net::TcpStream::connect(host).await.unwrap();
+        c.write_all(request.as_bytes()).await.unwrap();
+        let mut said = String::new();
+        c.read_to_string(&mut said).await.unwrap();
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    };
+    let claim = async |d: &str| {
+        let a = Asset::from_json(&json!({"ref":{"digest":d}})).unwrap();
+        b.assets.claim(&b.tenant, Some(&a)).await.map_err(|e| e.code)
+    };
+
+    let (held, sent) = sign("a manual a robot refers to").await;
+    send(&sent).await;
+    b.served()
+        .robots
+        .add(request(json!({"tenant":b.tenant_ref(),"alias":"arm","manual":{"ref":{"digest":held}}})))
+        .await
+        .unwrap();
+    let (gone, sent) = sign("a portrait of a person forgotten").await;
+    send(&sent).await;
+    claim(&gone).await.unwrap();
+    send(&sent).await;
+    let (never, sent) = sign("a portrait no row was written for").await;
+    send(&sent).await;
+
+    let (erased, kept) = b
+        .database(None)
+        .asset_erase(&b.tenant, &[&held, &gone, &never])
+        .await
+        .unwrap();
+    assert_eq!(erased, [gone.clone(), never.clone()]);
+    assert_eq!(kept, [held.clone()]);
+    for d in [&gone, &never] {
+        assert_eq!(claim(d).await.unwrap_err(), ErrorCode::FailedPrecondition);
+    }
+    claim(&held).await.unwrap();
+}

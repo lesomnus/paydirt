@@ -6,8 +6,8 @@ use flob::{AddMeta, Digest};
 
 impl Store {
     /// What a row keeps of the asset `a` a request wrote: its file found
-    /// among what `tenant`'s namespace holds and nowhere else, or `embedded`
-    /// stored there, with a `ref` of the store's own writing: the size the
+    /// among what `tenant`'s namespace holds, or in the tenant's own upload
+    /// straight to a bucket, and nowhere else, or `embedded` stored there, with a `ref` of the store's own writing: the size the
     /// store says and the URL [Store::url] writes. A request's `url` is not
     /// read, and its `size`, said, is held to the store's. `None` is `None`.
     /// `tenant` is the row's, which is not always the caller's.
@@ -72,23 +72,39 @@ impl Store {
     }
 
     /// The size of `d` in the tenant's namespace, held to what the request
-    /// said, and unclaimable where the namespace does not hold it.
+    /// said, and unclaimable where the namespace does not hold it. Where it
+    /// does not and the store takes uploads made straight to it for one
+    /// namespace ([flob::NamespaceUploader]: a bucket), the tenant's own
+    /// upload of `d` is taken in now, and found.
     ///
-    /// The namespace, and nothing else. What another tenant's namespace
-    /// holds, or the store's pool, is not looked for: [flob::PoolLinker] would
-    /// put a file in this namespace on the strength of its digest alone, and
-    /// a caller who knew a digest of another tenant's would have the file.
-    /// The refusal is that of a digest nobody holds, by the same requests to
-    /// the store, whatever size was said. A copy between two tenants is
-    /// [Store::copy], the app's to call.
-    pub(crate) async fn find(&self, tenant: &Tenant, d: &Digest, said: i64) -> Result<u64, Error> {
-        let size = match size_in(&*self.held_in(tenant), d).await {
-            Ok(size) => size,
-            Err(flob::Error::NotExist) => return Err(unclaimable()),
-            Err(e) => return Err(failed(e)),
+    /// The namespace and its own upload, and nothing else. What another
+    /// tenant's namespace holds, or the store's pool, is not looked for:
+    /// [flob::PoolLinker] would put a file in this namespace on the strength
+    /// of its digest alone, and a caller who knew a digest of another
+    /// tenant's would have the file. The refusal is that of a digest nobody
+    /// holds, by the same requests to the store. A copy between two tenants
+    /// is [Store::copy], the app's to call.
+    async fn find(&self, tenant: &Tenant, d: &Digest, said: i64) -> Result<u64, Error> {
+        let held = self.held_in(tenant);
+        match in_namespace(&*held, d, said).await {
+            Err(e) if e.is_unclaimable() => {}
+            other => return other,
+        }
+        let Some(u) = flob::as_namespace_uploader(&*held) else {
+            return Err(unclaimable());
         };
-        check_size(said, size)?;
-        Ok(size)
+        // Zero is a size not said, and one less than nothing is no upload's.
+        let size = (said != 0).then(|| u64::try_from(said).unwrap_or(u64::MAX));
+        match u.take_upload(d, size, Default::default()).await {
+            Ok(m) => Ok(m.size),
+            // Taken in by another claim of it since the look above.
+            Err(flob::Error::AlreadyExists(_)) => in_namespace(&*held, d, said).await,
+            Err(flob::Error::NotExist) => Err(unclaimable()),
+            // With no size said it is the store's failure: an upload whose
+            // checksum is not the digest's.
+            Err(flob::Error::DigestMismatch) if said != 0 => Err(wrong_size()),
+            Err(e) => Err(failed(e)),
+        }
     }
 
     /// Stores `b` in the tenant's namespace and answers with its digest and
@@ -101,6 +117,22 @@ impl Store {
             Err(e) => Err(failed(e)),
         }
     }
+}
+
+/// The size of `d` in `held`, a tenant's namespace, held to the size said;
+/// unclaimable where the namespace does not hold it.
+pub(super) async fn in_namespace(
+    held: &dyn flob::Store,
+    d: &Digest,
+    said: i64,
+) -> Result<u64, Error> {
+    let size = match size_in(held, d).await {
+        Ok(size) => size,
+        Err(flob::Error::NotExist) => return Err(unclaimable()),
+        Err(e) => return Err(failed(e)),
+    };
+    check_size(said, size)?;
+    Ok(size)
 }
 
 fn check_size(said: i64, size: u64) -> Result<(), Error> {

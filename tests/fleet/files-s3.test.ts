@@ -1,9 +1,9 @@
 /**
  * Files, from a page's client, against tests/fleet/sdk.rs keeping them in a
- * bucket (`PAYDIRT_SDK_S3`): the client asks the server and sends it the bytes,
- * since the uploads flob.rs signs are of no tenant (paydirt#204), the row's
- * write takes the file from the tenant's namespace, and a download is sent to
- * the bucket by a URL it signed -- `307`, or told with `Accept: application/json`.
+ * bucket (`PAYDIRT_SDK_S3`): the client asks the server, sends the bytes
+ * straight to the bucket by the `PUT` the store signed, the row's write takes
+ * the file into the tenant's namespace, and a download is sent to the bucket
+ * by a URL it signed -- `307`, or told with `Accept: application/json`.
  *
  * Copied beside payday's `files.test.ts` and `testsrv.ts` by
  * scripts/test-asset-client.sh, which runs it only with a bucket.
@@ -73,13 +73,16 @@ function client(): { c: AssetClient; direct: { method: string; url: string; head
 }
 
 describe('a file kept in a bucket', () => {
-	it('goes up through the server, is written on a row, and comes down from the bucket', async () => {
+	it('goes up straight to the bucket, is written on a row, and comes down from it', async () => {
 		const { c, direct } = client()
-		const content = new TextEncoder().encode('to the bucket, from a page')
+		const content = new TextEncoder().encode('straight to the bucket, from a page')
 
 		const up = await c.upload(new File([content], 'manual.txt', { type: 'text/plain' }))
 		expect(up.body.case).toBe('ref')
-		expect(direct).toEqual([])
+		// One PUT, to the bucket, with nothing of the caller's.
+		expect(direct.map((d) => d.method)).toEqual(['PUT'])
+		expect(direct[0]?.url.startsWith(`${bucket}/`)).toBe(true)
+		expect(Object.keys(direct[0]?.headers ?? {}).map((k) => k.toLowerCase())).not.toContain('authorization')
 
 		const row = await written(up)
 		expect(row.body.case === 'ref' && row.body.value.size).toBe(BigInt(content.length))
@@ -87,10 +90,8 @@ describe('a file kept in a bucket', () => {
 		const got: Blob = await c.download(row)
 		expect(new Uint8Array(await got.arrayBuffer())).toEqual(content)
 		expect(got.type).toBe('text/plain')
-		// One GET, from the bucket, with nothing of the caller's.
-		expect(direct.map((d) => d.method)).toEqual(['GET'])
-		expect(direct[0]?.url.startsWith(`${bucket}/`)).toBe(true)
-		expect(Object.keys(direct[0]?.headers ?? {}).map((k) => k.toLowerCase())).not.toContain('authorization')
+		expect(direct.map((d) => d.method)).toEqual(['PUT', 'GET'])
+		expect(direct[1]?.url.startsWith(`${bucket}/`)).toBe(true)
 	})
 
 	it('is sent to the bucket by 307, or told where it is with Accept: application/json', async () => {
@@ -115,15 +116,10 @@ describe('a file kept in a bucket', () => {
 	})
 
 	it('already in the bucket is not sent again', async () => {
-		let sent = 0
-		const counted: Fetch = (input, init) => {
-			if (new Headers(init?.headers).get('content-type') === 'application/octet-stream') sent++
-			return fetch(input, init)
-		}
-		const c = new AssetClient({ baseUrl: `http://${srv.http}`, path: '/files/', headers: admin, fetch: counted })
+		const { c, direct } = client()
 		const content = new TextEncoder().encode('sent once')
 		await written(await c.upload(new File([content], 'once.txt')))
 		await written(await c.upload(new File([content], 'twice.txt')))
-		expect(sent).toBe(1)
+		expect(direct.map((d) => d.method)).toEqual(['PUT'])
 	})
 })

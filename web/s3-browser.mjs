@@ -1,7 +1,7 @@
 // A page on another origin, in headless Chromium, keeping a file in a bucket
 // through tests/fleet/sdk.rs (PAYDIRT_SDK_S3) and its web listener
-// (PAYDIRT_SDK_WEB): the page's AssetClient sends the server the bytes, a row's
-// write takes the file,
+// (PAYDIRT_SDK_WEB): the page's AssetClient asks the server and PUTs the bytes
+// to the bucket by the URL the store signed, a row's write takes the file,
 // the client downloads it told where it is (`Accept: application/json`), and
 // an <img> of its URL, admitted by a session cookie, is sent to the bucket by
 // a 307. The bucket lets the page's origin PUT and GET (scripts/versitygw.sh
@@ -27,6 +27,9 @@ execFileSync(resolve("../scripts/versitygw.sh"), ["cors", process.env.PAYDIRT_S3
 
 // The server, as payday's testsrv.ts starts one: it says where it listens.
 const server = spawn(process.env.PAYDIRT_SDK_SERVER, [], { env: { ...process.env, PAYDIRT_SDK_WEB: page }, stdio: ["ignore", "pipe", "inherit"] });
+// Also when the browser does not start: a server left behind keeps the caller's
+// output open.
+process.on("exit", () => server.kill());
 const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
 const said = [];
 for (let i = 0; i < 3; i++) { const { value, done } = await lines.next(); assert.ok(!done, "the server said no address"); said.push(value); }
@@ -77,8 +80,8 @@ try {
   await tab.goto(page + "/");
   await tab.waitForFunction(() => window.ready === true);
   const v = await tab.evaluate(() => window.run());
-  // The bytes went to the server (paydirt#204): the bucket saw the GET the server said where to make.
-  assert.deepEqual(v.direct.map(d => d[0]), ["GET"], JSON.stringify(v));
+  // Straight to the bucket: one PUT, then the GET the server said where to make.
+  assert.deepEqual(v.direct.map(d => d[0]), ["PUT", "GET"], JSON.stringify(v));
   for (const [, u] of v.direct) assert.ok(u.startsWith(bucketOrigin + "/"), u);
   assert.ok(v.same, "the download is not what was uploaded");
   assert.equal(v.signed, 204);
@@ -87,7 +90,7 @@ try {
   const at = seen.findIndex(([m, u, s]) => m === "GET" && u === web + v.url && s === 307);
   assert.ok(at >= 0, JSON.stringify(seen));
   assert.ok(seen.slice(at).some(([m, u, s]) => m === "GET" && u.startsWith(bucketOrigin + "/") && s === 200), JSON.stringify(seen));
-  console.log("s3 browser: a page on another origin sent a file through the server, wrote it on a row and read it back by JSON and by 307");
+  console.log("s3 browser: a page on another origin sent a file to the bucket, wrote it on a row and read it back by JSON and by 307");
 } finally {
   await browser.close();
   await vite.close();

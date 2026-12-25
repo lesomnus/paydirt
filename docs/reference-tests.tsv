@@ -60,7 +60,7 @@ asset_test.go	596	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests
 asset_test.go	623	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
 assetcheck_test.go	66	TestAServerWhoseFilesHaveNoTablesDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L1940	-	this server makes the files' tables as it opens the database, as it makes its own (no `db.migrate`): a database with the app's tables gets them, and tables of a layout it does not know stop it
 assetcheck_test.go	94	TestFilesElsewhereAreAskedNothing	verified	connect/sqlite	tests/fleet/assets.rs#L1963	-	
-assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	tracked			204	
+assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L2089	-	the server makes its tables as it opens the database, so migrating or not is one case here
 assetclient_test.go	57	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	90	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	145	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
@@ -70,7 +70,7 @@ assetclient_test.go	268	TestAStrictRequestNamesNoFile	verified	connect/sqlite	te
 assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	tracked	connect/sqlite	tests/fleet/operator-types.rs#L404	204	the file of another tenant is refused without --files-for and taken with it; the server that takes none for another tenant, and the words of the two refusals, are not there yet
 assetkeep_test.go	90	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
 assetkeep_test.go	109	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
-assetkeep_test.go	130	TestEraseNowOnABucket	tracked			204	
+assetkeep_test.go	130	TestEraseNowOnABucket	verified	connect/sqlite	tests/fleet/assets.rs#L2155	-	
 assetkeep_test.go	187	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
 assetkeep_test.go	209	TestTheReadOfTheRowsIsEveryRowInPages	verified	connect/sqlite	tests/fleet/assets.rs#L929	-	
 audit_filter_test.go	135	TestTheTrailIsListedByWhatALineSays	tracked			199	

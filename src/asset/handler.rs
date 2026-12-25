@@ -514,6 +514,10 @@ impl Handler {
             )
             .await;
         if let Err(e) = result {
+            // As the server's own limit is answered, whoever's limit it was.
+            if crate::refusal::reason_of(&e) == Some(crate::refusal::Reason::TooLarge) {
+                return said.on(answer(StatusCode::PAYLOAD_TOO_LARGE, e));
+            }
             return said.on(refuse(e));
         }
         let out = match ticket.expect("answered") {

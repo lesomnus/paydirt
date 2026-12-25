@@ -300,6 +300,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // are as it opens the database, and connected to as the app's are.
     let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
     __APP_CRATE__::storage::check_assets(assets.as_deref())?;
+    if let Some(files) = &assets { files.check().await?; }
     let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?
         .with_broker(broker.clone())
