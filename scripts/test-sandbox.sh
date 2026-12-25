@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# A new app's sandbox server against what a page is owed, in Node: no browser and no database.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+bin=${PAYDIRT_BIN:-$repo/target/debug/paydirt}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$bin" new page-app "$work/app"
+cd "$work/app"
+# The app's own words, of which the sandbox says the same: its name, what it streams, a trail that is read.
+python3 - <<'PY'
+import json
+from pathlib import Path
+app = json.loads(Path("app.json").read_text())
+app["service_name"] = "Page application"
+Path("app.json").write_text(json.dumps(app))
+Path("resources.json").write_text('{"entities":["app.Tenant","app.Holder"],"previous":false}\n')
+Path("trail.json").write_text('{"reads":true}\n')
+sink = Path("src/sink.rs")
+source, found = sink.read_text(), 'Some(setting_ref::Key::Alias(alias)) => alias == "service",'
+assert found in source
+sink.write_text(source.replace(found, 'Some(setting_ref::Key::Alias(alias)) if alias == "panic" => panic!("asked to panic"),\n            ' + found))
+PY
+"$bin" gen
+"$bin" sandbox init
+(cd sandbox && bash build.sh)
+cd "$repo/web"
+SANDBOX_PROJECT="$work/app" SANDBOX_NAME=page-app SANDBOX_SERVICE="Page application" node generated-sandbox.mjs
+# The page builds on what is published, and serves from under a path.
+cd "$work/app/sandbox"
+npm ci --no-audit --no-fund
+npx vite build --base /second/ --logLevel warn
+grep -Rq '/second/' dist/assets
+test -f dist/server.js -a -f dist/pkg/app_bg.wasm
+# Beside another app's page: all the server's files, where that page serves them.
+PAYDIRT_SANDBOX_OUT="$work/other/public/page" npm run build:wasm
+for file in server.js database.js pkg/app_bg.wasm pkg/storage_bg.wasm; do cmp "public/$file" "$work/other/public/page/$file"; done

@@ -370,6 +370,24 @@ struct Session(String);
 struct PolicyRevision(u64);
 #[derive(Clone)]
 struct ResolvedKey(String);
+/// The call came in by the sandbox's `dev` door (`src/worker.rs`): general
+/// writes are not closed to it, and everything else is as it is on any other.
+/// A native server has no such door, and no such type.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+pub(crate) struct Dev;
+/// Who a sandbox's `authorization: Plain` was read as.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+struct Believed(Principal);
+/// A general write is how the servers write and not how a caller asks, so it is
+/// refused whoever asks (payday's `grpcx.ErrClosed`).
+fn closed(action: &str) -> ConnectError {
+    // #200: say why, `ErrorInfo{domain: "payday", reason: "METHOD_CLOSED"}`, once a refusal carries one.
+    ConnectError::unimplemented(format!(
+        "{action} is not served; it is how the servers write, not how a caller asks"
+    ))
+}
 
 impl Database {
     #[cfg(not(target_arch = "wasm32"))]
@@ -832,9 +850,11 @@ impl Database {
                 "color:#688155",
             );
         }
-        if !self.general_writes && matches!(method, "Patch" | "Apply") {
-            return Err(ConnectError::unimplemented(format!("{action} is closed")));
-        }
+        // Refused below, once the caller and the policy were asked: a call with
+        // no caller is Unauthenticated first, closed or not.
+        let shut = !self.general_writes && matches!(method, "Patch" | "Apply");
+        #[cfg(target_arch = "wasm32")]
+        let shut = shut && ctx.extensions().get::<Dev>().is_none();
         let resolved = self
             .resolve
             .as_ref()
@@ -871,6 +891,10 @@ impl Database {
             principal = Some(selected);
             ctx.extensions_mut().insert(providers::Verified(e));
         }
+        #[cfg(target_arch = "wasm32")]
+        if principal.is_none() && resolved.is_none() {
+            principal = self.believed(&mut ctx).await?;
+        }
         let Some(mut principal) = principal else {
             if public
                 && !direct
@@ -879,6 +903,9 @@ impl Database {
                     .iter()
                     .all(|k| ctx.header(*k).is_none())
             {
+                if shut {
+                    return Err(closed(&action));
+                }
                 // Served as nobody: in no tenant, so the store reads it the
                 // rows of a type in none and refuses the rest, and counted
                 // against nobody's bucket, since nobody has one.
@@ -1027,6 +1054,9 @@ impl Database {
             }
             frame.tenants = Some(tenants);
         }
+        if shut {
+            return Err(closed(&action));
+        }
         frame.action = action;
         if self.sets.is_some() && !frame.tenant.is_empty() {
             let asked = SetsAsked {
@@ -1049,6 +1079,54 @@ impl Database {
         access::Attempt::frame(&ctx,&frame,&frame.action);
         ctx.extensions_mut().insert(frame);
         Ok(ctx)
+    }
+    /// Who `authorization: Plain <who>` says is calling, believed as payday's
+    /// `auth.Plain` believes it: `@<tenant>/<holder>` by alias, or a holder's
+    /// identifier. None where the header says something else. There is nobody
+    /// in a page to lie to its sandbox; a native server never has this.
+    #[cfg(target_arch = "wasm32")]
+    async fn believed(&self, ctx: &mut RequestContext) -> Result<Option<Principal>, ConnectError> {
+        let Some(said) = ctx
+            .headers()
+            .get("authorization")
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+            .filter(|v| v.starts_with("Plain "))
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        // A call made inside a request's transaction is the same caller's, and
+        // the connection is that transaction's.
+        if ctx.extensions().get::<Session>().is_some()
+            && let Some(Believed(p)) = ctx.extensions().get()
+        {
+            return Ok(Some(p.clone()));
+        }
+        #[derive(Deserialize)]
+        struct Holder {
+            tenant: Vec<u8>,
+            actor: Vec<u8>,
+            name: String,
+        }
+        let found = {
+            let _guard = self.lock.lock_arc().await;
+            self.ask(&said).await.map_err(error)?
+        };
+        let found: Holder =
+            serde_json::from_value(found).map_err(|_| ConnectError::internal("invalid holder"))?;
+        let mut frame = Frame::nobody(String::new(), None);
+        frame.nobody = false;
+        frame.tenant = found.tenant;
+        frame.actor = Some(found.actor);
+        let principal = Principal {
+            name: Some(found.name),
+            frame,
+            // Everything, and said so: the header narrows nothing (payday's
+            // `frame.Whole`), and what asks for an explicit grant has one.
+            methods: Some(vec!["/*.*/*".into()]),
+        };
+        ctx.extensions_mut().insert(Believed(principal.clone()));
+        Ok(Some(principal))
     }
     pub async fn begin(&self, ctx: &mut RequestContext) -> Result<Option<Guard>, ConnectError> {
         self.begin_operation(ctx, None, false).await
@@ -1625,17 +1703,23 @@ impl Database {
     }
     #[cfg(target_arch = "wasm32")]
     fn post(&self, packet: Packet) -> Pending {
+        match serde_json::to_string(&packet) {
+            Ok(p) => self.ask(&p),
+            Err(_) => Box::pin(async { Err(Fault::internal("invalid worker request")) }),
+        }
+    }
+    /// Asks the database worker: a packet, or a `Plain` credential, which it
+    /// answers with the holder it names (`sandbox/database/src/lib.rs`).
+    #[cfg(target_arch = "wasm32")]
+    fn ask(&self, request: &str) -> Pending {
         use wasm_bindgen::prelude::*;
         #[wasm_bindgen]
         extern "C" {
             #[wasm_bindgen(js_name=paydirtQuery,catch)]
             fn query(request: &str) -> Result<js_sys::Promise, JsValue>;
         }
-        let pending = serde_json::to_string(&packet)
-            .map_err(|_| Fault::internal("invalid worker request"))
-            .and_then(|p| {
-                query(&p).map_err(|_| Fault::unavailable("database worker not connected"))
-            })
+        let pending = query(request)
+            .map_err(|_| Fault::unavailable("database worker not connected"))
             .map(|p| send_wrapper::SendWrapper::new(wasm_bindgen_futures::JsFuture::from(p)));
         Box::pin(async move {
             let text = pending?
