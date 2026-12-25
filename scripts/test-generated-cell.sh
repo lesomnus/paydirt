@@ -52,6 +52,7 @@ node generated-config.mjs
 node generated-slow.mjs
 node generated-serving.mjs
 node generated-web-contracts.mjs
+node generated-json.mjs
 node generated-authentication.mjs
 node generated-grant-follower.mjs
 if [[ "${PAYDIRT_TEST_WASM:-0}" == 1 ]]; then
