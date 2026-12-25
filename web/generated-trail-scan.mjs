@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
+import {execFileSync,spawnSync} from "node:child_process";
 import {randomBytes,generateKeyPairSync} from "node:crypto";
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -35,4 +35,16 @@ with sqlite3.connect(sys.argv[1]) as db:
   const report=run("trail-scan","app.Cell");
   assert.equal(report.archived,1);assert.deepEqual(report.findings,{});
   assert.equal(run("trail-row","app.Cell",cellId).digest,"matches");
+  // A pass runs with a digest key alone, but not over rows whose archive it was not given;
+  // and with neither, it says what it needs.
+  delete env.PAYDIRT_ARCHIVE_DIR;
+  const pass=(database,...flags)=>spawnSync(process.env.GENERATED_APP,["trail-pass",...flags],{cwd,env:{...env,DATABASE_URL:database},encoding:"utf8"});
+  assert.match(pass(env.DATABASE_URL).stderr,/a pass needs their archive/);
+  for(const flags of [["--dry-run"],[]]){
+    const swept=pass(join(cwd,"fresh"),...flags);
+    assert.equal(swept.status,0,swept.stderr);
+    assert.deepEqual(Object.values(JSON.parse(swept.stdout)).map(r=>r.owed),[[]]);
+  }
+  delete env.PAYDIRT_AUDIT_KEY;
+  assert.match(pass(join(cwd,"fresh")).stderr,/needs an archive .* or a digest key/);
 } finally {await rm(cwd,{recursive:true,force:true});}

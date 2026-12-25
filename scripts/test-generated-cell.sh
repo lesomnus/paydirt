@@ -35,7 +35,7 @@ export PAYDIRT_TEST_MOVE=1 CELL_SQLITE_PATH="$work/fleet.sqlite3"
 node generated-cell.mjs
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --bin fleet operator
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --lib catalog_sentences
-cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test pages --test search --test assets --test nested --test contract --test failures --test delegation --test relation --test coverage --test closed --test spicedb
+cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test pages --test search --test assets --test nested --test contract --test failures --test delegation --test relation --test coverage --test closed --test spicedb --test operator_output --test trail
 # payday's OpenSearch cases, against the cluster payday's own wrapper starts (nori, the security
 # plugin, an account narrowed to its prefix); PDTEST_OPENSEARCH already set names one instead.
 if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" || -n "${PDTEST_OPENSEARCH:-}" ]]; then
@@ -65,11 +65,10 @@ if [[ "${PAYDIRT_TEST_WASM:-0}" == 1 ]]; then
 fi
 
 if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" ]]; then
-  "$repo/scripts/test-sdk.sh"
   # payday's file suite, with the published page package's AssetClient, against the Go
   # reference and this app on SQLite; and on PostgreSQL, in a database of its own, where
   # DATABASE_URL names a server.
-  PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_GO_ASSETS_REFERENCE="${PAYDIRT_GO_REFERENCE:-}" "$repo/scripts/test-asset-client.sh"
+  PAYDIRT_GO_ASSETS_REFERENCE="${PAYDIRT_GO_REFERENCE:-}" "$repo/scripts/test-asset-client.sh"
   if [[ "${DATABASE_URL:-}" == postgres* ]]; then
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS paydirt_files' -c 'CREATE DATABASE paydirt_files'
     PAYDIRT_SDK_DEPS_READY=1 PAYDIRT_SDK_S3= PAYDIRT_SDK_DSN="${DATABASE_URL%/*}/paydirt_files" "$repo/scripts/test-asset-client.sh"

@@ -190,7 +190,129 @@ impl Entity {
         indexes
     }
 }
+/// Whose the rows of a table are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    /// Each row is a tenant's: by a column, by an edge, or by a path of edges
+    /// to a row that has one. The tenant's own table is one, and so are
+    /// payday's that hold a tenant's data: its holders, its past, its
+    /// notifications and its entitlements.
+    Tenant,
+    /// An application's table declared `global`: its rows are no tenant's.
+    Global,
+    /// A table payday keeps its own records in, and alone removes rows from. A
+    /// purge or an export of an application's passes over it. The trail, the
+    /// access record and the seals name a tenant and go with it by the trail's
+    /// own `purge`; the rest are the deployment's.
+    Payday,
+}
+impl Of {
+    /// Whose the rows of an entity's table are, by its `(payday.entity)`. A
+    /// marker nothing here names is refused: whether an application's purge
+    /// removes the rows of a table payday adds is said as it is added.
+    pub fn declared(entity: &serde_json::Value) -> Result<Self> {
+        match &entity["own"] {
+            serde_json::Value::Null => {}
+            own => match own.as_str().unwrap_or_default() {
+                "OWN_UNSPECIFIED"
+                | "OWN_TENANT"
+                | "OWN_HOLDER"
+                | "OWN_EVENT"
+                | "OWN_FACT"
+                | "OWN_NOTIFICATION"
+                | "OWN_NOTIFICATION_RECEIPT"
+                | "OWN_ENTITLEMENT" => {}
+                "OWN_AUDIT" | "OWN_ACCESS" | "OWN_ROW_SEAL" | "OWN_ARCHIVED" | "OWN_OWED"
+                | "OWN_OUTBOX" | "OWN_SEARCH_STALE" | "OWN_STORE_MARK" => return Ok(Self::Payday),
+                _ => return Err(format!("nothing says whose the rows of payday's {own} are")),
+            },
+        }
+        Ok(if entity.get("global").is_some() {
+            Self::Global
+        } else {
+            Self::Tenant
+        })
+    }
+}
+/// One table of an application's schema, as `paydirt gen` lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table<S = &'static str> {
+    /// The table's name in the database.
+    pub name: S,
+    /// The full name of the entity whose rows it holds, or whose edge it keeps.
+    pub entity: S,
+    /// That entity's domain.
+    pub domain: u8,
+    pub of: Of,
+}
+
 impl Model {
+    /// Every table a migration of this schema makes, each once and before every
+    /// table it holds a key to, so that rows can be deleted in this order and
+    /// written in the other. A key to its own table orders nothing, and tables
+    /// whose keys go round in a circle have no such order among themselves:
+    /// they are still before what they refer to outside it. `declared` answers
+    /// an entity's `(payday.entity)`.
+    ///
+    /// Tables made beside the schema are not here: an application's own, and
+    /// the bookkeeping Paydirt keeps in ones named `paydirt_...`.
+    pub fn tables<'a>(
+        &self,
+        declared: impl Fn(&str) -> Option<&'a serde_json::Value>,
+    ) -> Result<Vec<Table<String>>> {
+        fn walk<'m>(
+            model: &'m Model,
+            entity: &'m Entity,
+            seen: &mut BTreeSet<&'m str>,
+            out: &mut Vec<&'m Entity>,
+        ) -> Result<()> {
+            if !seen.insert(&entity.name) {
+                return Ok(());
+            }
+            for field in &entity.fields {
+                if field.is_column() && !field.target.is_empty() {
+                    walk(model, model.entity(&field.target)?, seen, out)?;
+                }
+            }
+            out.push(entity);
+            Ok(())
+        }
+        // The order a walk along the keys leaves the entities in, backwards:
+        // begun backwards as well, tables with nothing between them come out by
+        // name.
+        let mut entities: Vec<_> = self.entities.iter().collect();
+        entities.sort_by(|a, b| b.name.cmp(&a.name));
+        let (mut seen, mut parents_first) = (BTreeSet::new(), Vec::new());
+        for entity in entities {
+            walk(self, entity, &mut seen, &mut parents_first)?;
+        }
+        // A table of an edge refers to two others, and nothing to it.
+        let (mut edges, mut tables) = (Vec::new(), Vec::new());
+        for entity in parents_first.into_iter().rev() {
+            let options =
+                declared(&entity.name).ok_or_else(|| format!("no policy for {}", entity.name))?;
+            let domain = options["domain"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| format!("{} has no domain", entity.name))?;
+            let of = Of::declared(options)?;
+            for name in entity.managed_tables() {
+                let to = if name == entity.table() {
+                    &mut tables
+                } else {
+                    &mut edges
+                };
+                to.push(Table {
+                    name,
+                    entity: entity.name.clone(),
+                    domain,
+                    of,
+                });
+            }
+        }
+        edges.append(&mut tables);
+        Ok(edges)
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let model: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if model.version != 1 {
@@ -448,9 +570,10 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn held(kind: &str, collection: &str) -> Model {
-        let model = serde_json::json!({"version":1,"entities":[{"name":"app.Owed","key":"id","fields":[
+        let model = json!({"version":1,"entities":[{"name":"app.Owed","key":"id","fields":[
             {"name":"id","json":"id","number":1,"kind":"UUID"},
             {"name":"held_by","json":"heldBy","number":9,"kind":kind,"collection":collection}
         ],"indexes":[]}]});
@@ -470,5 +593,84 @@ mod tests {
                 "incompatible storage change on app.Owed.held_by"
             );
         }
+    }
+    /// payday's TestTablesComeBeforeWhatTheyReferTo: whatever the names say,
+    /// through a global entity, and with two that refer to each other.
+    #[test]
+    fn a_table_comes_before_every_table_it_refers_to() {
+        let schema = [
+            (
+                "Tenant",
+                json!({"domain":1,"own":"OWN_TENANT","tenant":{}}),
+                vec![],
+            ),
+            ("Plan", json!({"domain":20,"global":{}}), vec![]),
+            ("Zone", json!({"domain":21}), vec!["Tenant", "Zone", "Plan"]),
+            ("Arm", json!({"domain":22}), vec!["Tenant", "Zone", "Base"]),
+            ("Base", json!({"domain":23}), vec!["Tenant", "Arm"]),
+            (
+                "Tool",
+                json!({"domain":24,"tenanted":{"via":"arm.tenant"}}),
+                vec!["Arm"],
+            ),
+            ("Audit", json!({"domain":3,"own":"OWN_AUDIT"}), vec![]),
+        ];
+        let entities: Vec<_> = schema
+            .iter()
+            .map(|(name, _, targets)| {
+                let mut fields = vec![json!({"name":"id","json":"id","number":1,"kind":"UUID"})];
+                for (i, to) in targets.iter().enumerate() {
+                    fields.push(json!({"name":format!("e{i}"),"json":format!("e{i}"),"number":i+2,"kind":"MESSAGE","target":format!("app.{to}")}));
+                }
+                // An edge to many, which has a table of its own.
+                if *name == "Plan" {
+                    fields.push(json!({"name":"tools","json":"tools","number":9,"kind":"MESSAGE","collection":"list","target":"app.Tool"}));
+                }
+                json!({"name":format!("app.{name}"),"key":"id","fields":fields,"indexes":[]})
+            })
+            .collect();
+        let model = Model::parse(
+            json!({"version":1,"entities":entities})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        let declared = |name: &str| {
+            schema
+                .iter()
+                .find(|(n, ..)| name.strip_prefix("app.") == Some(*n))
+                .map(|(_, options, _)| options)
+        };
+        let tables = model.tables(declared).unwrap();
+        let at = |name: &str| {
+            let name = format!("pd_app__{name}");
+            tables.iter().position(|t| t.name == name).expect(&name)
+        };
+        assert_eq!(tables.len(), schema.len() + 1);
+        for (child, parent) in [
+            ("Tool", "Arm"),
+            ("Arm", "Zone"),
+            ("Zone", "Plan"),
+            ("Zone", "Tenant"),
+            // Of the two in the circle, both before what is outside it.
+            ("Base", "Zone"),
+            ("Base", "Tenant"),
+            ("Tool", "Base"),
+            ("Plan__edge_9", "Tool"),
+            ("Plan__edge_9", "Plan"),
+        ] {
+            assert!(at(child) < at(parent), "{child} refers to {parent}");
+        }
+        for (name, of) in [
+            ("Tenant", Of::Tenant),
+            ("Tool", Of::Tenant),
+            ("Plan", Of::Global),
+            ("Plan__edge_9", Of::Global),
+            ("Audit", Of::Payday),
+        ] {
+            assert_eq!(tables[at(name)].of, of, "{name}");
+        }
+        // A marker this build does not know is somebody's decision.
+        assert!(Of::declared(&json!({"domain":252,"own":"OWN_LATER"})).is_err());
     }
 }
