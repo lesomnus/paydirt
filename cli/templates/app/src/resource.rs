@@ -15,6 +15,7 @@ use connectrpc::{
     ServiceStream,
 };
 use futures_util::{StreamExt, future::BoxFuture};
+use paydirt::refusal::{Reason as Refusal, refuse};
 use paydirt::search::{Degree, Mode, Name, Names, fold};
 use paydirt_store::resource::{Options, PublicEvents};
 use std::sync::{Arc, LazyLock};
@@ -90,14 +91,12 @@ async fn related(
         .streamed(frame, WATCH, &by, std::slice::from_ref(&item))
         .await
         .map_err(|f| match error(f).code {
+            // An engine too busy is not the subscriber having fallen behind.
             ErrorCode::Unavailable => ConnectError::unavailable(
                 "watch resource authorization is unavailable; subscribe again",
             ),
             ErrorCode::DeadlineExceeded => ConnectError::deadline_exceeded(
                 "watch resource authorization did not answer in time; subscribe again",
-            ),
-            ErrorCode::ResourceExhausted => ConnectError::resource_exhausted(
-                "watch resource authorization is busy; subscribe again later",
             ),
             _ => ConnectError::internal("watch resource authorization failed"),
         })?;
@@ -162,14 +161,14 @@ impl ResourceService for Resources {
         let mut events = db
             .broker
             .as_ref()
-            .ok_or_else(|| ConnectError::unavailable("resource broker disabled"))?
+            .ok_or_else(|| refuse(Refusal::NoBroker, "this deployment publishes no changes, so there is nothing to watch"))?
             .subscribe(Default::default())
             .await
             .map_err(ConnectError::unavailable)?;
         let lifetime = ctx.clone();
         let stream = async_stream::try_stream! {
             while let Some(batch)=events.next().await{
-                for change in &batch.map_err(ConnectError::resource_exhausted)?.changes{
+                for change in &batch.map_err(|e| refuse(Refusal::FellBehind, e))?.changes{
                     if change.resource.is_empty(){continue}
                     let bytes=STANDARD.decode(&change.resource).map_err(|_|ConnectError::internal("invalid resource envelope"))?;
                     let(doc,wire)=EVENTS.public(&bytes).map_err(error)?;
@@ -204,7 +203,7 @@ impl ResourceService for Resources {
                     yield WatchEvent::decode_from_slice(&wire).map_err(|_|ConnectError::internal("invalid resource event"))?;
                 }
             }
-            Err(ConnectError::resource_exhausted("resource subscription ended; reconcile with List"))?;
+            Err(refuse(Refusal::FellBehind, "resource subscription ended; reconcile with List"))?;
         };
         Ok(Response::new(Database::enforce_presence(&lifetime, Box::pin(stream))).with_header("paydirt-watch-ready","1"))
     }
@@ -365,7 +364,7 @@ impl Listing {
                 self.skipped.push(incomplete(n, Reason::REASON_UNLISTABLE));
                 Ok(())
             }
-            ErrorCode::ResourceExhausted if !self.named => {
+            ErrorCode::FailedPrecondition if !self.named => {
                 self.skipped.push(incomplete(n, Reason::REASON_TOO_MANY));
                 Ok(())
             }

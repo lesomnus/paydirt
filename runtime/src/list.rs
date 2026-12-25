@@ -89,7 +89,9 @@ impl Transaction<'_> {
                     .flatten()
                     .filter_map(|v| v["name"].as_str())
                     .find(|field| heck::AsLowerCamelCase(*field).to_string() == *name)
-                    .ok_or_else(|| Fault::invalid("undeclared filter"))?;
+                    .ok_or_else(|| {
+                        Fault::field(&heck::AsSnakeCase(name).to_string(), "undeclared filter")
+                    })?;
                 let f = e.field(name).map_err(Fault::invalid)?;
                 if f.collection == "map" {
                     let entries = v
