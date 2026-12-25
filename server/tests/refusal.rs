@@ -9,7 +9,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa::Message;
 use buffa_types::Empty;
 use connectrpc::{
-    ConnectError, ErrorCode, Response, Router, ServiceStream, handler_fn, streaming_handler_fn,
+    ConnectError, ErrorCode, Response, Router, ServiceStream, client_streaming_handler_fn,
+    handler_fn, streaming_handler_fn,
 };
 use drpc_rs::{
     Session,
@@ -316,5 +317,180 @@ async fn a_message_too_large_says_so() {
         let got: ConnectError = serde_json::from_slice(&b).unwrap();
         assert_eq!(reason_of(&got), Some(Reason::TooLarge), "{kind}");
         assert_eq!(retry_after(&got), None, "{kind}");
+    }
+}
+
+/// A service that takes whatever it is sent: a call, a stream it answers and a
+/// stream it reads.
+fn taking() -> Router {
+    Router::new()
+        .route(
+            "unit.Refusals",
+            "Call",
+            handler_fn(|_, _: Empty| async { Response::ok(Empty::default()) }),
+        )
+        .route_server_stream(
+            "unit.Refusals",
+            "Watch",
+            streaming_handler_fn(|_, _: Empty| async {
+                Response::stream_ok(futures_util::stream::iter([Ok(Empty::default())]))
+            }),
+        )
+        .route_client_stream(
+            "unit.Refusals",
+            "Send",
+            client_streaming_handler_fn(|_, mut sent: ServiceStream<Empty>| async move {
+                while let Some(v) = sent.next().await {
+                    v?;
+                }
+                Response::ok(Empty::default())
+            }),
+        )
+}
+
+/// A message of `n` bytes, in an envelope: JSON padded, or a field that Empty
+/// does not have.
+fn enveloped(json: bool, n: usize) -> Vec<u8> {
+    let mut b = vec![0];
+    b.extend((n as u32).to_be_bytes());
+    if json {
+        b.extend(b"{}");
+    } else {
+        b.extend([0x0a, n as u8 - 2]);
+    }
+    b.resize(5 + n, b' ');
+    b
+}
+
+/// How an enveloped call to `method` ended: `None` for well, and otherwise
+/// the code, the words and whether they say the reason.
+async fn ending(
+    app: &axum::Router,
+    method: &str,
+    kind: &str,
+    body: Vec<u8>,
+) -> Option<(String, String, bool)> {
+    use http_body_util::BodyExt;
+    let req = Request::post(format!("/unit.Refusals/{method}"))
+        .header("content-type", kind)
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "{kind} {method}");
+    let all = res.into_body().collect().await.unwrap();
+    let mut trailers = all.trailers().cloned().unwrap_or_default();
+    let body = all.to_bytes();
+    let mut b = &body[..];
+    while !b.is_empty() {
+        let n = u32::from_be_bytes(b[1..5].try_into().unwrap()) as usize;
+        let (flags, data) = (b[0], &b[5..5 + n]);
+        b = &b[5 + n..];
+        if flags & 2 != 0 && kind.contains("connect") {
+            let end: serde_json::Value = serde_json::from_slice(data).unwrap();
+            let err: ConnectError = serde_json::from_value(end.get("error")?.clone()).unwrap();
+            return Some((
+                err.code.as_str().to_owned(),
+                err.message.clone().unwrap_or_default(),
+                reason_of(&err) == Some(Reason::TooLarge),
+            ));
+        }
+        if flags & 0x80 != 0 {
+            for line in std::str::from_utf8(data).unwrap().lines() {
+                let (k, v) = line.split_once(':').unwrap();
+                let k: axum::http::HeaderName = k.parse().unwrap();
+                trailers.insert(k, v.trim().parse().unwrap());
+            }
+        }
+    }
+    let of = |k: &str| {
+        let v = trailers.get(k).map(|v| v.to_str().unwrap().to_owned());
+        v.unwrap_or_default()
+    };
+    if of("grpc-status") == "0" {
+        return None;
+    }
+    let details = base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(of("grpc-status-details-bin").trim_end_matches('='))
+        .unwrap();
+    let code = match of("grpc-status").as_str() {
+        "8" => "resource_exhausted".to_owned(),
+        other => other.to_owned(),
+    };
+    let reason = details.windows(9).any(|w| w == b"TOO_LARGE");
+    Some((code, of("grpc-message"), reason))
+}
+
+/// payday's TestAMessageOfTheLimitIsTakenAndNoMore and
+/// TestTheRefusalIsOneSentence, of the messages that come in an envelope: a
+/// stream's, gRPC-Web's and gRPC's. The limit is the message's and not the
+/// envelope's, and one byte more is told in the one sentence with the reason.
+#[tokio::test]
+async fn a_message_of_the_limit_is_taken_in_every_envelope_and_no_more() {
+    let spec = Serving {
+        max_message_bytes: Some(64),
+        ..Default::default()
+    };
+    let app = connect_service(Arc::new(taking()), &spec).unwrap();
+    let larger = || {
+        let words = "the request is larger than this server takes, 64 bytes";
+        Some(("resource_exhausted".to_owned(), words.to_owned(), true))
+    };
+    let mut wrong = Vec::new();
+    for (method, kind) in [
+        ("Watch", "application/connect+json"),
+        ("Watch", "application/connect+proto"),
+        ("Send", "application/connect+json"),
+        ("Call", "application/grpc-web+proto"),
+        ("Watch", "application/grpc-web+proto"),
+        ("Call", "application/grpc"),
+        ("Watch", "application/grpc"),
+        ("Send", "application/grpc"),
+    ] {
+        let json = kind.ends_with("json");
+        for (n, want) in [(64, None), (65, larger()), (100, larger())] {
+            let got = ending(&app, method, kind, enveloped(json, n)).await;
+            if got != want {
+                wrong.push(format!("{kind} {method}, {n} bytes: {got:?}"));
+            }
+        }
+    }
+    // Two messages that are each within it are a stream's to send, and the
+    // second is held to it as the first is.
+    let two = |n| [enveloped(true, 64), enveloped(true, n)].concat();
+    for (n, want) in [(64, None), (65, larger())] {
+        let got = ending(&app, "Send", "application/connect+json", two(n)).await;
+        if got != want {
+            wrong.push(format!("a second message of {n} bytes: {got:?}"));
+        }
+    }
+    // Where one is taken, two are not too much but one too many.
+    let got = ending(&app, "Call", "application/grpc", two(64)).await;
+    if got.as_ref().is_none_or(|(code, ..)| code != "12") {
+        wrong.push(format!("two messages of a unary call: {got:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A message that says it is larger is refused by what it says: the rest of it
+/// is not waited for.
+#[tokio::test]
+async fn a_message_too_large_is_not_read() {
+    let app = connect_service(Arc::new(taking()), &Serving::default()).unwrap();
+    for (method, kind) in [
+        ("Call", "application/grpc-web+proto"),
+        ("Watch", "application/connect+proto"),
+    ] {
+        let head = axum::body::Bytes::from_static(&[0, 0x7f, 0xff, 0xff, 0xff]);
+        let sent = futures_util::stream::iter([Ok::<_, std::io::Error>(head)])
+            .chain(futures_util::stream::pending());
+        let req = Request::post(format!("/unit.Refusals/{method}"))
+            .header("content-type", kind)
+            .body(Body::from_stream(sent))
+            .unwrap();
+        let res = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(req));
+        let res = res.await.expect("refused by its first five bytes").unwrap();
+        let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let said = String::from_utf8_lossy(&body);
+        assert!(said.contains("larger than this server takes"), "{said}");
     }
 }

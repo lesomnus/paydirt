@@ -1,17 +1,22 @@
 //! What stands around every call's handler, whatever protocol brought it:
 //! what panics in one is the call's failure and nobody else's (payday's
-//! `grpcx.Recover`), and what is said to a caller who is served all the same
-//! ([say]) goes with the answer.
+//! `grpcx.Recover`), a message larger than this server takes is refused with
+//! the reason a caller reads, and what is said to a caller who is served all
+//! the same ([say]) goes with the answer.
 use axum::http::HeaderMap;
 use connectrpc::{
-    ConnectError, Interceptor, Next, NextStream, PayloadStream, RequestContext,
+    ConnectError, ErrorCode, Interceptor, Next, NextStream, PayloadStream, RequestContext,
     interceptor::{StreamRequest, StreamResponse, UnaryRequest, UnaryResponse},
 };
 use futures_util::{FutureExt, StreamExt};
+use paydirt::refusal::{Reason, refuse};
 use std::{
     any::Any,
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Says a panic in `method` on the log, and what its caller is told: that the
@@ -24,6 +29,25 @@ pub(crate) fn panicked(method: &str, panic: Box<dyn Any + Send>) -> ConnectError
         .unwrap_or_default();
     paydirt::log::say(&format!("panic ({method}): {what}"));
     ConnectError::internal("internal error")
+}
+
+/// A message larger than the `limit` bytes this server takes.
+pub(crate) fn larger(limit: usize) -> ConnectError {
+    refuse(
+        Reason::TooLarge,
+        format!("the request is larger than this server takes, {limit} bytes"),
+    )
+}
+
+/// Set by the edge on a call whose one message says it is larger than this
+/// server takes: the message was not read, and the call is refused here, where
+/// the refusal is written as the call's protocol writes one.
+#[derive(Clone, Default)]
+pub(crate) struct Over(Arc<AtomicBool>);
+impl Over {
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -74,16 +98,25 @@ pub fn say(ctx: &RequestContext, headers: &HeaderMap) {
     }
 }
 
-pub(crate) struct Around;
+pub(crate) struct Around {
+    pub(crate) limit: usize,
+}
 impl Around {
     /// The method a call names, as the log says it.
     fn method(ctx: &RequestContext) -> String {
         ctx.path().unwrap_or("-").to_owned()
     }
-    fn begin(ctx: &mut RequestContext) -> Told {
+    fn begin(&self, ctx: &mut RequestContext) -> Result<Told, ConnectError> {
+        if ctx
+            .extensions()
+            .get::<Over>()
+            .is_some_and(|over| over.0.load(Ordering::Acquire))
+        {
+            return Err(larger(self.limit));
+        }
         let told = Told::default();
         ctx.extensions_mut().insert(told.clone());
-        told
+        Ok(told)
     }
 }
 
@@ -94,7 +127,7 @@ impl Interceptor for Around {
         mut req: UnaryRequest,
         next: Next<'_>,
     ) -> Result<UnaryResponse, ConnectError> {
-        let told = Self::begin(&mut req.ctx);
+        let told = self.begin(&mut req.ctx)?;
         let method = Self::method(&req.ctx);
         let res = AssertUnwindSafe(next.run(req)).catch_unwind().await;
         told.answer(res.unwrap_or_else(|p| Err(panicked(&method, p))))
@@ -106,9 +139,16 @@ impl Interceptor for Around {
         inbound: PayloadStream,
         next: NextStream<'_>,
     ) -> Result<StreamResponse, ConnectError> {
-        let told = Self::begin(&mut req.ctx);
+        let told = self.begin(&mut req.ctx)?;
         let method = Self::method(&req.ctx);
-        let res = AssertUnwindSafe(next.run(req, inbound))
+        let limit = self.limit;
+        let inbound = inbound.map(move |message| {
+            message.map_err(|e| match unread(&e) {
+                true => larger(limit),
+                false => e,
+            })
+        });
+        let res = AssertUnwindSafe(next.run(req, Box::pin(inbound)))
             .catch_unwind()
             .await;
         let res = told.answer(res.unwrap_or_else(|p| Err(panicked(&method, p))))?;
@@ -120,4 +160,13 @@ impl Interceptor for Around {
             )
         }))
     }
+}
+
+/// Whether `e` is connectrpc's word for a message over the limit.
+fn unread(e: &ConnectError) -> bool {
+    e.code == ErrorCode::ResourceExhausted && over(e.message.as_deref().unwrap_or_default())
+}
+/// Whether `message` is how connectrpc says that a message is over the limit.
+pub(crate) fn over(message: &str) -> bool {
+    message.contains("size") && message.contains("exceeds limit")
 }
