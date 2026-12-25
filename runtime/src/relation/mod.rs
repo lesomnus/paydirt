@@ -19,7 +19,7 @@
 //!
 //! - A failure is not an answer. Any error a Checker or a Lister returns, and
 //!   a panic, is `Unavailable`; a slow one `DeadlineExceeded`; a Guard with
-//!   every slot taken `ResourceExhausted`; an answer of the wrong length
+//!   every slot taken `Unavailable` too; an answer of the wrong length
 //!   `Unavailable` rather than a yes for the items it left out.
 //! - Items of entities [Options::entities] does not select, and calls whose
 //!   outer method [Options::skip] says yes to, are allowed without asking.
@@ -50,6 +50,7 @@ pub use verdict::Verdict;
 use crate::{Fault, Frame, Result};
 use bound::Bound;
 use futures_util::future::BoxFuture;
+use paydirt::refusal::Reason;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 /// An identifier: 16 bytes, a payday UUIDv8 whose ninth byte is its domain.
@@ -226,7 +227,7 @@ pub struct Options {
     /// stream has as many again, of its own, and waits for one.
     pub limit: usize,
     /// How many identifiers a Lister may answer before a list is refused
-    /// `ResourceExhausted`; 5000 by default.
+    /// `FailedPrecondition`; 5000 by default.
     pub most: usize,
     /// Says which calls are not asked about, by the outer method. A call it
     /// says yes to has the relations off entirely: its reads and writes are
@@ -355,7 +356,7 @@ impl Guard {
 
     /// [Guard::check] for the resource stream: on slots of its own, waiting
     /// for one up to the timeout rather than failing at once. Past that it is
-    /// `ResourceExhausted` in the words a busy Check has.
+    /// `Unavailable` in the words a busy Check has.
     pub async fn streamed(
         &self,
         frame: Option<&Frame>,
@@ -480,7 +481,7 @@ impl Guard {
     /// With no Lister it is `Unimplemented`, the same for every caller: a
     /// list that names none of its rows cannot be narrowed without reading
     /// what it must not. More identifiers than [Options::most] is
-    /// `ResourceExhausted`, counted before anything is left out.
+    /// `FailedPrecondition`, counted before anything is left out.
     pub async fn readable(
         &self,
         frame: Option<&Frame>,
@@ -527,7 +528,7 @@ impl Guard {
                 return Ok(Readable::All);
             };
             if ids.len() > self.0.most {
-                return Err(Fault::exhausted(format!(
+                return Err(Fault::refused(Reason::TooManyReadable, format!(
                     "relations: this caller may read more than {} of {entity}, more than a list can be narrowed to by identifier; narrow it by a set or a scope",
                     self.0.most
                 )));

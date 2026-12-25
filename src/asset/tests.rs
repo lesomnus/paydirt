@@ -587,7 +587,12 @@ async fn test_at() {
         "{}",
         moved.message
     );
-    assert!(!moved.clone().into_connect().details.is_empty());
+    let told = moved.clone().into_connect();
+    assert_eq!(
+        crate::refusal::reason_of(&told),
+        Some(crate::refusal::Reason::FileNotUploaded)
+    );
+    assert_eq!(crate::refusal::violations(&told)[0].0, "file.ref.digest");
     // And twice, by the bracket rule.
     assert_eq!(
         violated(&at("items[2]", moved)),

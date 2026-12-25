@@ -395,7 +395,7 @@ async fn a_full_guard_refuses_a_check_and_a_stream_waits_for_a_slot() {
     let b = b.unwrap_err();
     assert_eq!(
         (b.code.as_str(), b.message.as_str()),
-        ("resource_exhausted", "relation checker is busy")
+        ("unavailable", "relation checker is busy")
     );
 
     // The stream's slots are its own: two at once on one slot both answer,
@@ -458,7 +458,7 @@ async fn a_stream_that_gets_no_slot_in_time_is_busy() {
     assert!(c.0 >= Duration::from_millis(90), "{:?}", c.0);
     assert_eq!(
         (c.1.code.as_str(), c.1.message.as_str()),
-        ("resource_exhausted", "relation checker is busy")
+        ("unavailable", "relation checker is busy")
     );
 }
 
@@ -510,7 +510,7 @@ async fn a_list_is_narrowed_only_by_a_lister_and_only_so_far() {
             .await
             .unwrap_err()
             .code,
-        "resource_exhausted"
+        "failed_precondition"
     );
     let g = lists(Readable::All, 2);
     assert_eq!(

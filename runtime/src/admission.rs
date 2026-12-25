@@ -231,7 +231,7 @@ impl Rules {
                 })
                 .is_err()
             {
-                return Err(Fault::exhausted("admission limit reached"));
+                return Err(Fault::unavailable("admission limit reached"));
             }
             let policy = self.policy.clone();
             let running = self.running.clone();

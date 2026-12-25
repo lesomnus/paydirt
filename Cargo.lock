@@ -953,6 +953,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "drpc-rs"
+version = "0.1.0"
+source = "git+https://github.com/lesomnus/drpc-rs?rev=4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12#4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12"
+dependencies = [
+ "base64 0.22.1",
+ "buffa 0.8.1",
+ "buffa-types",
+ "connectrpc",
+ "event-listener",
+ "futures",
+ "futures-timer",
+ "http",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "dsl_auto_type"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2324,7 +2343,7 @@ dependencies = [
  "buffa 0.8.1",
  "buffa-types",
  "connectrpc",
- "drpc-rs",
+ "drpc-rs 0.1.0 (git+https://github.com/lesomnus/drpc-rs?rev=2e9d63e2c21a908b88c3569c9c8d785b3b33893c)",
  "futures-timer",
  "hex",
  "js-sys",
@@ -2354,8 +2373,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "buffa 0.8.1",
+ "buffa-types",
  "chrono",
  "connectrpc",
+ "drpc-rs 0.1.0 (git+https://github.com/lesomnus/drpc-rs?rev=4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12)",
  "futures-util",
  "hex",
  "hyper",

@@ -689,7 +689,7 @@ async fn a_bounded_list_is_one_check() {
 /// TestAnOpenListIsNarrowedByWhatTheListerSays: a List that names no rows is
 /// narrowed to what the Lister says the caller may read, asked once a page;
 /// a cursor naming a row it did not list shows nothing of it; with no
-/// Lister it is Unimplemented, past `most` ResourceExhausted, and a Skip
+/// Lister it is Unimplemented, past `most` FailedPrecondition, and a Skip
 /// asks nothing.
 #[tokio::test]
 async fn an_open_list_is_narrowed_by_what_the_lister_says() {
@@ -756,10 +756,10 @@ async fn an_open_list_is_narrowed_by_what_the_lister_says() {
             ..Default::default()
         },
     );
-    assert_eq!(
-        walk(&most, "").await.unwrap_err().code(),
-        "ResourceExhausted"
-    );
+    let over = walk(&most, "").await.unwrap_err();
+    let why = paydirt::refusal::refuse(paydirt::refusal::Reason::TooManyReadable, "").details;
+    let why = Answer::Err("FailedPrecondition".into(), over.message().into(), format!("{why:?}"));
+    assert_eq!(over, why);
 
     let plain = Engine::new();
     let unlisted = b.serve(Some(
@@ -2284,12 +2284,12 @@ async fn a_name_costs_the_same_whether_or_not_it_names_a_row() {
                 _ => assert!(checks.iter().all(|v| *v == checks[0]), "{name}: {checks:?}"),
             }
             if engine != "answering" {
-                let code = if engine == "failing" {
-                    "Unavailable"
+                let said = if engine == "failing" {
+                    "relation checker failed"
                 } else {
-                    "ResourceExhausted"
+                    "relation checker is busy"
                 };
-                assert_eq!(answers[0].code(), code, "{name}: {answers:?}");
+                assert_eq!((answers[0].code(), answers[0].message()), ("Unavailable", said), "{name}: {answers:?}");
                 assert!(
                     answers.iter().all(|a| *a == answers[0]),
                     "{name}: {answers:?}"
@@ -3164,7 +3164,7 @@ async fn a_write_needs_a_read() {
                     );
                     match (engine, by) {
                         ("failing" | "out of slots", _) => {
-                            let code = if engine == "failing" { "Unavailable" } else { "ResourceExhausted" };
+                            let code = "Unavailable";
                             assert_eq!(answers[0].code(), code, "{name}: {answers:?}");
                             assert!(answers.iter().all(|a| *a == answers[0]), "{name}: {answers:?}");
                         }
@@ -4266,7 +4266,7 @@ async fn a_stream_that_falls_behind_while_its_checks_wait_is_ended_as_any_slow_o
         match sent(&mut w, Duration::from_secs(10)).await.expect("the subscription went on") {
             Ok(_) => continue,
             Err(e) => {
-                assert_eq!(format!("{:?}", e.code), "ResourceExhausted", "{e:?}");
+                assert_eq!(paydirt::refusal::reason_of(&e), Some(paydirt::refusal::Reason::FellBehind), "{e:?}");
                 assert!(e.message.unwrap_or_default().contains("fell behind"));
                 break;
             }

@@ -37,6 +37,7 @@ use super::ask::Ticket;
 use super::claim::parse_media_type;
 use super::error::{log, not_found};
 use super::{Asset, Body as AssetBody, Error, Ref, Store, Tenant, check_digest, is_zero};
+use crate::refusal;
 use connectrpc::ConnectError;
 use flob::SystemTime;
 use flob::{BlobReader, BoxFuture, Digest, Source};
@@ -744,7 +745,8 @@ fn asset_ref(digest: &str, size: i64, url: &str) -> Asset {
 /// A path that named the caller's own tenant -- `_`, or nothing for an
 /// upload -- from a caller who is of none.
 fn no_own_tenant() -> ConnectError {
-    ConnectError::failed_precondition(
+    refusal::refuse(
+        refusal::Reason::NoTenant,
         "this call is of no tenant, so a path names the tenant it is for: <path><tenant>",
     )
 }
