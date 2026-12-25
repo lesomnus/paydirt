@@ -17,7 +17,7 @@ for rel in ["app/computed_reading.proto", "ext/app/computed_reading_svc.ext.prot
 robot = app / "proto/app/robot.proto"
 source = robot.read_text()
 header = source.split("// This package", 1)[0]
-entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group() for name in ["Cell", "Robot", "Picture", "Pairing", "Reading","RobotMoved"]]
+entities = [re.search(rf"^message {name} \{{.*?^\}}", source, re.M | re.S).group() for name in ["Cell", "Robot", "Picture", "Pairing", "Reading","RobotMoved","Fleet"]]
 robot.write_text(header + "option (payday.app) = {accounts: {field: {name: \"account\", number: 12}} past: {event:17, fact:18} entitlements:{domain:43} meters:[{key:\"apptest.robots\" unit:\"{robot}\" count:{of:\"Robot\"}},{key:\"apptest.seats\" unit:\"{seat}\" count:{of:\"Holder\"}},{key:\"apptest.robots.attested\" unit:\"{robot}\" count:{of:\"Robot\" where:[{field:{name:\"date_attested\" number:31} set:true}]}}] notify:{notification:40 receipt:41 accounts:{} keep:{days:90 retry_days:1}} search:{queue:44}};\n" + "\n\n".join(entities) + "\n")
 with robot.open("a") as source:
     source.write("\nmessage StreamNumber { int32 value = 1; }\n")
@@ -36,6 +36,11 @@ for rel in ["ext/app/payday/holder_svc.ext.proto", "ext/payday/holder.ext.proto"
     dest=app / "proto" / rel
     dest.parent.mkdir(exist_ok=True,parents=True)
     copyfile(proto / rel,dest)
+# A row whose Add the schema closes to callers. The receipt declared beside it would be
+# recorded by every expiry of the past.
+stint = (proto / "app/stint.proto").read_text()
+(app / "proto/app/stint.proto").write_text(stint.split("// PastExpired is", 1)[0])
+copyfile(repo / "tests/fleet/closed.rs", app / "tests/closed.rs")
 copyfile(repo / "tests/fleet/readings.rs", app / "src/readings.rs")
 copyfile(repo / "tests/fleet/commands.rs", app / "src/commands.rs")
 copyfile(repo / "tests/fleet/routes.rs", app / "src/routes.rs")
@@ -43,6 +48,7 @@ copyfile(repo / "tests/fleet/pages.rs", app / "tests/pages.rs")
 copyfile(repo / "tests/fleet/search.rs", app / "tests/search.rs")
 copyfile(repo / "tests/fleet/operator_output.rs", app / "tests/operator_output.rs")
 copyfile(repo / "tests/fleet/assets.rs", app / "tests/assets.rs")
+copyfile(repo / "tests/fleet/nested.rs", app / "tests/nested.rs")
 copyfile(repo / "tests/fleet/contract.rs", app / "tests/contract.rs")
 copyfile(repo / "tests/fleet/failures.rs", app / "tests/failures.rs")
 copyfile(repo / "tests/fleet/delegation.rs", app / "tests/delegation.rs")
@@ -51,9 +57,11 @@ copyfile(repo / "tests/fleet/nobody.rs", app / "tests/nobody.rs")
 copyfile(repo / "tests/fleet/relation.rs", app / "tests/relation.rs")
 copyfile(repo / "tests/fleet/range.rs", app / "tests/range.rs")
 copyfile(repo / "tests/fleet/coverage.rs", app / "tests/coverage.rs")
+copyfile(repo / "tests/fleet/streams.rs", app / "tests/streams.rs")
 copyfile(repo / "tests/fleet/spicedb.rs", app / "tests/spicedb.rs")
 copyfile(repo / "tests/fleet/spicedb.zed", app / "tests/spicedb.zed")
 copyfile(repo / "tests/fleet/trail.rs", app / "tests/trail.rs")
+copyfile(repo / "tests/fleet/process.rs", app / "tests/process.rs")
 # The SpiceDB adapter, which the spicedb and coverage cases install as an app does.
 cargo = app / "Cargo.toml"
 source = cargo.read_text()
@@ -152,3 +160,23 @@ main.write_text("mod notification_policy_fixture;\n" + main.read_text().replace(
     """ + point))
 
 main.write_text(main.read_text().replace("    if let Some(rate) = config.rate {","    db=routes::policy(db)?;\n    if let Some(rate) = config.rate {"))
+# A deployment that keeps its files in a bucket hands the store in where the starter reads
+# `assets` (README, Files): here the bucket FLEET_S3 names, when it names one.
+main = app / "src/main.rs"
+source = main.read_text()
+needle = "config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;"
+assert needle in source
+main.write_text(source.replace(needle, """match std::env::var("FLEET_S3") {
+        Ok(endpoint) => {
+            use paydirt::asset::flob::{Credentials, S3Config, S3Stores};
+            let s3 = S3Stores::new(S3Config {
+                endpoint,
+                bucket: "files".into(),
+                path_style: true,
+                credentials: Some(std::sync::Arc::new(Credentials { access_key_id: "id".into(), secret_access_key: "secret".into(), ..Default::default() })),
+                ..Default::default()
+            })?;
+            Some(config.assets.on(std::sync::Arc::new(s3))?)
+        }
+        Err(_) => """ + needle.rstrip(";") + """,
+    };"""))

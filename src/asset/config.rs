@@ -8,7 +8,8 @@
 //!   "max_upload_size": 67108864,
 //!   "max_embedded_size": 65536,
 //!   "redirect_ttl_ms": 300000,
-//!   "upload_ttl_ms": 300000
+//!   "upload_ttl_ms": 300000,
+//!   "upload_through_server": false
 //! }
 //! ```
 //!
@@ -55,6 +56,12 @@ pub struct Config {
     pub redirect_ttl_ms: i64,
     #[serde(default)]
     pub upload_ttl_ms: i64,
+    /// Files go up through this server where a bucket signs no upload or did
+    /// not answer. Unsaid, the upload is refused, and so is the start on a
+    /// bucket that says it will not. A bucket that signs is sent them directly
+    /// either way, and a directory or a database takes them here without it.
+    #[serde(default)]
+    pub upload_through_server: bool,
 }
 
 /// The connections the files of `database: true` hold at once by default:
@@ -159,6 +166,7 @@ impl Config {
                 embedded_limit: self.max_embedded_size as u64,
                 redirect_ttl: ms(self.redirect_ttl_ms),
                 upload_ttl: ms(self.upload_ttl_ms),
+                upload_through_server: self.upload_through_server,
             },
         )
         .map(Arc::new)

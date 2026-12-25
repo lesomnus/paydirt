@@ -35,7 +35,8 @@ export PAYDIRT_TEST_MOVE=1 CELL_SQLITE_PATH="$work/fleet.sqlite3"
 node generated-cell.mjs
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --bin fleet operator
 cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --lib catalog_sentences
-cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test pages --test search --test assets --test contract --test failures --test delegation --test relation --test range --test coverage --test spicedb --test operator_output --test trail
+cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test pages --test search --test assets --test nested --test contract --test failures --test delegation --test relation --test range --test coverage --test closed --test spicedb --test operator_output --test trail --test streams --test process
+cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test nobody
 # payday's OpenSearch cases, against the cluster payday's own wrapper starts (nori, the security
 # plugin, an account narrowed to its prefix); PDTEST_OPENSEARCH already set names one instead.
 if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" || -n "${PDTEST_OPENSEARCH:-}" ]]; then

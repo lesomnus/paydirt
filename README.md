@@ -15,10 +15,10 @@ cd inventory
 paydirt entity add --tenanted --watch Gauge .
 paydirt gen
 paydirt doctor
-cargo run
+PAYDIRT_PRINCIPALS='{}' cargo run
 ```
 
-In another terminal in the app directory, `node client.mjs` reads the deployment's public Setting over Connect. The native server uses `paydirt.sqlite3` by default. Set `DATABASE_URL` to a PostgreSQL URL to use PostgreSQL. `cargo run -- gauge --help` shows the generated operator commands. Remote calls use `PAYDIRT_URL` and `PAYDIRT_TOKEN`. The local provisioning command `cargo run -- app.Tenant Add '{"alias":"acme"}'` uses the binary's database connection. Configure the native token map with `PAYDIRT_PRINCIPALS`. The app README describes the token and ID format.
+In another terminal in the app directory, `node client.mjs` reads the deployment's public Setting over Connect. The native server uses `paydirt.sqlite3` by default. Set `DATABASE_URL` to a PostgreSQL URL to use PostgreSQL. `cargo run -- gauge --help` shows the generated operator commands. Remote calls use `PAYDIRT_URL` and `PAYDIRT_TOKEN`. The local provisioning command `cargo run -- app.Tenant Add '{"alias":"acme"}'` uses the binary's database connection. Configure the native token map with `PAYDIRT_PRINCIPALS`; `{}` lets nobody in and serves what is public. A server told neither this nor an `authentication` that reads a credential does not start. The app README describes the token and ID format.
 
 | App developer writes | Paydirt generates |
 | --- | --- |
@@ -103,6 +103,21 @@ To regenerate this repository's fixture, run `paydirt gen` at the root. The Type
 ## Updating a stored schema
 
 The generated app checks its stored ORM model and physical database layout at startup. Field numbers identify existing columns across protobuf field renames. New tables, nullable columns, supported default-valued columns and index changes run in a single transaction. A unique index that conflicts with existing data rolls back its migration. Removing a stored column, changing its key/type or adding a required field that needs a backfill reports a version or schema error. The upgrade suite exercises both dialects with rows written against the previous generated model.
+
+`APP migrate` does the same and exits, for a deployment that migrates in a step of its
+own. It needs `DATABASE_URL` and nothing else; of `app.json`, if there is one, it reads
+where the files are kept, and makes their tables if that is the database. Nothing has to
+run it: a server migrates as it opens its store, and never refuses one for not being
+migrated. Several may start together: they migrate one after another.
+
+An index the schema does not declare stays as it is and stops nothing: one a DBA adds is
+theirs. A unique constraint, a column or a table that is not the schema's still does.
+
+The store keeps one row that says which app migrated it, the build, the time and the
+number of the format (`paydirt_store`'s own, now 1). The build and the time are of the
+last open that changed something. A server, `migrate` and every command that opens the
+store refuse one another app wrote or a newer Paydirt did, before they change or serve
+anything. A store from before the row is marked the next time it is opened.
 
 ### Computed read resources
 
@@ -191,6 +206,40 @@ The [composition consumer](tests/composition/lib.rs), run by
 entity and a computed projection, then tests layer order, authorization,
 forwarding and default Unimplemented responses without linking any database.
 
+### Probes, a stop, reflection and the page
+
+What follows is of the `serving` entry of `app.json`, on both listeners.
+
+`GET /healthz` answers `ok` while the process answers. `GET /readyz` answers `ok` when
+the database does, and 503 with `not ready` when it does not within 800 ms or with
+`stopping` in a drain; why is in the log and not in the answer, which anybody can read.
+The question has a connection to the database of its own. Behind a `tls.client_ca`, a
+prober needs a certificate as every caller does.
+
+On `SIGTERM` the server closes its listeners, answers what it is answering, and after 5
+seconds cuts what is left, an open Watch among it. Then it writes the access record that
+is waiting, for 2 seconds at most. With `drain_ms` it first goes on as it was for that
+long with `/readyz` at 503, for a balancer that has to notice; whatever sends the signal
+has to wait `drain_ms` and 7 seconds before it kills.
+
+`allow_reflection: true` serves gRPC's reflection (`v1` and `v1alpha`), for `grpcurl` and
+its like. It tells the whole schema to anybody, with no credential, and is off unless
+said. It lists the services of the schema and not itself.
+
+`page: {"dir": "dist"}` serves a built single-page app beside the calls: a file by its
+path, 404 for one missing under `assets` (or the directory `assets` names, where files are
+cached for good, so their names must change with their content), and `index.html` for
+every other path. The probes, the app's own routes, the files' and the calls come first.
+`headers` adds headers to each answer; no Content-Security-Policy is set unless it is
+there. A file is read whole for each request, a range is one part, and nothing is
+compressed: put a proxy in front for more. Everything in the directory is public.
+
+An app made before this keeps its `src/main.rs` and has `page` and the
+stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`
+from the current `src/main.rs`; for reflection, `config.serving.descriptors`; for the
+command, `migrate` and `migrate_files`; for the refusal to serve with no authenticator,
+the reading of `PAYDIRT_PRINCIPALS`.
+
 ### Watch brokers and the outbox
 
 Generated native apps select their Watch broker in `app.json`. Add a `watch` entry
@@ -206,17 +255,26 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | `{"broker":"none"}` | Live subscriptions are refused `Unimplemented`. |
 
 Subscriptions are installed before the initial snapshot or notification Ready.
-The server reads current authorized state after a signal. A reader the memory
-broker finds more than 64 events behind (`paydirt::watch::BACKLOG`, payday's
-`watch.Backlog`), or a broken broker stream, tells the consumer to reconnect.
+The server reads current authorized state after a signal. A subscriber may have
+4096 changes waiting (`paydirt::watch::BACKLOG`, payday's `watch.Backlog`), holding
+32 MiB at most, on every broker. At the next one it is cut off and told to ask again,
+as is one whose broker lost its place. Changes are counted, not publications, and a
+subscriber with nothing waiting takes a publication of any size. A broker of your own
+counts the same way with `paydirt::watch::backlog`.
 
-Set `outbox` to record mutations durably. Set `drain_every_ms` to a positive interval
-to publish queued rows, oldest first, in batches of 256 (`paydirt_store::outbox::DRAIN_SIZE`, payday's `DrainSize`). Each pass
+Set `outbox` to record mutations durably. It needs a broker: with `none` the server does
+not start. Queued rows are published every second, or every `drain_every_ms`, oldest
+first, in batches of 256 (`paydirt_store::outbox::DRAIN_SIZE`, payday's `DrainSize`),
+and at most 2000 changes a second (`DRAIN_RATE`), so that a long queue does not cut the
+subscribers it is published to. Each pass
 takes a batch after another for as long as the last one was full. A batch is
 published whole and then deleted at once, in a separate SQL transaction; a pass
 that fails part way deletes nothing of its batch. A restart between publication
-and deletion can repeat an event. Rust applications can call `Store::drain`
-(a pass) or `Store::drain_once` (one batch) with a custom `paydirt::watch::Broker`. Existing outbox rows without route
+and deletion can repeat an event. A queue whose oldest row has waited five minutes past
+that interval is a warning in the log of every process, `outbox: queued changes are not
+being published`. Rust applications can call `Store::drain`
+(a pass) or `Store::drain_once` (one batch) with a custom `paydirt::watch::Broker` and an
+`outbox::Pace` kept from one to the next. Existing outbox rows without route
 metadata are delivered to matching service and key subscriptions.
 
 ### Files
@@ -226,10 +284,18 @@ A field that is a `payday.Asset` holds a file by digest (payday's
 after the call is admitted, for the tenant of the row: the row's first hop for an
 Add, the row itself for a Patch or an Apply, read through the caller's wall. The
 write goes on with the claimed file: the digest found in the tenant's namespace
-(or taken from the store's pool), the store's size, and a `ref.url` the server
+(or in the tenant's own upload straight to a bucket, and nowhere else), the store's size, and a `ref.url` the server
 writes. A write behind the gate is stored as written. A tenant's Add that sets a
 file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
 gate could not claim for one tenant.
+
+A field may also hold files: a message with a `payday.Asset` in it at any depth,
+payday's `EditableImage` among them, or a list or a map of them. Each file in it is
+claimed in place, a refusal is at its path (`picture.variants[1].file.ref.digest`),
+and `asset_refs` counts each place that holds one. The field is written whole: an
+Apply assigns or removes it in an entry of its own, and one that writes inside it
+is refused `Unimplemented`. Of protobuf's own messages an Apply writes only a
+`Timestamp` inside such a field; set one that holds another with a Patch.
 
 The native server does not start with such a field and no store. Name a directory
 in `app.json`, keep the files in the app's database, or hand a store in with `Database::with_assets`
@@ -237,7 +303,8 @@ in `app.json`, keep the files in the app's database, or hand a store in with `Da
 
 ```json
 "assets": {"dir": "/var/lib/app/assets", "path": "/files/", "max_upload_size": 67108864,
-           "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
+           "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000,
+           "upload_through_server": false}
 ```
 
 Every key but `dir` is optional, and zero is its default.
@@ -276,14 +343,42 @@ let assets = Some(config.assets.on(std::sync::Arc::new(s3))?);
 ```
 
 On such a store the bytes go between the client and the bucket, as payday's
-do: an upload asked about first is answered with a `PUT` the bucket signed,
-whose signature covers the file's SHA-256, its length,
-`content-type: application/octet-stream` and `if-none-match: *`, and a `GET` is
-answered `307` to a URL the bucket signed (or with the URL, for
-`Accept: application/json`). A store that signs no upload (`S3DirectAdd::Never`,
-a service that does not check the checksum, a file over 5 GiB) sends the client
-to the server's own upload path, and a `HEAD` or a download the store fails to
-sign is answered with the bytes. flob's S3 client is rustls on ring; the
+do. An upload asked about first is answered with a `PUT` the bucket signed, good
+for `upload_ttl_ms`, whose signature covers the file's SHA-256, its length and
+`content-type: application/octet-stream`. The bytes land under
+`up/<namespace>/`, a place of the tenant's own, until a row of that tenant
+claims them; no other tenant's row finds them there. A file over 5 GiB, more than
+one `PUT` takes, is refused at the ask. A `GET` is answered `307` to a URL the
+bucket signed (or with the URL, for `Accept: application/json`), and a `HEAD` or a
+download the store fails to sign with the bytes. An app that has decided a file
+of one tenant may be another's copies it with `Store::copy`.
+
+What the bucket must allow, all under the store's prefix:
+
+- The server's own credential: read, write and delete on `blob/`, `refs/`,
+  `trash/` and `up/`, write and delete on `probe/`, and listing the bucket. An
+  upload is signed with this credential, so a client's `PUT` needs its right to
+  write `up/`; erasing a file deletes the tenant's upload of it, so it needs the
+  right to delete there. `probe/checksum` is written to see that the bucket
+  refuses bytes that are not their checksum's, before any upload is signed.
+- A page on another origin (CORS): `PUT` with the request headers `content-type`
+  and `x-amz-checksum-sha256` on `up/`, and `GET` on `blob/` and `trash/`. No
+  credential is sent, and no response header has to be exposed.
+- A lifecycle rule, if there is one, may expire `up/`, after longer than flob's
+  reclaim grace. A rule on `blob/` is a rule on files rows hold.
+
+A bucket that will not sign an upload -- a credential without the right to
+`probe/`, a service that does not check the checksum, `S3DirectAdd::Never` --
+stops the server as it starts, with what the bucket said, and an ask while serving
+is `FailedPrecondition`, `NO_DIRECT_UPLOAD`. One that gave no answer does not stop
+the start, and an ask is `Unavailable` until it does. The start does not prove
+the right to write `up/`: upload one file after changing a policy.
+`"upload_through_server": true` takes the uploads through the server instead,
+wherever the bucket signs none; each is then written whole to the server's
+temporary directory first. A client that sends its bytes to the server's own path
+without asking is taken there on every store. An app made before this adds
+`if let Some(files) = &assets { files.check().await?; }` after `check_assets` in
+its `src/main.rs`. flob's S3 client is rustls on ring; the
 server's TLS names aws-lc-rs, and both run in one process. An app made before
 this adds `"assets-s3"` to the features of its native `paydirt` dependency to
 name the S3 store.
@@ -295,7 +390,23 @@ The native server serves the files over HTTP at `path` (payday's
 tenant is named by its identifier, by `@alias`, or by `_` (or nothing) for the
 caller's own. Each request is a call of `/payday.AssetService/Upload` or
 `/payday.AssetService/Download` through the whole gate: the credential, the rate
-limit, the role policy, the tenant policy and the app's interceptors. A refusal is
+limit, the role policy, the tenant policy and the app's interceptors. A caller
+reaches the files of its own tenant and no other: a tenant it names besides is
+`NotFound`, a download as a file that is not there and an upload as a tenant that
+is not. An app whose callers reach another's says so in `serve` of its
+`src/lib.rs`, after `.with_aliases(...)` (payday's `asset.WithTenantRule`):
+
+```rust
+use paydirt::asset::{by_method, in_scope, own_tenant};
+handler.with_tenant_rule(by_method(own_tenant(), in_scope()))
+```
+
+`own_tenant` is what is asked when nothing is said. `in_scope` admits each tenant
+whose rows the caller may read: the tenant policy's answer for the file's method,
+narrowed as a call is. `any_tenant` admits every one, for files that are nobody's
+secret; `tenants_by` asks a function of the app's, and `by_method` one rule of an
+upload and another of a download. `--files-for`, on the command line, uploads for
+another tenant and needs a rule that admits it. A refusal is
 answered as Connect's JSON error. The transfer is outside `deadline_ms` and
 `max_message_bytes`; `max_upload_size` holds an upload. The web listener lets a
 page read `ETag`, `Content-Range` and `Accept-Ranges`, as payday's `web.Cors` does.
@@ -311,6 +422,9 @@ served at `/files/`, as payday serves them; every 0.1 release of the client asks
 `/assets/` when told nothing, so a page on one says `path: "/files/"`. An app whose
 rows were written before keeps `"path": "/assets/"` in `assets`: a row's `ref.url`
 has the path it was written at.
+
+An app whose pages or commands name another tenant's files, which any admitted
+caller could before, now needs such a rule; run `paydirt gen` with the upgrade.
 
 An app made before this with no such field needs nothing: what is generated names
 no file unless the schema has one. Once it adds one, it needs the `assets` field
@@ -349,6 +463,21 @@ was: `Bearer` tokens and first rows from `env`, and one door. For the rest, take
 `Dev`, `believed`, `ask` and the end of `authorize_cost` from the current
 `src/transport.rs`, and the current `src/worker.rs`; then remove `sandbox/`,
 keeping your own changes, and run `paydirt sandbox init`.
+
+The next `paydirt gen` of an app made before `closed` and `global` were read
+closes these writes to its callers:
+
+- Every generated write of an entity that says `global: {}` is refused
+  `PermissionDenied`, whatever the policy. `paydirt entity add --global` writes
+  such an entity. Where callers do write one, say `global: {writes: {}}` in its
+  `(payday.entity)`. The app's own layers write either.
+- A verb that `closed` names is refused `Unimplemented` with the reason
+  `METHOD_CLOSED`, and its command is gone from the command line.
+
+What such an app streams and who reads its trail do not change. A new app names
+its entities in `resources.json`, and has `"holders": true` in `trail.json`, which
+lets any holder read the trail of its own tenant. An older app that wants that
+takes the line with `OPTIONS.holders` from the current `src/transport.rs`.
 
 ### TypeScript clients and application metadata
 

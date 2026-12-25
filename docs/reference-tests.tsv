@@ -12,7 +12,7 @@ account_test.go	173	TestAnAccountIsServedAsTheMembershipItNames	verified	connect
 account_test.go	219	TestATenantTheAccountIsNotInIsRefusedAndNotRepointed	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L49	-	
 account_test.go	245	TestACallThatNamesNoTenantIsTheAccountsOnlyOne	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L46	-	
 account_test.go	259	TestAnAccountsOwnMethodIsServedAsTheAccount	verified	connect/sqlite+postgres;drpc/opfs	web/generated-account.js#L38	-	
-account_test.go	385	TestAnAccountFrameReadsNoTenantsRowsThroughAnyMethod	tracked	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	202	the fixture holds an account to every method; since b5302d0 the Add its schema closes is Unimplemented, before who is calling is asked
+account_test.go	385	TestAnAccountFrameReadsNoTenantsRowsThroughAnyMethod	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	the fixture holds an account to every method; the Add its schema closes is Unimplemented to an account too, once it is one of its memberships (tests/fleet/closed.rs), and Paydirt has no gate without the credential in front of it
 account_test.go	459	TestAnAccountReadsNothingItDidNotDeclare	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
 account_test.go	559	TestTheAccessRecordNamesTheAccount	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
 account_test.go	587	TestWhichAccountAMembershipIsOfIsTheDeployments	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L360	-	
@@ -35,42 +35,42 @@ aftercmd_test.go	88	TestAnAppIsToldAfterAUnaryCall	not-applicable			-	pins pdcmd
 aftercmd_test.go	123	TestNothingIsToldOfACallThatWasNotMade	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	183	TestAfterIsRefusedWhereThereIsNoOneCall	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	208	TestAfterReadsAPathAsTheCommandLineDoes	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
-asset_image_test.go	56	TestAnEditableImageIsClaimedFileByFileAndReadBackAsWritten	tracked			203	
-asset_image_test.go	121	TestAFileNobodyUploadedInAnEditableImageIsRefusedAtItsPlace	tracked			203	
-asset_image_test.go	148	TestAnEditableImageIsReplacedWhole	tracked			203	
-asset_image_test.go	232	TestEraseNowCountsEachPlaceOfAnEditableImage	tracked			203	
-asset_nested_test.go	73	TestAFileInsideAColumnGoesUpIsWrittenOnARowAndComesDown	tracked			203	
-asset_nested_test.go	137	TestAFileNobodyUploadedInsideAColumnIsRefusedAtItsPlace	tracked			203	
-asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	tracked			203	
-asset_nested_test.go	258	TestAPatchClaimsTheWholeColumnItWrites	tracked			203	
-asset_nested_test.go	358	TestAnApplyWritesTheColumnItClaimed	tracked			203	
-asset_nested_test.go	424	TestAWriteInsideAColumnThatHoldsFilesIsRefused	tracked			203	
-asset_nested_test.go	483	TestAnAddManyRefusalSaysWhichItemAndWhereInTheColumn	tracked			203	
-asset_nested_test.go	519	TestAWriteBehindTheGateIsNotClaimedInsideAColumn	tracked			203	
-asset_nested_test.go	538	TestEraseNowCountsEveryFileInsideAColumn	tracked			203	
+asset_image_test.go	56	TestAnEditableImageIsClaimedFileByFileAndReadBackAsWritten	verified	connect/sqlite	tests/fleet/nested.rs#L529	-	
+asset_image_test.go	121	TestAFileNobodyUploadedInAnEditableImageIsRefusedAtItsPlace	verified	connect/sqlite	tests/fleet/nested.rs#L561	-	
+asset_image_test.go	148	TestAnEditableImageIsReplacedWhole	verified	connect/sqlite	tests/fleet/nested.rs#L577	-	
+asset_image_test.go	232	TestEraseNowCountsEachPlaceOfAnEditableImage	verified	connect/sqlite	tests/fleet/nested.rs#L627	-	
+asset_nested_test.go	73	TestAFileInsideAColumnGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/nested.rs#L210	-	
+asset_nested_test.go	137	TestAFileNobodyUploadedInsideAColumnIsRefusedAtItsPlace	verified	connect/sqlite	tests/fleet/nested.rs#L252	-	
+asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	verified	connect/sqlite	tests/fleet/nested.rs#L275	-	
+asset_nested_test.go	258	TestAPatchClaimsTheWholeColumnItWrites	verified	connect/sqlite	tests/fleet/nested.rs#L300	-	
+asset_nested_test.go	358	TestAnApplyWritesTheColumnItClaimed	verified	connect/sqlite	tests/fleet/nested.rs#L374	-	
+asset_nested_test.go	424	TestAWriteInsideAColumnThatHoldsFilesIsRefused	verified	connect/sqlite	tests/fleet/nested.rs#L414	-	
+asset_nested_test.go	483	TestAnAddManyRefusalSaysWhichItemAndWhereInTheColumn	verified	connect/sqlite	tests/fleet/nested.rs#L447	-	
+asset_nested_test.go	519	TestAWriteBehindTheGateIsNotClaimedInsideAColumn	verified	connect/sqlite	tests/fleet/nested.rs#L474	-	
+asset_nested_test.go	538	TestEraseNowCountsEveryFileInsideAColumn	verified	connect/sqlite	tests/fleet/nested.rs#L485	-	
 asset_test.go	91	TestAFileGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L267	-	
-asset_test.go	146	TestAFileOfAnotherTenantIsNotClaimedByItsDigest	tracked			204	
-asset_test.go	218	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	tracked	connect/sqlite	tests/fleet/assets.rs#L357	204	a file uploaded for another tenant is refused on the row since b5302d0; the fixture holds that it is taken
+asset_test.go	146	TestAFileOfAnotherTenantIsNotClaimedByItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L326	-	
+asset_test.go	218	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	verified	connect/sqlite	tests/fleet/assets.rs#L357	-	
 asset_test.go	266	TestAFileWrittenInTheCallIsKeptAsARef	verified	connect/sqlite	tests/fleet/assets.rs#L400	-	
 asset_test.go	312	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	verified	connect/sqlite	tests/fleet/assets.rs#L472	-	
 asset_test.go	384	TestAnApplyWritesTheFileItClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L546	-	
 asset_test.go	445	TestAnAddManyRefusalSaysWhichItemAndWhichField	verified	connect/sqlite	tests/fleet/assets.rs#L616	-	
-asset_test.go	477	TestAFileIsTheTenantsOfItsRowHoweverFarAway	tracked	connect/sqlite	tests/fleet/assets.rs#L656	204	a file uploaded for another tenant is refused on the row since b5302d0; the fixture holds that it is taken
+asset_test.go	477	TestAFileIsTheTenantsOfItsRowHoweverFarAway	verified	connect/sqlite	tests/fleet/assets.rs#L656	-	
 asset_test.go	596	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests/fleet/assets.rs#L753	-	
 asset_test.go	623	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
 assetcheck_test.go	66	TestAServerWhoseFilesHaveNoTablesDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L1940	-	this server makes the files' tables as it opens the database, as it makes its own (no `db.migrate`): a database with the app's tables gets them, and tables of a layout it does not know stop it
 assetcheck_test.go	94	TestFilesElsewhereAreAskedNothing	verified	connect/sqlite	tests/fleet/assets.rs#L1963	-	
-assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	tracked			204	
+assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L2089	-	the server makes its tables as it opens the database, so migrating or not is one case here
 assetclient_test.go	57	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	90	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	145	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
 assetclient_test.go	193	TestACommandWithNoClientSendsTheFileInTheCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L319	-	
 assetclient_test.go	230	TestACommandRefusesAFileItCannotReadBeforeAnyCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L356	-	a command takes one request document; the second of two files is the second item of an AddMany
 assetclient_test.go	268	TestAStrictRequestNamesNoFile	verified	connect/sqlite	tests/fleet/operator-types.rs#L386	-	
-assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	tracked	connect/sqlite	tests/fleet/operator-types.rs#L404	204	since b5302d0 the file of another tenant is refused without --files-for, and the flag needs a server that takes it
+assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	verified	connect/sqlite	tests/fleet/operator-types.rs#L404	-	
 assetkeep_test.go	90	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
 assetkeep_test.go	109	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
-assetkeep_test.go	130	TestEraseNowOnABucket	tracked			204	
+assetkeep_test.go	130	TestEraseNowOnABucket	verified	connect/sqlite	tests/fleet/assets.rs#L2156	-	
 assetkeep_test.go	187	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
 assetkeep_test.go	209	TestTheReadOfTheRowsIsEveryRowInPages	verified	connect/sqlite	tests/fleet/assets.rs#L929	-	
 audit_filter_test.go	135	TestTheTrailIsListedByWhatALineSays	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
@@ -81,10 +81,10 @@ audit_filter_test.go	218	TestTheTrailListedByWhatALineSaysIsStillWalled	verified
 audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	verified	connect/sqlite	tests/fleet/range.rs#L331	-	
 audit_range_test.go	29	TestTheTrailIsListedByPeriod	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
 audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	verified	unit	scripts/test-payday-contracts.py#L54	-	
-broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
+broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L259	-	
 broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
-closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	tracked			202	
+closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	verified	connect/sqlite	tests/fleet/closed.rs#L168	-	
 cmd_test.go	20	TestConfigEnvIsReadFromTheStruct	verified	cli/native	web/generated-config.mjs#L20	-	
 cmd_test.go	50	TestConfigEnvSaysWhetherAndNeverWhat	verified	cli/native	web/generated-config.mjs#L22	-	
 columns_test.go	14	TestGeneratedColumnsReachThePrinter	verified	connect/sqlite+postgres	web/generated-operator.mjs#L60	-	
@@ -101,7 +101,7 @@ content_test.go	231	TestATenantIsNobody	verified	store/sqlite+postgres	runtime/t
 content_test.go	261	TestADocumentThatNamesAFieldByNameIsWithheldAllTheSame	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 content_test.go	305	TestAContentLevelIsAWordTheTrailKnows	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 cost_test.go	60	TestAnAddManyCostsItsItems	verified	connect/tls-sqlite	web/generated-serving.mjs#L81	-	
-cost_test.go	100	TestAStreamIsCountedWithTheCalls	tracked			205	
+cost_test.go	100	TestAStreamIsCountedWithTheCalls	verified	connect/sqlite	tests/fleet/streams.rs#L279	-	
 cursor_test.go	325	TestACheckOfTheRowsReadsTheTrailFromWhereItLeftOff	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L448	-	
 cursor_test.go	361	TestAPassReadsTheTrailFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
 cursor_test.go	395	TestAPassReadsTheAccessRecordFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
@@ -138,17 +138,17 @@ entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postg
 entitle_test.go	445	TestTheCopyGoesWithItsTenant	verified	connect/sqlite+postgres	web/generated-billing.mjs#L20	-	
 entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/grant-source	web/generated-grant-follower.mjs#L74	-	
 files_test.go	139	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1055	-	
-files_test.go	188	TestAFileIsForWhoeverKnowsItsDigest	tracked	connect/sqlite	tests/fleet/assets.rs#L1113	204	since b5302d0 a caller reaches other tenants only where the app gives the rule; the fixture holds the server that has none, open to all
-files_test.go	235	TestAFileIsItsOwnTenantsToReach	tracked			204	
-files_test.go	265	TestARowKeepsThePathItWasWrittenAt	tracked			204	
-files_test.go	329	TestAFileIsHeldToTheTenantsTheAppSays	tracked			204	
+files_test.go	188	TestAFileIsForWhoeverKnowsItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L1113	-	
+files_test.go	235	TestAFileIsItsOwnTenantsToReach	verified	connect/sqlite	tests/fleet/assets.rs#L2243	-	
+files_test.go	265	TestARowKeepsThePathItWasWrittenAt	verified	connect/sqlite	tests/fleet/assets.rs#L2041	-	
+files_test.go	329	TestAFileIsHeldToTheTenantsTheAppSays	verified	connect/sqlite	tests/fleet/assets.rs#L2267	-	
 files_test.go	412	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1172	-	
 files_test.go	448	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1211	-	
 files_test.go	472	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1245	-	
-files_test.go	497	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L257	-	
+files_test.go	497	TestAnUploadOutlastsTheCallTimeout	verified	unit	server/tests/assets.rs#L258	-	
 files_test.go	522	TestASessionCookieIsAnsweredOnAFileRequest	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L83	-	
-files_test.go	552	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L200	-	
-files_test.go	584	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L146	-	
+files_test.go	552	TestAPageOnAnotherOriginReadsTheDigest	verified	unit	server/tests/assets.rs#L201	-	
+files_test.go	584	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.sh#L180	-	
 files_test.go	606	TestTheFilesAreKeptInOnePlace	verified	connect/sqlite	tests/fleet/assets.rs#L1990	-	
 files_test.go	619	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	verified	connect/sqlite	tests/fleet/assets.rs#L2008	-	
 files_test.go	661	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
@@ -156,9 +156,9 @@ filter_refused_test.go	19	TestARefusedListOrWatchSaysWhichField	verified	connect
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	
 formerly_earlier_test.go	308	TestAStoreOfARenamedEntityIsMovedWhole	verified	store/sqlite+postgres	runtime/tests/upgrade.rs#L162	-	
-global_test.go	134	TestAGlobalEntitysWritesAreClosedUntilTheSchemaOpensThem	tracked			202	
-global_test.go	251	TestAGlobalEntityThatOpensItsWritesIsWrittenByAnyTenant	tracked			202	
-global_test.go	285	TestNoGlobalEntityOfPaydaysHasAGeneratedWrite	tracked			202	
+global_test.go	134	TestAGlobalEntitysWritesAreClosedUntilTheSchemaOpensThem	verified	connect/sqlite	tests/fleet/closed.rs#L216	-	
+global_test.go	251	TestAGlobalEntityThatOpensItsWritesIsWrittenByAnyTenant	verified	connect/sqlite	tests/fleet/closed.rs#L286	-	
+global_test.go	285	TestNoGlobalEntityOfPaydaysHasAGeneratedWrite	verified	unit	tests/fleet/closed.rs#L306	-	
 handed_test.go	95	TestTheTrailIsTheRowTheWriteRead	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1915	-	
 header_test.go	25	TestTheTrailCanSayWhatTheThingWasCalled	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L5	-	
 header_test.go	58	TestOneReadWorksOnEveryEntity	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L5	-	
@@ -215,8 +215,8 @@ listorder_test.go	137	TestAnOrderNoSchemaNamedIsRefused	verified	store/sqlite+po
 meter_test.go	136	TestEveryDeclaredMeterCountsWhatItSays	verified	connect/sqlite+postgres	web/generated-billing.mjs#L13	-	
 meter_test.go	261	TestMeterTenantsIsEveryTenant	verified	store/sqlite	runtime/tests/meter.rs#L145	-	
 meter_test.go	306	TestTheAppReadsItsMetersOnASchedule	verified	unit	runtime/tests/meter.rs#L34	-	
-migrate_test.go	24	TestMigrateNeedsTheDatabaseAndNothingElse	tracked			206	
-migrate_test.go	47	TestTwoServersThatStartTogetherBothMigrate	tracked			206	
+migrate_test.go	24	TestMigrateNeedsTheDatabaseAndNothingElse	verified	connect/sqlite	tests/fleet/process.rs#L182	-	the command and all it needs; a server migrates as it opens its store, so none refuses one that is not migrated
+migrate_test.go	47	TestTwoServersThatStartTogetherBothMigrate	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L151	-	
 move_test.go	22	TestMove	verified	connect/sqlite+postgres;drpc/opfs	web/generated-move.js#L21	-	
 move_test.go	104	TestMoveIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 named_test.go	104	TestANameThroughARowTheCallerCannotSeeIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L113	-	
@@ -270,9 +270,9 @@ opensearch_test.go	403	TestOpenSearchAnswersNoRowItsReadWouldNot	verified	connec
 opensearch_test.go	462	TestOpenSearchLiteralModesAreTheSearchWithNoEngine	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L690	-	
 opensearch_test.go	512	TestOpenSearchPutsOffARowItCannotHold	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L739	-	
 outbox_test.go	76	TestABrokerIsNamedAndNotDefaulted	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
-outbox_test.go	103	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqlite	runtime/tests/outbox.rs#L96	-	
-outbox_test.go	127	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L118	-	
-outbox_test.go	169	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L123	-	
+outbox_test.go	103	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqlite	runtime/tests/outbox.rs#L106	-	
+outbox_test.go	127	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L126	-	
+outbox_test.go	169	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L131	-	
 outbox_test.go	193	TestTheQueueIsDrainedOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 outbox_test.go	225	TestNoOutboxMeansNoRows	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	-	the Spin list pins Go wiring
 outbox_test.go	254	TestTheLoopIsFoundAndNotDeclared	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	the Spinner list pins Go wiring; the drain loop running undeclared is held
@@ -389,14 +389,14 @@ reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgr
 reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-	
 reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-	
 reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-	
-recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	tracked			205	
+recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	verified	connect/sqlite	tests/fleet/streams.rs#L493	-	an entity's Watch and the resource stream, neither with anything to say; a session of this server's own is looked at every 100 ms, and an erased holder and a token introspected elsewhere are asked about at recheck_every_ms, in the two cases after it
 recordcause_test.go	141	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	86	TestTheKindIsCheckedOnEveryVerbThatTakesOne	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	112	TestTheKindReachesACommandTheAppWiredItself	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	134	TestUniqueKeysAndNestedReferencesTravelTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
-reflection_test.go	25	TestReflectionIsServedWhenItIsTurnedOn	tracked			206	
+reflection_test.go	25	TestReflectionIsServedWhenItIsTurnedOn	verified	connect/sqlite	tests/fleet/process.rs#L240	-	
 rekor_test.go	29	TestTheHeadOfTheChainIsLoggedToRekor	verified	native/rekor-v1+v2	runtime/tests/rekor.rs#L62	-	
 relation_coverage_test.go	36	TestNoGeneratedPathGetsRoundTheRelations	verified	connect/sqlite	tests/fleet/coverage.rs#L179	-	the walk is paydirt_test::covered; an Apply is walked with a document of one test, since an empty one is refused as invalid first, and a Watch's snapshot asks its key by the List, as a List bounded by keys does
 relation_coverage_test.go	108	TestEveryResourceKindIsAskedAbout	verified	connect/sqlite	tests/fleet/relation.rs#L4946	-	the stream sends what was written, so each entity it carries is written with a fixture of its own
@@ -478,7 +478,7 @@ representing_guide_test.go	65	TestRepresentingGuideDelegationCoversWhatItNames	v
 resource_callers_test.go	155	TestResourceWatchHoldsADelegationToWhatItCovers	verified	connect/sqlite	tests/fleet/delegation.rs#L76	-	ported as the rule is now: every method decided is held to Covers, nil covers nothing (payday PR 461)
 resource_callers_test.go	267	TestResourceWatchServesNobodyWhatThePublicSetNames	verified	connect/sqlite	tests/fleet/nobody.rs#L151	-	
 resource_callers_test.go	318	TestThePublicSetIsOneValueForTheChainAndTheGuard	verified	connect/sqlite	tests/fleet/nobody.rs#L186	-	
-resource_callers_test.go	365	TestATypeRefusedIsLeftOutAndNotTheEndOfTheStream	tracked			205	
+resource_callers_test.go	365	TestATypeRefusedIsLeftOutAndNotTheEndOfTheStream	verified	connect/sqlite	tests/fleet/streams.rs#L335	-	the policy is the tenant one; what is a download is set in trail.json and is not a subcase here; an error with no status is a ConnectError in Rust, so Unavailable stands for it
 resource_test.go	38	TestResourceWatchImages	verified	connect/sqlite+postgres;drpc/opfs	web/generated-resource.js#L41	-	
 resource_test.go	106	TestResourceWatchPreviousOptIn	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 resource_test.go	174	TestResourceCELAndTenantScope	verified	connect/sqlite+postgres	web/generated-resource.js#L48	-	
@@ -591,7 +591,7 @@ seen_test.go	189	TestARowWrittenInTheTransactionIsAskedAboutAgain	verified	store
 select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L206	-	
 serve_test.go	27	TestTheAppIsWhatTheAppWrote	verified	connect/sqlite+postgres	web/generated-cell.mjs#L119	-	
 serve_test.go	61	TestServes	verified	connect/sqlite+postgres	web/generated-cell.mjs#L77	-	
-serve_test.go	97	TestAnAppThatNamesNoAuthenticatorIsNotServed	tracked			206	
+serve_test.go	97	TestAnAppThatNamesNoAuthenticatorIsNotServed	verified	connect/sqlite	tests/fleet/process.rs#L215	-	
 session_test.go	112	TestAPageSignsInAndIsServedAsSomebody	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L72	-	
 session_test.go	138	TestSigningOutStopsTheNextCall	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L82	-	
 session_test.go	165	TestACookieForSomebodyWhoIsNotThereIsRefused	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L127	-	
@@ -628,10 +628,10 @@ statusless_test.go	157	TestAContextsOwnErrorIsItsCode	verified	connect/sqlite	te
 statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	contract part: a caller who leaves mid-call leaves nothing at ERROR; SQLite interrupt wording and the Go call-log line are Go details
 statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	
 statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	verified	store/postgres	runtime/tests/reference_cases/failures.rs#L142	-	a lost connection (backend ended) stands for a refused one; the next call opens the store again
-stop_test.go	260	TestACallBeingAnsweredWhenTheServerStopsIsAnsweredAndRecorded	tracked			206	
-stop_test.go	298	TestAStopEndsAWatch	tracked			206	
-storemark_test.go	31	TestAStoreSaysWhichPaydayMigratedIt	tracked			206	
-storemark_test.go	90	TestAnAppThatMigratesWithFilesMarksItsStore	tracked			206	
+stop_test.go	260	TestACallBeingAnsweredWhenTheServerStopsIsAnsweredAndRecorded	verified	connect/sqlite	tests/fleet/process.rs#L281	-	Connect on both listeners; gRPC over HTTP/2 in server/tests/stop.rs, with no record
+stop_test.go	298	TestAStopEndsAWatch	verified	connect/sqlite	tests/fleet/process.rs#L320	-	Connect on both listeners; gRPC over HTTP/2 in server/tests/stop.rs
+storemark_test.go	31	TestAStoreSaysWhichPaydayMigratedIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L41	-	the row is written when an open changed the schema or found none, not on every migrate
+storemark_test.go	90	TestAnAppThatMigratesWithFilesMarksItsStore	not-applicable			-	pins that payday's versioned migration files, which are ent's, write the row; Paydirt has no migration files, and every way it has to migrate is the one that writes it
 tables_test.go	19	TestEveryTableIsListedOnce	verified	store/sqlite+postgres	runtime/tests/reference_cases/trail.rs#L142	-	
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
@@ -663,7 +663,7 @@ uuid_contract_test.go	23	TestUUIDTypesReachGeneratedRequestsAndCLI	verified	conn
 uuid_contract_test.go	72	TestUUIDFilterMetadataTravelsTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L100	-	
 valid_test.go	35	TestAnIndexWhoseBuildDidNotFinishIsRefused	verified	store/postgres	runtime/tests/upgrade.rs#L203	-	
 valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L313	-	
-valid_test.go	187	TestAnIndexTheSchemaDoesNotDeclareStays	tracked			206	
+valid_test.go	187	TestAnIndexTheSchemaDoesNotDeclareStays	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L122	-	
 verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-	
 verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-	
 verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-	
@@ -676,11 +676,11 @@ via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
 wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
-watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	tracked			205	
-watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	tracked			205	
-watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	tracked			205	
-watch_backlog_test.go	222	TestTheDrainPublishesAtARate	tracked			205	
-watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	tracked			205	
+watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L174	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L190	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L210	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
+watch_backlog_test.go	222	TestTheDrainPublishesAtARate	verified	store/sqlite	runtime/tests/outbox.rs#L172	-	
+watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	verified	store/sqlite	runtime/tests/outbox.rs#L219	-	the wait is a parameter and short here, where payday's test moves the clock; the generated server gives it outbox::LATE
 watch_ref_test.go	27	TestAWatchTakesARefAndNothingBeside	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L191	-	
 watch_ref_test.go	72	TestAWatchOfARefAloneWatches	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L191	-	
 watch_ref_test.go	94	TestAListTakesWhatAWatchRefuses	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L191	-	

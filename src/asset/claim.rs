@@ -6,11 +6,11 @@ use flob::{AddMeta, Digest};
 
 impl Store {
     /// What a row keeps of the asset `a` a request wrote: its file found
-    /// among what `tenant`'s namespace holds, or the store's pool -- uploaded
-    /// under another namespace -- and taken into it, or `embedded` stored
-    /// there, with a `ref` of the store's own writing: the size the store
-    /// says and the URL [Store::url] writes. A request's `url` is not read,
-    /// and its `size`, said, is held to the store's. `None` is `None`.
+    /// among what `tenant`'s namespace holds, or in the tenant's own upload
+    /// straight to a bucket, and nowhere else, or `embedded` stored there, with a `ref` of the store's own writing: the size the
+    /// store says and the URL [Store::url] writes. A request's `url` is not
+    /// read, and its `size`, said, is held to the store's. `None` is `None`.
+    /// `tenant` is the row's, which is not always the caller's.
     ///
     /// A refusal names its field relative to the asset, and a caller puts it
     /// under its own with [super::at].
@@ -72,16 +72,39 @@ impl Store {
     }
 
     /// The size of `d` in the tenant's namespace, held to what the request
-    /// said: there, or taken from the pool into it.
-    pub(crate) async fn find(&self, tenant: &Tenant, d: &Digest, said: i64) -> Result<u64, Error> {
+    /// said, and unclaimable where the namespace does not hold it. Where it
+    /// does not and the store takes uploads made straight to it for one
+    /// namespace ([flob::NamespaceUploader]: a bucket), the tenant's own
+    /// upload of `d` is taken in now, and found.
+    ///
+    /// The namespace and its own upload, and nothing else. What another
+    /// tenant's namespace holds, or the store's pool, is not looked for:
+    /// [flob::PoolLinker] would put a file in this namespace on the strength
+    /// of its digest alone, and a caller who knew a digest of another
+    /// tenant's would have the file. The refusal is that of a digest nobody
+    /// holds, by the same requests to the store. A copy between two tenants
+    /// is [Store::copy], the app's to call.
+    async fn find(&self, tenant: &Tenant, d: &Digest, said: i64) -> Result<u64, Error> {
         let held = self.held_in(tenant);
-        let size = match size_in(&*held, d).await {
-            Ok(size) => size,
-            Err(flob::Error::NotExist) => link_pool(&*held, d, said).await?,
-            Err(e) => return Err(failed(e)),
+        match in_namespace(&*held, d, said).await {
+            Err(e) if e.is_unclaimable() => {}
+            other => return other,
+        }
+        let Some(u) = flob::as_namespace_uploader(&*held) else {
+            return Err(unclaimable());
         };
-        check_size(said, size)?;
-        Ok(size)
+        // Zero is a size not said, and one less than nothing is no upload's.
+        let size = (said != 0).then(|| u64::try_from(said).unwrap_or(u64::MAX));
+        match u.take_upload(d, size, Default::default()).await {
+            Ok(m) => Ok(m.size),
+            // Taken in by another claim of it since the look above.
+            Err(flob::Error::AlreadyExists(_)) => in_namespace(&*held, d, said).await,
+            Err(flob::Error::NotExist) => Err(unclaimable()),
+            // With no size said it is the store's failure: an upload whose
+            // checksum is not the digest's.
+            Err(flob::Error::DigestMismatch) if said != 0 => Err(wrong_size()),
+            Err(e) => Err(failed(e)),
+        }
     }
 
     /// Stores `b` in the tenant's namespace and answers with its digest and
@@ -96,27 +119,20 @@ impl Store {
     }
 }
 
-/// Takes `d` from the pool of `held` into it, and answers with its size: the
-/// refusal of an unclaimable digest where the pool does not hold it or the
-/// store cannot link from its pool, and that of a size not said where the
-/// pool's blob is of another.
-async fn link_pool(held: &dyn flob::Store, d: &Digest, said: i64) -> Result<u64, Error> {
-    let Some(l) = flob::as_pool_linker(held) else {
-        return Err(unclaimable());
+/// The size of `d` in `held`, a tenant's namespace, held to the size said;
+/// unclaimable where the namespace does not hold it.
+pub(super) async fn in_namespace(
+    held: &dyn flob::Store,
+    d: &Digest,
+    said: i64,
+) -> Result<u64, Error> {
+    let size = match size_in(held, d).await {
+        Ok(size) => size,
+        Err(flob::Error::NotExist) => return Err(unclaimable()),
+        Err(e) => return Err(failed(e)),
     };
-    if said < 0 {
-        // No blob is of a size less than nothing; flob takes none to check.
-        return Err(wrong_size());
-    }
-    let size = (said > 0).then_some(said as u64);
-    match l.link_pool(d, size, Default::default()).await {
-        Ok(m) => Ok(m.size),
-        // Linked by another claim of the same file since the look above.
-        Err(flob::Error::AlreadyExists(_)) => size_in(held, d).await.map_err(failed),
-        Err(flob::Error::NotExist) => Err(unclaimable()),
-        Err(flob::Error::DigestMismatch) => Err(wrong_size()),
-        Err(e) => Err(failed(e)),
-    }
+    check_size(said, size)?;
+    Ok(size)
 }
 
 fn check_size(said: i64, size: u64) -> Result<(), Error> {

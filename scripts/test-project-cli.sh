@@ -86,3 +86,7 @@ PROTO
 if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
 grep -Eq 'schema option: app.Visit.purpose' "$work/diag"
 grep -Eq 'wiring: draining requires' "$work/diag"
+# An outbox nobody publishes from is refused with no interval said either, as the server refuses it.
+sed -i 's/, "drain_every_ms": 5//' app.json
+if "$bin" doctor >"$work/diag" 2>&1; then exit 1; fi
+grep -Eq 'wiring: watch.outbox: true with watch.broker: none' "$work/diag"

@@ -98,7 +98,7 @@ cors)
 	origin=${3:?$usage}
 	mkdir -p "$dir/run"
 	# What a page's file client sends straight to the bucket, and reads back.
-	body="<CORSConfiguration><CORSRule><AllowedOrigin>$origin</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>content-type</AllowedHeader><AllowedHeader>if-none-match</AllowedHeader><AllowedHeader>x-amz-checksum-sha256</AllowedHeader><ExposeHeader>ETag</ExposeHeader></CORSRule></CORSConfiguration>"
+	body="<CORSConfiguration><CORSRule><AllowedOrigin>$origin</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>content-type</AllowedHeader><AllowedHeader>x-amz-checksum-sha256</AllowedHeader><ExposeHeader>ETag</ExposeHeader></CORSRule></CORSConfiguration>"
 	md5=$(printf '%s' "$body" | openssl dgst -md5 -binary | base64)
 	sha=$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)
 	code=$(s3 PUT "?cors" -H "content-md5: $md5" -H "x-amz-content-sha256: $sha" \

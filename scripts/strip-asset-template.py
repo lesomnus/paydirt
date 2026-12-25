@@ -20,6 +20,28 @@ TRANSPORT = [
 """,
 ]
 MAIN = [
+    """/// The tables of the files kept in the app's database, for `migrate`. Of
+/// app.json it reads `assets` alone.
+async fn migrate_files(url: &str) -> Result<(), Box<dyn Error>> {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default)]
+        assets: paydirt::asset::Config,
+    }
+    let bytes = match fs::read("app.json") {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let only: Only = serde_json::from_slice(&bytes)?;
+    if only.assets.database {
+        only.assets.store_in(Some(paydirt_store::files_connector(url))).await?;
+    }
+    Ok(())
+}
+""",
+    """        migrate_files(&url).await?;
+""",
     """    /// Where the files rows refer to are kept (payday's `assets:`).
     #[serde(default)]
     assets: paydirt::asset::Config,
@@ -29,6 +51,8 @@ MAIN = [
     // with `assets.database: true` -- its tables made here, as the app's
     // are as it opens the database, and connected to as the app's are.
     let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
+""",
+    """    if let Some(files) = &assets { files.check().await?; }
 """,
     """        .with_assets(assets)
 """,

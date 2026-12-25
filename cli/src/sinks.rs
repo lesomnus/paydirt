@@ -194,6 +194,7 @@ pub fn generate(work: &Path) -> Result<()> {
             writeln!(published, "\"{package}.{short}Service\" => true,")?;
         }
     }
+    let holding = policies.values().any(|p| p.get("holds").is_some());
     for (name, policy) in policies {
         let assets: Vec<&Value> = policy["assets"].as_array().into_iter().flatten().collect();
         claims.extend(
@@ -236,7 +237,8 @@ pub fn generate(work: &Path) -> Result<()> {
             }
         }
         for (rpc, meta) in methods {
-            if meta["client_stream"] == true {
+            // A verb the schema closes has no command.
+            if meta["client_stream"] == true || meta.get("closed").is_some() {
                 continue;
             }
             let (input, output) = types
@@ -277,8 +279,14 @@ pub fn generate(work: &Path) -> Result<()> {
         let fields = assets
             .iter()
             .map(|a| {
+                // The shape of a column that holds files, read once.
+                let holds = policy["holds"].get(a["name"].as_str().unwrap_or_default());
+                let holds = holds.map_or("None".to_owned(), |shape| {
+                    let shape = shape.to_string();
+                    format!("Some(||{{static SHAPE:::std::sync::LazyLock<::paydirt::asset::Shape>=::std::sync::LazyLock::new(||::paydirt::asset::Shape::parse({shape:?}));&SHAPE}})")
+                });
                 format!(
-                    "::paydirt::asset::gate::Field{{name:{:?},json:{:?},number:{},immutable:{}}}",
+                    "::paydirt::asset::gate::Field{{name:{:?},json:{:?},number:{},immutable:{},holds:{holds}}}",
                     a["name"].as_str().unwrap_or_default(),
                     a["json"].as_str().unwrap_or_default(),
                     a["number"].as_u64().unwrap_or_default(),
@@ -366,40 +374,38 @@ pub fn generate(work: &Path) -> Result<()> {
                         && method["policy"].get("account").is_none()
                 }
             };
-            if matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
+            // A write the schema refuses to every caller, by whichever door:
+            // once the caller and the policy were asked, and before anything
+            // of the request is.
+            let refusal = if let Some(why) = method["closed"].as_str() {
+                Some(format!("closed_to_callers({action:?},{why:?})"))
+            } else if method["global"] == true {
+                Some(format!("global_to_callers({action:?})"))
+            } else if matches!(own, Some("OWN_EVENT" | "OWN_FACT"))
                 && matches!(
                     rpc.as_str(),
                     "Add" | "AddMany" | "Patch" | "Apply" | "Erase"
                 )
             {
-                let (_, output) = types.get(&snake).ok_or("missing history response")?;
-                let output = message_path(output, "crate::proto");
-                writeln!(
-                    gate,
-                    "{sig} {{let _=(next,ctx,{arg});async move {{ Err::<connectrpc::Response<{output}>,_>(connectrpc::ConnectError::permission_denied(\"a past is written by the past package\")) }} }}"
-                )?;
-                continue;
-            }
-            if deployment_only {
+                Some("connectrpc::ConnectError::permission_denied(\"a past is written by the past package\")".into())
+            } else {
+                None
+            };
+            // So is what nobody but the deployment does.
+            let unserved = (refusal.is_none() && deployment_only).then(|| {
                 // A tenant is put up with no file: there is no tenant yet for
                 // one to have been uploaded to. Said of the request, before
                 // who may put a tenant up (payday's `emitTenantRefusal`).
-                if own == Some("OWN_TENANT")
+                let files = if own == Some("OWN_TENANT")
                     && !assets.is_empty()
                     && matches!(rpc.as_str(), "Add" | "AddMany")
                 {
-                    writeln!(
-                        gate,
-                        "{sig} {{let _=next;async move {{if let Some(e)=::paydirt::asset::gate::refuse_tenant_files({rpc:?},ASSETS,&serde_json::to_value({arg}.to_owned_message()).unwrap_or_default()){{return Err(e);}} {svc}::{fun}(&{svc}Unimplemented,ctx,{arg}).await}}}}"
-                    )?;
-                    continue;
-                }
-                writeln!(
-                    gate,
-                    "{sig} {{let _=next;{svc}::{fun}(&{svc}Unimplemented,ctx,{arg})}}"
-                )?;
-                continue;
-            }
+                    format!("if let Some(e)=::paydirt::asset::gate::refuse_tenant_files({rpc:?},ASSETS,&serde_json::to_value({arg}.to_owned_message()).unwrap_or_default()){{return Err(attempt.failed(&self.db,e).await);}}")
+                } else {
+                    String::new()
+                };
+                format!("{files} match {svc}::{fun}(&{svc}Unimplemented,ctx,{arg}).await {{Err(e)=>Err(attempt.failed(&self.db,e).await),v=>v}}")
+            });
             let account = method["policy"].get("account").is_some();
             let authorize = if rpc == "AddMany"
                 && method["input"]
@@ -466,10 +472,25 @@ pub fn generate(work: &Path) -> Result<()> {
             } else {
                 format!("let reply=next.{fun}(ctx.clone(),{arg}).await;")
             };
-            writeln!(
-                gate,
-                "{sig} {{async move {{{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}}; {call}let response=match reply{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
-            )?;
+            let admitted = format!(
+                "{capture}let mut ctx=ctx;let attempt=crate::transport::access::Attempt::start(&mut ctx,{input:?},{output:?},{action:?},{download},||{request})?; let ctx=match self.db.{authorize}.await{{Ok(c)=>c, Err(e)=>return Err(attempt.failed(&self.db,e).await)}};"
+            );
+            if let Some(refusal) = refusal {
+                writeln!(
+                    gate,
+                    "{sig} {{let _=next;async move {{{admitted} drop(ctx); Err::<connectrpc::Response<{result_ty}>,_>(attempt.failed(&self.db,{refusal}).await)}}}}"
+                )?;
+            } else if let Some(unserved) = unserved {
+                writeln!(
+                    gate,
+                    "{sig} {{let _=next;async move {{{admitted} {unserved}}}}}"
+                )?;
+            } else {
+                writeln!(
+                    gate,
+                    "{sig} {{async move {{{admitted} {call}let response=match reply{{Ok(v)=>v,Err(e)=>return Err(attempt.failed(&self.db,e).await)}};{finish}}}}}"
+                )?;
+            }
             if method["server_stream"] == false && method["client_stream"] == false {
                 writeln!(
                     audit,
@@ -644,10 +665,11 @@ pub fn generate(work: &Path) -> Result<()> {
     let refusal = if claims.is_empty() {
         "Ok(())".to_owned()
     } else {
-        let what = if claims.len() == 1 {
-            "is a file"
-        } else {
-            "are files"
+        let what = match (claims.len(), holding) {
+            (1, false) => "is a file",
+            (1, true) => "is a file, or holds files,",
+            (_, false) => "are files",
+            (_, true) => "are files, or hold files,",
         };
         format!(
             "if store.is_some() {{ return Ok(()) }} Err({:?}.into())",
@@ -727,6 +749,7 @@ pub fn generate(work: &Path) -> Result<()> {
         }}
         "#
     )?;
+    out.push_str(REFUSALS);
     out.push_str(ASSET_DOOR);
     let command_file = format!(
         "async fn dispatch(client:&HttpClient,config:&ClientConfig,entity:&str,rpc:&str,request:Value,mut emit:impl FnMut(Value)->Result<()>)->Result<()>{{use connectrpc::client::{{call_unary,call_server_stream}};match (entity,rpc) {{{commands} _=>return Err(\"unsupported command\".into())}}Ok(())}}"
@@ -739,6 +762,23 @@ pub fn generate(work: &Path) -> Result<()> {
     fs::write(root.join("sinks.rs"), prettyplease::unparse(&syntax))?;
     Ok(())
 }
+
+/// What the gate answers a write the schema does not serve to callers.
+const REFUSALS: &str = r#"
+/// A generated write `closed` names (payday's `grpcx.ErrClosed`): what writes
+/// the row is an operation of the app's own, beneath the gate, and `why` says it.
+#[allow(dead_code)]
+fn closed_to_callers(action: &str, why: &str) -> ::connectrpc::ConnectError {
+    let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+    ::paydirt::refusal::refuse(::paydirt::refusal::Reason::MethodClosed, format!("{action} is not served; it is how the servers write, not how a caller asks{why}"))
+}
+/// A generated write of an entity in no tenant, which nothing narrows, that
+/// `global: {writes: {}}` does not open (payday's `gate.ErrGlobal`).
+#[allow(dead_code)]
+fn global_to_callers(action: &str) -> ::connectrpc::ConnectError {
+    ::connectrpc::ConnectError::permission_denied(format!("{action}: this entity is global, its rows in no tenant, and its writes are not open to callers"))
+}
+"#;
 
 /// The gate the file route is served through, which every app has: it names
 /// nothing an app made before files lacks, and it is called only from an
@@ -769,8 +809,21 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 let mut c = match self.interceptors.enter(method, ctx) { Ok(c) => c, Err(e) => return Err(attempt.failed(&self.db, e).await) };
                 let bytes = { use ::buffa::Message; message.encode_to_bytes() };
                 if let Err(e) = c.receive(&bytes) { return Err(attempt.failed(&self.db, e).await) }
-                let tenant = c.ctx.extensions().get::<::paydirt_store::Frame>().and_then(|f| <[u8; 16]>::try_from(f.tenant.as_slice()).ok());
-                let answer = next(::paydirt::asset::handler::Admitted { tenant }, call.request).await;
+                // The frame as the gate left it: its tenants are the policy's answer for
+                // this method, met with the represented caller's and the grant's, and
+                // the caller's own where none of them was asked.
+                let admitted = {
+                    let frame = c.ctx.extensions().get::<::paydirt_store::Frame>();
+                    let id = |v: &Vec<u8>| <[u8; 16]>::try_from(v.as_slice()).ok();
+                    let tenant = frame.and_then(|f| id(&f.tenant));
+                    let scope = match (tenant, frame.and_then(|f| f.tenants.as_ref())) {
+                        (None, _) => ::std::vec::Vec::new(),
+                        (Some(own), None) => ::std::vec![own],
+                        (Some(_), Some(seen)) => seen.iter().filter_map(id).collect(),
+                    };
+                    ::paydirt::asset::handler::Admitted { tenant, scope, nobody: frame.is_none_or(|f| f.is_nobody()) }
+                };
+                let answer = next(admitted, call.request).await;
                 let reply = answer.clone().map(|a| Response::new(::serde_json::from_value::<crate::proto::payday::Asset>(a.to_json()).unwrap_or_default()));
                 match c.unary::<crate::proto::payday::Asset, _>(reply) {
                     Ok(res) => {

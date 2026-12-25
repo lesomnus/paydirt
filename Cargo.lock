@@ -1105,7 +1105,7 @@ dependencies = [
 [[package]]
 name = "flob"
 version = "0.1.0"
-source = "git+https://github.com/lesomnus/flob.rs?rev=971f2e2afc5829a999ec743f00cc14bd9e554546#971f2e2afc5829a999ec743f00cc14bd9e554546"
+source = "git+https://github.com/lesomnus/flob.rs?rev=f7f718936e980961a6ab7b930289cf6135f7ac36#f7f718936e980961a6ab7b930289cf6135f7ac36"
 dependencies = [
  "blocking",
  "bytes",
@@ -2289,7 +2289,6 @@ dependencies = [
  "bytes",
  "connectrpc",
  "flob",
- "futures-channel",
  "futures-util",
  "hex",
  "http",
@@ -2376,6 +2375,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "buffa 0.8.1",
+ "buffa-descriptor",
  "buffa-types",
  "chrono",
  "connectrpc",
@@ -2395,6 +2395,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "tower",

@@ -9,6 +9,7 @@ use __APP_CRATE__::{
 };
 
 use paydirt::watch::{Broker, Memory, nats::Nats, postgres::Postgres};
+use paydirt_store::outbox;
 use serde::Deserialize;
 use std::{error::Error, fs, sync::Arc, time::Duration};
 
@@ -30,6 +31,9 @@ impl Watch {
             && (!self.outbox || self.drain_every_ms == Some(0) || self.broker == "none")
         {
             return Err("draining requires outbox, a broker and a positive interval".into());
+        }
+        if self.outbox && self.broker == "none" {
+            return Err("watch.outbox: true with watch.broker: none queues every change for a broker there is not. Name a broker, or take outbox out".into());
         }
         Ok(match self.broker.as_str() {
             "memory" => Some(Arc::new(Memory::default())),
@@ -73,9 +77,11 @@ struct Search {
     #[serde(default)]
     options: paydirt::search::Options,
 }
+/// The app's schema, every file it imports with it.
+const DESCRIPTORS: &[u8] = include_bytes!("../generated/storage/descriptors.binpb");
 /// The full name of the message each RPC path takes, from the app's descriptors.
 fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Error>> {
-    let pool = buffa_reflect::DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    let pool = buffa_reflect::DescriptorPool::decode(DESCRIPTORS)?;
     Ok(pool
         .services()
         .flat_map(|s| {
@@ -84,6 +90,25 @@ fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Err
                 .collect::<Vec<_>>()
         })
         .collect())
+}
+/// The tables of the files kept in the app's database, for `migrate`. Of
+/// app.json it reads `assets` alone.
+async fn migrate_files(url: &str) -> Result<(), Box<dyn Error>> {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default)]
+        assets: paydirt::asset::Config,
+    }
+    let bytes = match fs::read("app.json") {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let only: Only = serde_json::from_slice(&bytes)?;
+    if only.assets.database {
+        only.assets.store_in(Some(paydirt_store::files_connector(url))).await?;
+    }
+    Ok(())
 }
 /// Whether app.json names a search engine, for the commands that write
 /// without serving: every write of a searched row then puts a line on the
@@ -113,6 +138,7 @@ struct Config {
     #[serde(default)]
     serving: paydirt_server::Serving,
     rate: Option<paydirt_server::Rate>,
+    recheck_every_ms: Option<u64>,
     meter: Option<Meter>,
     notification_expiry_ms: Option<u64>,
     past_expiry: Option<PastExpiry>,
@@ -180,6 +206,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
             [_, cmd, flag] if cmd == "env" && matches!(flag.as_str(), "-h" | "--help") => { println!("config env [--set]"); Ok(()) },
             _ => Err("usage: config env [--set]".into()),
         };
+    }
+    // Brings the database into shape and serves nothing, for a deployment that
+    // migrates in a step of its own. The server does the same as it opens the
+    // store, so nothing has to run this. It needs the database, and of the
+    // configuration nothing but where the files are kept.
+    if args.first().map(String::as_str) == Some("migrate") {
+        if args.len() > 1 {
+            return Err("expected migrate, with nothing after it".into());
+        }
+        paydirt_store::Store::open(&url, MODEL, POLICIES)?;
+        migrate_files(&url).await?;
+        return Ok(());
     }
     if let [command, tenant, config]=args.as_slice() && command=="past-expire" {
         #[derive(Deserialize)]
@@ -298,7 +336,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(std::env::VarError::NotPresent) => config.listen,
         Err(e) => return Err(e.into()),
     };
-    let principals = std::env::var(paydirt::environment::PAYDIRT_PRINCIPALS).unwrap_or_else(|_| "{}".into());
+    // Who may call is said, or nothing is served: an app that was told nothing
+    // would answer every call as if its caller were wrong.
+    let principals = match std::env::var(paydirt::environment::PAYDIRT_PRINCIPALS) {
+        Ok(principals) => principals,
+        Err(std::env::VarError::NotPresent)
+            if config.authentication.as_ref().is_some_and(|a| {
+                a.oidc.is_some() || a.introspection.is_some() || a.sessions || !a.bindings.is_empty()
+            }) => "{}".into(),
+        Err(std::env::VarError::NotPresent) => return Err(
+            "nothing says how a credential is read, so nothing is served: set PAYDIRT_PRINCIPALS to the JSON map of bearer tokens to who they are ('{}' serves what is public and nobody else), or name oidc, introspection, sessions or bindings under authentication in app.json".into(),
+        ),
+        Err(e) => return Err(e.into()),
+    };
     let broker = config.watch.connect(&url).await?;
     // The engine the deployment names, and none for none: whether a write is
     // queued for it, whether the loop that keeps its index runs, and what a
@@ -313,6 +363,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // are as it opens the database, and connected to as the app's are.
     let assets = config.assets.store_in(Some(paydirt_store::files_connector(&url))).await?;
     __APP_CRATE__::storage::check_assets(assets.as_deref())?;
+    if let Some(files) = &assets { files.check().await?; }
     let store = open(&url, search)?.with_outbox(config.watch.outbox);
     let mut db = Database::from_store(store, &principals)?
         .with_broker(broker.clone())
@@ -320,6 +371,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .allow_general_writes(config.allow_general_writes);
     if let Some(rate) = config.rate {
         db = db.with_rate(paydirt_server::Limiter::new(rate).map_err(|e| e as Box<dyn Error>)?);
+    }
+    if let Some(every) = config.recheck_every_ms {
+        db = db.with_recheck(Duration::from_millis(every)).map_err(|e| format!("recheck_every_ms: {e}"))?;
     }
     if let Some(auth) = config.authentication {
         db = db.with_authentication(auth)?;
@@ -419,6 +473,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })?;
     }
     if let (Some(ms), Some(broker)) = (config.watch.drain_every_ms.or(config.watch.outbox.then_some(1_000)), broker) {
+        let every = Duration::from_millis(ms);
+        // Every process looks at the queue, whichever drains it: that none
+        // does is seen nowhere else.
+        let queue = url.clone();
+        workers.add("paydirt.outbox.late", Placement::Everywhere, move |stop| {
+            let url = queue.clone();
+            async move {
+                let mut store =
+                    paydirt_store::Store::open(&url, MODEL, POLICIES).map_err(|e| e.to_string())?;
+                outbox::warn_late(&mut store, every, outbox::LATE, stop.cancelled()).await;
+                Ok(())
+            }
+        })?;
         let url = url.clone();
         workers.add("paydirt.outbox", Placement::Singleton, move |stop| {
             let url = url.clone();
@@ -426,14 +493,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             async move {
                 let mut store =
                     paydirt_store::Store::open(&url, MODEL, POLICIES).map_err(|e| e.to_string())?;
-                let mut tick = tokio::time::interval(Duration::from_millis(ms));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tokio::select! {_=stop.cancelled()=>return Ok(()),_=tick.tick()=>{}}
-                    if let Err(err) = store.drain(&*broker, paydirt_store::outbox::DRAIN_SIZE).await {
-                        eprintln!("outbox drain failed: {err}");
-                    }
-                }
+                outbox::spin(&mut store, &*broker, every, stop.cancelled()).await;
+                Ok(())
             }
         })?;
     }
@@ -484,6 +545,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     // The message each RPC takes, which a body that is not one is told it is not.
     config.serving.inputs = rpc_inputs()?;
+    config.serving.descriptors = Some(DESCRIPTORS);
+    // What probes this process, at `/healthz` and `/readyz`: it is ready while
+    // the database answers, until it is told to stop.
+    let ping = paydirt_store::Ping::new(&url)?;
+    let ready = Arc::new(paydirt_server::ready::Ready::default().check(move || {
+        let said = ping.ask();
+        async move { said.await.map_err(|e| e.to_string()) }
+    }));
+    config.serving.ready = Some(ready.clone());
+    let drain = Duration::from_millis(config.serving.drain_ms);
     let (routes, files) = serve(db.clone(), config.service_name.clone());
     // The app's own routes, which serve a request as a call of an RPC through
     // the same router the calls are served with (`paydirt_server::webcall`).
@@ -497,7 +568,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, http)
         .await
         .map_err(|e| e as Box<dyn Error>)?;
-    let stop = async {
+    let told = async {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
@@ -508,10 +579,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         let _ = tokio::signal::ctrl_c().await;
     };
+    // With a drain, everything goes on as it was until it is over, the workers
+    // with it; one of them that fails, or a listener, ends it.
     workers
-        .run(lease, stop, move |stop| async move {
+        .run(lease, ready.stop(told, drain), move |stop| async move {
             let served=listener.serve(stop).await.map_err(|e| e.to_string());
-            db.flush_access().await.map_err(|e|e.to_string())?;
+            // What was read while the server stopped, written when nothing is
+            // answered any longer. A database that does not answer costs those
+            // rows, and not the exit.
+            tokio::time::timeout(Duration::from_secs(2), db.flush_access())
+                .await
+                .map_err(|_| "access: the record waiting to be written was lost as the server stopped: the database did not answer".to_owned())?
+                .map_err(|e|e.to_string())?;
             served
         })
         .await

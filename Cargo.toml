@@ -27,7 +27,6 @@ asset-client = ["dep:reqwest", "reqwest/stream", "dep:tokio", "tokio/fs", "tokio
 
 [dependencies]
 futures-util = { version = "0.3", features = ["io"] }
-futures-channel = "0.3"
 async-stream = "0.3"
 serde_json = "1"
 sha2 = "0.10"
@@ -42,7 +41,7 @@ serde_path_to_error = "0.1"
 # The files rows refer to (`asset`): payday's flob, in memory and in a
 # directory, and on S3 with `assets-s3`; the Connect error a refusal is
 # answered with.
-flob = { git = "https://github.com/lesomnus/flob.rs", rev = "971f2e2afc5829a999ec743f00cc14bd9e554546", default-features = false, features = ["mem", "fs"] }
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "f7f718936e980961a6ab7b930289cf6135f7ac36", default-features = false, features = ["mem", "fs"] }
 connectrpc = { version = "=0.8.2", default-features = false }
 # The file handler's core, of no server (`asset::handler`).
 http = "1"
@@ -61,7 +60,7 @@ reqwest = { version = "0.13", optional = true, default-features = false, feature
 send_wrapper = { version = "0.6", features = ["futures"] }
 # A kept sandbox's files, in the origin's private file system
 # (`asset::sandbox`), and the worker's timer it waits on a held one with.
-flob = { git = "https://github.com/lesomnus/flob.rs", rev = "971f2e2afc5829a999ec743f00cc14bd9e554546", default-features = false, features = ["mem", "opfs"] }
+flob = { git = "https://github.com/lesomnus/flob.rs", rev = "f7f718936e980961a6ab7b930289cf6135f7ac36", default-features = false, features = ["mem", "opfs"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

@@ -26,13 +26,17 @@ reqwest={version="0.13",default-features=false,features=["rustls","json"]}
 chrono={version="0.4",features=["serde"]}
 serde_json="1"
 base64="0.22"
+buffa = "=0.8.1"
+buffa-types = { version = "=0.8.1", features = ["json"] }
+# What the app's schema holds, for gRPC's reflection.
+buffa-descriptor = { version = "0.9.2", features = ["reflect"] }
 
 [dev-dependencies]
+tempfile = "3"
 # A refusal as a sandbox's page reads it: the frame of the transport the app
 # template serves its browser build on, at the template's pin.
 drpc-rs = { git = "https://github.com/lesomnus/drpc-rs", rev = "4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12" }
-buffa = "=0.8.1"
-buffa-types = { version = "=0.8.1", features = ["json"] }
+connectrpc = {version="=0.8.2",default-features=false,features=["server","json","client"]}
 # The TLS test links flob's S3 store, which is rustls on ring, beside the
 # server's aws-lc-rs, as a generated app does.
 paydirt = {path="..",features=["watch-postgres","assets-s3"]}

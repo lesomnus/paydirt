@@ -7,8 +7,9 @@ use super::bridge::testing::{answer, head, json, message, unjson, value};
 use super::bridge::{self, Bridged, CHUNK, MAX_HEAD, METHOD};
 use super::handler::*;
 use super::handler::{Body, Response};
-use super::handler_tests::{Chain, as_, ask_of, id, namespaces, refusal, serve};
-use super::tests::{digest_of, new_store, new_tenant};
+use super::handler_tests::{Chain, as_, ask_of, id, namespaces, refusal, seeing, serve};
+use super::tenants_tests::using;
+use super::tests::{digest_of, new_store, new_tenant, upload};
 use super::*;
 use bytes::Bytes;
 use connectrpc::dispatcher::{RequestStream, StreamingResult, UnaryResult};
@@ -647,4 +648,47 @@ fn test_the_bridge_reads_and_writes_bytes_values() {
     );
     assert!(unjson(CodecFormat::Proto, b"\x0a\x05ab").is_err());
     assert!(unjson(CodecFormat::Json, b"12").is_err());
+}
+
+/// TestTheBridgeHoldsTheRule: the same handler over the sandbox's bridge,
+/// refusing as it refuses over HTTP.
+#[tokio::test]
+async fn test_the_bridge_holds_the_rule() {
+    let (s, take) = using(MemStores::new());
+    let (a, b) = (new_tenant(), new_tenant());
+    let d = upload(&s, &b, b"B's").await;
+    let nobody = digest_of(b"nobody's");
+    let h = serve(s, seeing(a, &[b]));
+    let get = |path: String| {
+        let h = &h;
+        async move {
+            let got = fetch(h, head("GET", &path, &[], None), &[], 0).await;
+            assert!(got.err.is_none(), "{:?}", got.err);
+            (got.status, got.body)
+        }
+    };
+    let not_held = get(format!("/files/{}/{nobody}", id(&a))).await;
+    assert_eq!(not_held.0, 404);
+    take();
+    for digest in [&d, &nobody] {
+        assert_eq!(get(format!("/files/{}/{digest}", id(&b))).await, not_held);
+    }
+
+    let theirs = format!("/files/{}", id(&b));
+    let up = fetch(&h, head("POST", &theirs, &[OCTETS], Some(6)), b"into B", 4).await;
+    assert_eq!(up.status, 404, "{}", String::from_utf8_lossy(&up.body));
+    let json = ("Content-Type", "application/json");
+    let ask = ask_of(&d, 3);
+    let asked = fetch(&h, head("POST", &theirs, &[json], None), ask.as_bytes(), 64).await;
+    assert_eq!((asked.status, asked.body), (404, up.body));
+    assert_eq!(take(), 0, "no store was asked anything for a refused call");
+
+    let mine = fetch(
+        &h,
+        head("POST", "/files/_", &[OCTETS], Some(6)),
+        b"into A",
+        4,
+    )
+    .await;
+    assert_eq!(mine.status, 201, "{}", String::from_utf8_lossy(&mine.body));
 }

@@ -158,9 +158,23 @@ with sqlite3.connect(sys.argv[1]) as db:
     sql('UPDATE "pd_app__NotificationRecord" SET '+date+"='2000-01-01T00:00:00Z'");
     const count=table=>sql('SELECT count(*) FROM "pd_app__'+table+'"')[0][0];
     assert.equal(count("NotificationRecord"),1);assert(count("Outbox")>0);
+    // The robot's own line of the queue, as SQL says it.
+    const columns=sql('PRAGMA table_info("pd_app__Outbox")').map(c=>c[1]);
+    const [queued]=sql(`SELECT ${columns.map(c=>`quote("${c}")`).join()} FROM "pd_app__Outbox" WHERE f9='/app.RobotService/Add'`);
     await start();
     for(let i=0;i<120 && (count("NotificationRecord")||count("Outbox"));i++)await delay(50);
-    assert.equal(count("NotificationRecord"),0);assert.equal(count("Outbox"),0);await stop();
+    assert.equal(count("NotificationRecord"),0);assert.equal(count("Outbox"),0);
+    // A queue far longer than a subscriber's backlog, all of it of the row this stream is
+    // about, is drained without cutting the stream off.
+    const robots=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
+    const open=robots.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:60000})[Symbol.asyncIterator]();
+    assert.equal((await open.next()).value.items.length,1);
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO "pd_app__Outbox" SELECT ${queued.map((v,i)=>columns[i]==="f1"?"randomblob(16)":v).join()} FROM n`);
+    const cut=open.next().then(()=>"another change",e=>String(e));
+    for(let i=0;i<400 && count("Outbox");i++)await delay(20);
+    assert.equal(count("Outbox"),0);
+    assert.equal(await Promise.race([cut,delay(300).then(()=>"open")]),"open");
+    await stop();await cut;
     await configure({broker:"none"});await start();
     const service=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
     const stream=service.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:3000});

@@ -101,7 +101,7 @@ fn holds(root: &std::path::Path, b: &[u8]) -> bool {
     false
 }
 
-/// Stores whose namespaces cannot link from the pool, as flob's HTTP stores.
+/// Stores whose namespaces cannot link, as flob's HTTP stores.
 struct Unlinked(MemStores);
 impl Stores for Unlinked {
     fn store(&self, id: &str) -> Arc<dyn flob::Store> {
@@ -628,63 +628,62 @@ async fn test_at() {
     assert!(at("file", failed).cause().is_some());
 }
 
-/// TestClaimTakesFromThePool: a claim finds a file the namespace does not
-/// hold and the store's pool does, and takes it into the namespace.
+/// TestAClaimDoesNotTakeFromThePool, and TestADigestAloneReachesNothing: a
+/// digest only another tenant's namespace holds is, to a claim and to an ask,
+/// a digest nobody holds -- with its size, a wrong one or none -- and nothing
+/// comes to the namespace asked for. What works is the bytes sent for the
+/// row's tenant, by an upload or in the call.
 #[tokio::test]
-async fn test_claim_takes_from_the_pool() {
+async fn test_a_claim_does_not_take_from_the_pool() {
     each_stores(|stores, _| async move {
         let s = new_store(stores, Options::default());
         let (a, b) = (new_tenant(), new_tenant());
 
-        // uploaded for another tenant
         let content = b"A's upload";
         let d = upload(&s, &a, content).await;
-        let err = read(&s, &b, &d).await.unwrap_err();
-        assert_eq!(
-            err.code,
-            ErrorCode::NotFound,
-            "in A's namespace only, until a claim"
-        );
-        let err = s
-            .claim(&b, Some(&reference(&d, content.len() as i64 + 1)))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            violated(&err),
-            (ErrorCode::InvalidArgument, "ref.size".into())
-        );
-        let err = read(&s, &b, &d).await.unwrap_err();
-        assert_eq!(
-            err.code,
-            ErrorCode::NotFound,
-            "a wrong size takes nothing in"
-        );
-        let got = s
-            .claim(&b, Some(&reference(&d, content.len() as i64)))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(got.reference().unwrap().size, content.len() as i64);
-        assert_eq!(got.reference().unwrap().url, s.url(&b, &d));
-        assert_eq!(
-            read(&s, &b, &d).await.expect("now in B's namespace too"),
-            content
-        );
-        s.claim(&b, Some(&reference(&d, 0)))
-            .await
-            .expect("and claimed again from there");
+        let nobody = digest_of(b"nobody's!!");
+        let n = content.len() as i64;
+        let parse = |d: &str| flob::Digest::parse(d).unwrap();
+        for size in [0, n, n + 1] {
+            let err = s.claim(&b, Some(&reference(&d, size))).await.unwrap_err();
+            assert_eq!(
+                violated(&err),
+                (ErrorCode::FailedPrecondition, "ref.digest".into()),
+                "size {size}"
+            );
+            let none = s
+                .claim(&b, Some(&reference(&nobody, size)))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                (err.message, err.violations),
+                (none.message, none.violations)
+            );
 
-        // on a store that cannot link from its pool
-        let unlinked = new_store(Arc::new(Unlinked(MemStores::new())), Options::default());
-        let d = upload(&unlinked, &a, b"A's alone").await;
-        let err = unlinked
-            .claim(&b, Some(&reference(&d, 0)))
-            .await
-            .unwrap_err();
+            let theirs = s.ask(&b, &parse(&d), size).await.unwrap();
+            assert!(matches!(theirs, Ticket::Upload { .. }), "{theirs:?}");
+            assert_eq!(theirs, s.ask(&b, &parse(&nobody), size).await.unwrap());
+        }
+        let err = read(&s, &b, &d).await.unwrap_err();
         assert_eq!(
-            violated(&err),
-            (ErrorCode::FailedPrecondition, "ref.digest".into())
+            err.code,
+            ErrorCode::NotFound,
+            "B's namespace took something"
         );
+        assert_eq!(read(&s, &a, &d).await.expect("A's is as it was"), content);
+        assert!(matches!(
+            s.ask(&a, &parse(&d), n).await.unwrap(),
+            Ticket::Held(_)
+        ));
+
+        // sent for B, it is B's
+        assert_eq!(upload(&s, &b, content).await, d);
+        let got = s.claim(&b, Some(&reference(&d, n))).await.unwrap().unwrap();
+        assert_eq!(got.reference().unwrap().url, s.url(&b, &d));
+        let written = b"A's, and written by B";
+        let d = upload(&s, &a, written).await;
+        s.claim(&b, Some(&embedded(written))).await.unwrap();
+        assert_eq!(read(&s, &b, &d).await.unwrap(), written);
 
         // for a tenant of nobody
         let nobody = [0; 16];
@@ -700,6 +699,55 @@ async fn test_claim_takes_from_the_pool() {
         assert_eq!(err.code, ErrorCode::Internal);
     })
     .await;
+}
+
+/// Stores that keep the namespace `.0` in one pool and every other in another,
+/// as an app that keeps some tenants' files in another bucket does.
+struct Split(String, MemStores, MemStores);
+impl Stores for Split {
+    fn store(&self, id: &str) -> Arc<dyn flob::Store> {
+        if id == self.0 { &self.1 } else { &self.2 }.store(id)
+    }
+}
+
+/// TestCopy: a file one tenant's namespace holds is put in another's by the
+/// app's own call, and claimed there as an upload for it would be; the first
+/// keeps it.
+#[tokio::test]
+async fn test_copy() {
+    async fn copies(s: Store, a: Tenant) {
+        let b = new_tenant();
+        let content = b"A's, for B too";
+        let d = upload(&s, &a, content).await;
+        assert!(s.claim(&b, Some(&reference(&d, 0))).await.is_err());
+
+        let got = s.copy(&a, &b, &d).await.unwrap();
+        assert_eq!(got, reference(&d, content.len() as i64));
+        let kept = s.claim(&b, Some(&got)).await.unwrap().unwrap();
+        assert_eq!(kept.reference().unwrap().url, s.url(&b, &d));
+        for tenant in [a, b] {
+            assert_eq!(read(&s, &tenant, &d).await.unwrap(), content);
+        }
+
+        s.copy(&a, &b, &d).await.expect("held already");
+        s.copy(&a, &a, &d).await.expect("to where it is");
+        for (from, to, digest, code) in [
+            (b, a, &*digest_of(b"not B's"), ErrorCode::NotFound),
+            (a, b, "sha256:no", ErrorCode::NotFound),
+            ([0; 16], b, &d, ErrorCode::Internal),
+            (a, [0; 16], &d, ErrorCode::Internal),
+        ] {
+            let err = s.copy(&from, &to, digest).await.unwrap_err();
+            assert_eq!(err.code, code, "{err}");
+        }
+    }
+    each_stores(|stores, _| copies(new_store(stores, Options::default()), new_tenant())).await;
+    // Stores that link nothing, and stores of two pools: read and added.
+    let plain = Unlinked(MemStores::new());
+    copies(new_store(Arc::new(plain), Options::default()), new_tenant()).await;
+    let a = new_tenant();
+    let split = Split(namespace_of(&a), MemStores::new(), MemStores::new());
+    copies(new_store(Arc::new(split), Options::default()), a).await;
 }
 
 /// TestAStoreThatFailsIsNotQuoted. Go's second half, a store that stopped

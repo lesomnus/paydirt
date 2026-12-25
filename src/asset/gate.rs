@@ -6,12 +6,13 @@
 //! gate never sees a file it did not claim; a write an app makes behind it,
 //! with no request, is not claimed.
 use super::patch::Column;
-use super::{Asset, Error, Store, Tenant, at, claim_patch};
+use super::{Asset, Error, Place, Shape, Store, Tenant, at, claim_patch, claim_patch_in};
 use connectrpc::ConnectError;
 use serde_json::Value;
 use std::future::Future;
 
-/// A field of an entity that holds a file, as the generator found it.
+/// A field of an entity that is a file or holds them, as the generator found
+/// it.
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
     pub name: &'static str,
@@ -19,6 +20,35 @@ pub struct Field {
     pub number: u32,
     /// Written once, by the Add, and claimed there.
     pub immutable: bool,
+    /// What it holds, where it holds files rather than being one.
+    pub holds: Option<fn() -> &'static Shape>,
+}
+
+impl Field {
+    /// The files a request that sets the field to `v` sets.
+    fn places(&self, v: &Value) -> Vec<Place> {
+        match self.holds {
+            Some(shape) => shape().places(v),
+            None => vec![Place {
+                at: self.name.into(),
+                pointer: String::new(),
+            }],
+        }
+    }
+}
+
+/// `v`, which sets a field, with the files at `places` of it claimed.
+async fn claimed(
+    store: &Store,
+    tenant: &Tenant,
+    v: &Value,
+    places: &[Place],
+) -> Result<Value, Error> {
+    let mut out = v.clone();
+    store
+        .claim_at(tenant, &mut out, places, Asset::from_json, Asset::to_json)
+        .await?;
+    Ok(out)
 }
 
 /// What the tenant of a row is read from.
@@ -108,17 +138,18 @@ where
                 if request[format!("{}Null", f.json)] == true {
                     continue;
                 }
+                let places = f.places(v);
+                if places.is_empty() {
+                    continue;
+                }
                 let store = store.ok_or_else(no_store)?;
-                let a = Asset::from_json(v).map_err(|e| at(f.name, e).into_connect())?;
                 if t.is_none() {
                     t = Some(tenant(Row::Ref(request["ref"].clone())).await?);
                 }
-                let c = store
-                    .claim(t.as_ref().unwrap(), Some(&a))
+                let c = claimed(store, t.as_ref().unwrap(), v, &places)
                     .await
-                    .map_err(|e| at(f.name, e).into_connect())?
-                    .expect("a claim of a file is a file");
-                out.get_or_insert_with(|| request.clone())[f.json] = c.to_json();
+                    .map_err(Error::into_connect)?;
+                out.get_or_insert_with(|| request.clone())[f.json] = c;
             }
             Ok(out)
         }
@@ -140,7 +171,7 @@ where
                 };
                 let (slot, lookup) = (&mut t, &mut tenant);
                 let reference = &request["ref"];
-                let claimed = claim_patch(store, current, column, || async move {
+                let tenant_of = || async move {
                     if let Some(t) = *slot {
                         return Ok(t);
                     }
@@ -149,10 +180,12 @@ where
                         .map_err(Error::connect)?;
                     *slot = Some(found);
                     Ok(found)
-                })
-                .await
-                .map_err(Error::into_connect)?;
-                if let Some(next) = claimed {
+                };
+                let claimed = match f.holds {
+                    Some(shape) => claim_patch_in(store, current, column, shape(), tenant_of).await,
+                    None => claim_patch(store, current, column, tenant_of).await,
+                };
+                if let Some(next) = claimed.map_err(Error::into_connect)? {
                     doc = Some(next);
                 }
             }
@@ -186,11 +219,14 @@ where
             continue;
         };
         let place = |e: Error| match index {
-            Some(i) => at("items", at(&format!("[{i}]"), at(f.name, e))),
-            None => at(f.name, e),
+            Some(i) => at("items", at(&format!("[{i}]"), e)),
+            None => e,
         };
+        let places = f.places(v);
+        if places.is_empty() {
+            continue;
+        }
         let store = store.ok_or_else(no_store)?;
-        let a = Asset::from_json(v).map_err(|e| place(e).into_connect())?;
         if t.is_none() {
             t = Some(
                 tenant(Row::Item {
@@ -200,12 +236,10 @@ where
                 .await?,
             );
         }
-        let c = store
-            .claim(t.as_ref().unwrap(), Some(&a))
+        let c = claimed(store, t.as_ref().unwrap(), v, &places)
             .await
-            .map_err(|e| place(e).into_connect())?
-            .expect("a claim of a file is a file");
-        out.get_or_insert_with(|| item.clone())[f.json] = c.to_json();
+            .map_err(|e| place(e).into_connect())?;
+        out.get_or_insert_with(|| item.clone())[f.json] = c;
     }
     Ok(out)
 }
@@ -220,9 +254,12 @@ pub fn refuse_tenant_files(
     request: &Value,
 ) -> Option<ConnectError> {
     let set = |item: &Value| {
-        fields
-            .iter()
-            .find(|f| item.get(f.json).is_some_and(|v| !v.is_null()))
+        fields.iter().find(|f| {
+            item.get(f.json).is_some_and(|v| match f.holds {
+                Some(shape) => shape().is_set(v),
+                None => !v.is_null(),
+            })
+        })
     };
     let why = "a tenant is put up with no file: there is no tenant yet for it to have been uploaded to. Attach it with a Patch once the tenant is there";
     if method == "AddMany" {

@@ -28,6 +28,7 @@ impl Door for Admits {
         Box::pin(async move {
             let admitted = Admitted {
                 tenant: Some(TENANT),
+                ..Default::default()
             };
             (next(admitted, call.request).await, Said::default())
         })

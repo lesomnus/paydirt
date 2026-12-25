@@ -964,11 +964,46 @@ mod sink_app_audit {
             >,
         > + Send {
             let _ = next;
-            crate::services::r#app::AuditService::add(
-                &crate::services::r#app::AuditServiceUnimplemented,
-                ctx,
-                request,
-            )
+            async move {
+                let ctx = Database::presence_request(
+                    ctx,
+                    || request.to_owned_message(),
+                )?;
+                let mut ctx = ctx;
+                let attempt = crate::transport::access::Attempt::start(
+                    &mut ctx,
+                    "app.AuditAddRequest",
+                    "app.Audit",
+                    "/app.AuditService/Add",
+                    false,
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
+                )?;
+                let ctx = match self
+                    .db
+                    .authorize(
+                        ctx,
+                        "app.Audit",
+                        "Add",
+                        self.public.contains(&"/app.AuditService/Add"),
+                        false,
+                        false,
+                    )
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => return Err(attempt.failed(&self.db, e).await),
+                };
+                match crate::services::r#app::AuditService::add(
+                        &crate::services::r#app::AuditServiceUnimplemented,
+                        ctx,
+                        request,
+                    )
+                    .await
+                {
+                    Err(e) => Err(attempt.failed(&self.db, e).await),
+                    v => v,
+                }
+            }
         }
         fn get<'a>(
             &'a self,
@@ -1084,6 +1119,36 @@ mod sink_app_audit {
     impl<
         N: crate::services::r#app::AuditService,
     > crate::services::r#app::AuditServiceLayer<N> for Audit {
+        fn add<'a>(
+            &'a self,
+            next: &'a N,
+            ctx: ::connectrpc::RequestContext,
+            request: ::connectrpc::ServiceRequest<'_, crate::proto::app::AuditAddRequest>,
+        ) -> impl ::std::future::Future<
+            Output = ::connectrpc::ServiceResult<
+                impl ::connectrpc::Encodable<
+                    crate::proto::app::Audit,
+                > + Send + use<'a, N>,
+            >,
+        > + Send {
+            async move {
+                let mut ctx = ctx;
+                let guard = self
+                    .0
+                    .begin_request(
+                        &mut ctx,
+                        "app.Audit",
+                        "Add",
+                        || request.to_owned_message(),
+                    )
+                    .await?;
+                let result = next.add(ctx, request).await;
+                if let Some(guard) = guard {
+                    guard.finish(result.is_ok()).await?;
+                }
+                result
+            }
+        }
         fn get<'a>(
             &'a self,
             next: &'a N,
@@ -3153,11 +3218,46 @@ mod sink_app_tenant {
             >,
         > + Send {
             let _ = next;
-            crate::services::r#app::TenantService::add(
-                &crate::services::r#app::TenantServiceUnimplemented,
-                ctx,
-                request,
-            )
+            async move {
+                let ctx = Database::presence_request(
+                    ctx,
+                    || request.to_owned_message(),
+                )?;
+                let mut ctx = ctx;
+                let attempt = crate::transport::access::Attempt::start(
+                    &mut ctx,
+                    "app.TenantAddRequest",
+                    "app.Tenant",
+                    "/app.TenantService/Add",
+                    false,
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
+                )?;
+                let ctx = match self
+                    .db
+                    .authorize(
+                        ctx,
+                        "app.Tenant",
+                        "Add",
+                        self.public.contains(&"/app.TenantService/Add"),
+                        false,
+                        false,
+                    )
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => return Err(attempt.failed(&self.db, e).await),
+                };
+                match crate::services::r#app::TenantService::add(
+                        &crate::services::r#app::TenantServiceUnimplemented,
+                        ctx,
+                        request,
+                    )
+                    .await
+                {
+                    Err(e) => Err(attempt.failed(&self.db, e).await),
+                    v => v,
+                }
+            }
         }
         fn get<'a>(
             &'a self,
@@ -3282,11 +3382,46 @@ mod sink_app_tenant {
             >,
         > + Send {
             let _ = next;
-            crate::services::r#app::TenantService::erase(
-                &crate::services::r#app::TenantServiceUnimplemented,
-                ctx,
-                request,
-            )
+            async move {
+                let ctx = Database::presence_request(
+                    ctx,
+                    || request.to_owned_message(),
+                )?;
+                let mut ctx = ctx;
+                let attempt = crate::transport::access::Attempt::start(
+                    &mut ctx,
+                    "app.TenantRef",
+                    "app.TenantEraseResponse",
+                    "/app.TenantService/Erase",
+                    false,
+                    || ::paydirt::refusal::request(&request.to_owned_message()),
+                )?;
+                let ctx = match self
+                    .db
+                    .authorize(
+                        ctx,
+                        "app.Tenant",
+                        "Erase",
+                        self.public.contains(&"/app.TenantService/Erase"),
+                        false,
+                        false,
+                    )
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => return Err(attempt.failed(&self.db, e).await),
+                };
+                match crate::services::r#app::TenantService::erase(
+                        &crate::services::r#app::TenantServiceUnimplemented,
+                        ctx,
+                        request,
+                    )
+                    .await
+                {
+                    Err(e) => Err(attempt.failed(&self.db, e).await),
+                    v => v,
+                }
+            }
         }
         fn list<'a>(
             &'a self,
@@ -3350,6 +3485,39 @@ mod sink_app_tenant {
     impl<
         N: crate::services::r#app::TenantService,
     > crate::services::r#app::TenantServiceLayer<N> for Audit {
+        fn add<'a>(
+            &'a self,
+            next: &'a N,
+            ctx: ::connectrpc::RequestContext,
+            request: ::connectrpc::ServiceRequest<
+                '_,
+                crate::proto::app::TenantAddRequest,
+            >,
+        ) -> impl ::std::future::Future<
+            Output = ::connectrpc::ServiceResult<
+                impl ::connectrpc::Encodable<
+                    crate::proto::app::Tenant,
+                > + Send + use<'a, N>,
+            >,
+        > + Send {
+            async move {
+                let mut ctx = ctx;
+                let guard = self
+                    .0
+                    .begin_request(
+                        &mut ctx,
+                        "app.Tenant",
+                        "Add",
+                        || request.to_owned_message(),
+                    )
+                    .await?;
+                let result = next.add(ctx, request).await;
+                if let Some(guard) = guard {
+                    guard.finish(result.is_ok()).await?;
+                }
+                result
+            }
+        }
         fn get<'a>(
             &'a self,
             next: &'a N,
@@ -3410,6 +3578,36 @@ mod sink_app_tenant {
                     )
                     .await?;
                 let result = next.patch(ctx, request).await;
+                if let Some(guard) = guard {
+                    guard.finish(result.is_ok()).await?;
+                }
+                result
+            }
+        }
+        fn erase<'a>(
+            &'a self,
+            next: &'a N,
+            ctx: ::connectrpc::RequestContext,
+            request: ::connectrpc::ServiceRequest<'_, crate::proto::app::TenantRef>,
+        ) -> impl ::std::future::Future<
+            Output = ::connectrpc::ServiceResult<
+                impl ::connectrpc::Encodable<
+                    crate::proto::app::TenantEraseResponse,
+                > + Send + use<'a, N>,
+            >,
+        > + Send {
+            async move {
+                let mut ctx = ctx;
+                let guard = self
+                    .0
+                    .begin_request(
+                        &mut ctx,
+                        "app.Tenant",
+                        "Erase",
+                        || request.to_owned_message(),
+                    )
+                    .await?;
+                let result = next.erase(ctx, request).await;
                 if let Some(guard) = guard {
                     guard.finish(result.is_ok()).await?;
                 }
@@ -3579,6 +3777,27 @@ pub trait AccessCalls: crate::services::r#app::AccessService {
 impl<N: crate::services::r#app::AccessService> AccessCalls for N {}
 #[allow(async_fn_in_trait)]
 pub trait AuditCalls: crate::services::r#app::AuditService {
+    async fn add_owned(
+        &self,
+        ctx: &RequestContext,
+        req: crate::proto::r#app::r#AuditAddRequest,
+    ) -> Result<crate::proto::r#app::r#Audit, ::connectrpc::ConnectError> {
+        use buffa::{Message, HasMessageView};
+        use connectrpc::Encodable;
+        let bytes = req.encode_to_bytes();
+        let view = crate::proto::r#app::r#AuditAddRequest::decode_view(&bytes)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream request",
+            ))?;
+        let reply = self
+            .add(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
+            .await?;
+        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
+        crate::proto::r#app::r#Audit::decode_from_slice(&wire)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream response",
+            ))
+    }
     async fn get_owned(
         &self,
         ctx: &RequestContext,
@@ -4069,6 +4288,27 @@ pub trait RobotCalls: crate::services::r#app::RobotService {
 impl<N: crate::services::r#app::RobotService> RobotCalls for N {}
 #[allow(async_fn_in_trait)]
 pub trait TenantCalls: crate::services::r#app::TenantService {
+    async fn add_owned(
+        &self,
+        ctx: &RequestContext,
+        req: crate::proto::r#app::r#TenantAddRequest,
+    ) -> Result<crate::proto::r#app::r#Tenant, ::connectrpc::ConnectError> {
+        use buffa::{Message, HasMessageView};
+        use connectrpc::Encodable;
+        let bytes = req.encode_to_bytes();
+        let view = crate::proto::r#app::r#TenantAddRequest::decode_view(&bytes)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream request",
+            ))?;
+        let reply = self
+            .add(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
+            .await?;
+        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
+        crate::proto::r#app::r#Tenant::decode_from_slice(&wire)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream response",
+            ))
+    }
     async fn get_owned(
         &self,
         ctx: &RequestContext,
@@ -4107,6 +4347,27 @@ pub trait TenantCalls: crate::services::r#app::TenantService {
             .await?;
         let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
         crate::proto::r#app::r#Tenant::decode_from_slice(&wire)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream response",
+            ))
+    }
+    async fn erase_owned(
+        &self,
+        ctx: &RequestContext,
+        req: crate::proto::r#app::r#TenantRef,
+    ) -> Result<crate::proto::r#app::r#TenantEraseResponse, ::connectrpc::ConnectError> {
+        use buffa::{Message, HasMessageView};
+        use connectrpc::Encodable;
+        let bytes = req.encode_to_bytes();
+        let view = crate::proto::r#app::r#TenantRef::decode_view(&bytes)
+            .map_err(|_| connectrpc::ConnectError::internal(
+                "invalid downstream request",
+            ))?;
+        let reply = self
+            .erase(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
+            .await?;
+        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
+        crate::proto::r#app::r#TenantEraseResponse::decode_from_slice(&wire)
             .map_err(|_| connectrpc::ConnectError::internal(
                 "invalid downstream response",
             ))
@@ -4391,6 +4652,28 @@ pub fn mount_with(
     );
     crate::resource::mount(router, db, layers.public_methods(), search)
 }
+/// A generated write `closed` names (payday's `grpcx.ErrClosed`): what writes
+/// the row is an operation of the app's own, beneath the gate, and `why` says it.
+#[allow(dead_code)]
+fn closed_to_callers(action: &str, why: &str) -> ::connectrpc::ConnectError {
+    let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+    ::paydirt::refusal::refuse(
+        ::paydirt::refusal::Reason::MethodClosed,
+        format!(
+            "{action} is not served; it is how the servers write, not how a caller asks{why}"
+        ),
+    )
+}
+/// A generated write of an entity in no tenant, which nothing narrows, that
+/// `global: {writes: {}}` does not open (payday's `gate.ErrGlobal`).
+#[allow(dead_code)]
+fn global_to_callers(action: &str) -> ::connectrpc::ConnectError {
+    ::connectrpc::ConnectError::permission_denied(
+        format!(
+            "{action}: this entity is global, its rows in no tenant, and its writes are not open to callers"
+        ),
+    )
+}
 /// The gate a request of the file route is run through as the call
 /// `/payday.AssetService/Upload` or `/Download` (payday's `webcall`): the
 /// credential, the grants, the rate limit, the roles, the tenant policy, the
@@ -4472,18 +4755,22 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 if let Err(e) = c.receive(&bytes) {
                     return Err(attempt.failed(&self.db, e).await);
                 }
-                let tenant = c
-                    .ctx
-                    .extensions()
-                    .get::<::paydirt_store::Frame>()
-                    .and_then(|f| <[u8; 16]>::try_from(f.tenant.as_slice()).ok());
-                let answer = next(
-                        ::paydirt::asset::handler::Admitted {
-                            tenant,
-                        },
-                        call.request,
-                    )
-                    .await;
+                let admitted = {
+                    let frame = c.ctx.extensions().get::<::paydirt_store::Frame>();
+                    let id = |v: &Vec<u8>| <[u8; 16]>::try_from(v.as_slice()).ok();
+                    let tenant = frame.and_then(|f| id(&f.tenant));
+                    let scope = match (tenant, frame.and_then(|f| f.tenants.as_ref())) {
+                        (None, _) => ::std::vec::Vec::new(),
+                        (Some(own), None) => ::std::vec![own],
+                        (Some(_), Some(seen)) => seen.iter().filter_map(id).collect(),
+                    };
+                    ::paydirt::asset::handler::Admitted {
+                        tenant,
+                        scope,
+                        nobody: frame.is_none_or(|f| f.is_nobody()),
+                    }
+                };
+                let answer = next(admitted, call.request).await;
                 let reply = answer
                     .clone()
                     .map(|a| Response::new(

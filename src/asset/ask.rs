@@ -1,6 +1,8 @@
 //! payday's `Store.ask` (`asset/ask.go`): where the bytes of a file a client
 //! holds go, or that they need not go anywhere.
-use super::error::{failed, log, no_tenant};
+use super::claim::in_namespace;
+use super::direct::{no_direct_upload, upload_unanswered};
+use super::error::{failed, no_tenant, too_large_for_the_store};
 use super::{Asset, Body, Error, Ref, Store, Tenant, is_zero};
 use flob::Digest;
 use flob::SystemTime;
@@ -28,19 +30,32 @@ impl Store {
     /// Where the bytes of `d`, `size` of them, go for the namespace of
     /// `tenant`, in this order:
     ///
-    ///   - nowhere, when the store holds them: in the namespace, or in the
-    ///     pool, from which they are taken into the namespace now, as a claim
-    ///     takes them. A size said that is not the file's is refused as a
-    ///     claim refuses it.
-    ///   - straight to the store, by a request it signed
-    ///     ([flob::UploadPresigner]), good for [Store::upload_ttl]: a bucket,
-    ///     which holds the bytes to the digest and the size the signature
-    ///     covers. Nothing is in the namespace after it; a claim takes it in.
-    ///   - to this server's own upload path, [Store::upload]'s, for every
-    ///     store that signs no upload -- one that cannot, one that will not
-    ///     for this file ([flob::Error::PresignUnavailable]), and one that
-    ///     failed to sign, which is logged: a client sent here uploads late,
-    ///     and one refused does not upload at all.
+    ///   - nowhere, when the namespace holds them. A size said that is not the
+    ///     file's is refused as a claim refuses it.
+    ///   - straight to the store, by a request it signed for this namespace
+    ///     ([flob::NamespaceUploader]), good for [Store::upload_ttl]: a
+    ///     bucket, which holds the bytes to the digest and the size the
+    ///     signature covers, under a key of this namespace's own. Nothing is
+    ///     in the namespace after it; a claim takes it in ([Store::find]).
+    ///   - to this server's own upload path, [Store::upload]'s, for a store
+    ///     that cannot sign: a directory, a database, memory.
+    ///
+    /// A store that can sign and does not is not the last of those. It is
+    /// refused, with the cause logged: one that will not
+    /// ([flob::Error::PresignUnavailable]) as `NO_DIRECT_UPLOAD`, which an
+    /// operator has to answer, and one that gave no answer as Unavailable,
+    /// which waiting may. Sent here instead, every client's files would go
+    /// through a server whose deployment was made so that they do not. One
+    /// that would rather have that says so
+    /// ([super::Options::upload_through_server]).
+    ///
+    /// Only the namespace is asked, and nothing is taken into it. Bytes
+    /// another tenant holds are an upload like any other: an answer that
+    /// differed would tell a caller whether anybody holds a digest, and
+    /// confirm a size guessed for it. [flob::UploadPresigner], which signs a
+    /// PUT of the pool's own key, is not asked for the same reason. An ask for
+    /// bytes this tenant sent straight to the bucket and has not written on a
+    /// row is signed again, and sending them again is harmless.
     ///
     /// More than [Store::upload_limit] is too large whichever way it would
     /// go: the limit is the server's, and a bucket is not a way round it.
@@ -51,7 +66,8 @@ impl Store {
         if size > self.upload as i64 {
             return Err(Error::too_large(self.upload));
         }
-        match self.stored(tenant, d, size).await {
+        let held = self.held_in(tenant);
+        match held_ticket(&*held, d, size).await {
             Err(e) if e.is_unclaimable() => {}
             other => return other,
         }
@@ -66,70 +82,43 @@ impl Store {
             headers: Vec::new(),
             expires: None,
         };
-        let held = self.held_in(tenant);
-        let Some(p) = flob::as_upload_presigner(&*held) else {
+        let Some(u) = flob::as_namespace_uploader(&*held) else {
             return Ok(here);
         };
         // Read before signing, so that the time said is never later than the
         // signature's own.
         let expires = SystemTime::now() + self.sign_up;
-        match p.presign_add(d, size.max(0) as u64, self.sign_up).await {
-            Ok(up) if up.pooled => self.stored_or(tenant, d, size, here).await,
-            Err(flob::Error::AlreadyExists(_)) => self.stored_or(tenant, d, size, here).await,
-            Ok(up) if up.url.is_empty() || up.method.is_empty() => {
-                log(
-                    "asset: the file store signed an upload with no URL; the upload is sent here (/payday.AssetService/Upload)",
-                );
-                Ok(here)
+        let err = match u.presign_upload(d, size.max(0) as u64, self.sign_up).await {
+            Ok(up) if !up.url.is_empty() && !up.method.is_empty() => {
+                return Ok(Ticket::Upload {
+                    method: up.method,
+                    url: up.url,
+                    headers: up
+                        .headers
+                        .into_iter()
+                        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+                        .collect(),
+                    expires: Some(expires),
+                });
             }
-            Ok(up) => Ok(Ticket::Upload {
-                method: up.method,
-                url: up.url,
-                headers: up
-                    .headers
-                    .into_iter()
-                    .map(|(k, v)| (k.to_ascii_lowercase(), v))
-                    .collect(),
-                expires: Some(expires),
-            }),
-            Err(flob::Error::PresignUnavailable) => Ok(here),
-            Err(e) => {
-                log(&format!(
-                    "asset: the file store did not sign an upload; the upload is sent here (/payday.AssetService/Upload): {e}"
-                ));
-                Ok(here)
-            }
-        }
-    }
-
-    /// The ticket of a file the store holds -- in the namespace, or in its
-    /// pool, then taken into the namespace -- and unclaimable where it holds
-    /// none.
-    async fn stored(&self, tenant: &Tenant, d: &Digest, size: i64) -> Result<Ticket, Error> {
-        let n = self.find(tenant, d, size).await?;
-        Ok(Ticket::Held(Asset {
-            body: Some(Body::Ref(Ref {
-                digest: d.as_str().to_owned(),
-                size: n as i64,
-                url: String::new(),
-            })),
-            ..Default::default()
-        }))
-    }
-
-    /// [Store::stored], or `here` where nothing is held after all: put in the
-    /// pool, or in the namespace, by another client's upload of the same
-    /// bytes, which the store said and a second look did not find.
-    async fn stored_or(
-        &self,
-        tenant: &Tenant,
-        d: &Digest,
-        size: i64,
-        here: Ticket,
-    ) -> Result<Ticket, Error> {
-        match self.stored(tenant, d, size).await {
-            Err(e) if e.is_unclaimable() => Ok(here),
-            other => other,
+            Ok(_) => flob::Error::other("the store signed an upload with no URL"),
+            // Whatever a deployment chose: the server's own path is one
+            // request to the store too, and is refused what this was.
+            Err(flob::Error::BlobTooLarge(_)) => return Err(too_large_for_the_store()),
+            // In the namespace since the look above: another client's upload
+            // of the same bytes for this tenant, taken in by its claim. And
+            // gone again, if it is not found now, which is a store to ask again.
+            Err(e @ flob::Error::AlreadyExists(_)) => match held_ticket(&*held, d, size).await {
+                Err(gone) if gone.is_unclaimable() => e,
+                other => return other,
+            },
+            Err(e) => e,
+        };
+        self.say_unsigned(&err);
+        match err {
+            _ if self.through => Ok(here),
+            flob::Error::PresignUnavailable(_) => Err(no_direct_upload()),
+            _ => Err(upload_unanswered()),
         }
     }
 
@@ -155,4 +144,18 @@ impl Store {
             Err(e) => Err(failed(e)),
         }
     }
+}
+
+/// The ticket of a file the namespace `held` holds, and unclaimable where it
+/// holds none.
+async fn held_ticket(held: &dyn flob::Store, d: &Digest, size: i64) -> Result<Ticket, Error> {
+    let n = in_namespace(held, d, size).await?;
+    Ok(Ticket::Held(Asset {
+        body: Some(Body::Ref(Ref {
+            digest: d.as_str().to_owned(),
+            size: n as i64,
+            url: String::new(),
+        })),
+        ..Default::default()
+    }))
 }

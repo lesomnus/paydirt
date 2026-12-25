@@ -47,6 +47,9 @@ pub struct Options {
     pub access_flush_ms: Option<u64>,
     pub downloads: BTreeSet<String>,
     pub reads: bool,
+    /// Whether any holder reads the trail and the access record of its own
+    /// tenant. Without it a caller needs a role policy or a method grant.
+    pub holders: bool,
 }
 fn content_by<'de, D: serde::Deserializer<'de>>(
     d: D,
