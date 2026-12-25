@@ -392,3 +392,36 @@ async fn a_sign_in_without_sessions_or_at_two_issuers_is_refused_as_it_starts() 
     assert!(start(json!({})).unwrap_err().contains("authentication.sessions"));
     assert!(start(oidc("https://other.example")).unwrap_err().contains("one issuer"));
 }
+
+/// A session this server no longer has is nobody's: on a method the deployment
+/// made public the call is served as one with no cookie is, and the cookie is
+/// cleared; on another it is refused, and cleared too.
+#[tokio::test]
+async fn a_session_that_is_gone_is_nobody_on_a_public_method() {
+    let app = app().await;
+    let mut b = Browser::default();
+    app.issuer.sign_in_as("ann@sso");
+    b.visit(&app.at("/oidc/login")).await;
+    let left = b.cookies.clone();
+    b.send("DELETE", &app.at("/session"), &[], "").await;
+
+    let ask = json!({"ref": {"tenant": {"id": STANDARD.encode(tenant())}}}).to_string();
+    let public = app.at("/app.SettingService/Get");
+    let nobody = Browser::default().send("POST", &public, &[JSON], &ask).await;
+    assert_ne!(nobody.status, 401, "{}", nobody.body);
+    assert!(!nobody.headers.contains_key("set-cookie"));
+
+    b.cookies = left.clone();
+    let r = b.send("POST", &public, &[JSON], &ask).await;
+    assert_eq!((r.status, r.body), (nobody.status, nobody.body.clone()));
+    let cleared = format!("{SESSION}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+    assert_eq!(r.headers["set-cookie"], cleared);
+    assert!(b.cookies.is_empty(), "the page does not send it again");
+    let r = b.send("POST", &public, &[JSON], &ask).await;
+    assert_eq!((r.status, r.body), (nobody.status, nobody.body));
+
+    b.cookies = left;
+    let r = b.send("POST", &app.at("/app.RobotService/List"), &[JSON], "{}").await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    assert_eq!(r.headers["set-cookie"], cleared);
+}

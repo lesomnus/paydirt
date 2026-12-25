@@ -882,13 +882,28 @@ impl Database {
         });
         let presented = token.is_some();
         let mut principal = token.and_then(|t| self.principals.get(t)).cloned();
+        // A page's session that is refused, on a method that needs nobody: the
+        // call is nobody's, and is refused as this says where it cannot be.
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut refused: Option<ConnectError> = None;
         #[cfg(not(target_arch = "wasm32"))]
         if principal.is_none()
             && let Some(auth) = &self.providers
             && let Some(e) = if opened {
                 self.evidence(&ctx).cloned()
             } else {
-                auth.verify(&ctx).await?
+                match auth.verify(&ctx).await {
+                    Err(e) if public
+                        && !direct
+                        && e.code == connectrpc::ErrorCode::Unauthenticated
+                        && auth.uses_session(&ctx)?
+                        && ctx.extensions().get::<providers::Verified>().is_none() =>
+                    {
+                        refused = Some(e);
+                        None
+                    }
+                    read => read?,
+                }
             }
         {
             let selected=auth.principal(&e,&action)?;
@@ -912,6 +927,12 @@ impl Database {
                     .iter()
                     .all(|k| ctx.header(*k).is_none())
             {
+                // The cookie of a session this server does not know is cleared
+                // all the same, or the page would send it with every call.
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(e) = &refused {
+                    paydirt_server::call::say(&ctx, e.response_headers());
+                }
                 if shut {
                     return Err(closed(&action));
                 }
@@ -926,6 +947,9 @@ impl Database {
                 access::Attempt::frame(&ctx, &frame, &frame.action);
                 ctx.extensions_mut().insert(frame);
                 return Ok(ctx);
+            }
+            if let Some(e) = refused {
+                return Err(e);
             }
             if presented {
                 return Err(refuse(Reason::UnknownToken, "no such token"));

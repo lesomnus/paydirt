@@ -236,9 +236,10 @@ compressed: put a proxy in front for more. Everything in the directory is public
 
 A call that panics is answered `internal error`, said on the log as `panic (/pkg.Service/Method): …`,
 and leaves its connection and the server serving; so does one that panics in the store's
-thread, whose transaction is thrown away. An app made
-before this takes `store.serve(packet)` from the current `src/transport.rs` for the
-second.
+thread, whose transaction is thrown away. A session cookie this server does not know is
+cleared, and a method the deployment made public then serves the call as nobody's. An app
+made before this takes `store.serve(packet)`, and the uses of `refused` in
+`authorize_cost`, from the current `src/transport.rs` for the last two.
 
 An app made before this keeps its `src/main.rs` and has `page` and the
 stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`

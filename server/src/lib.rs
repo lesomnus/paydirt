@@ -1,5 +1,5 @@
 //! Native deployment listeners for generated applications.
-mod call;
+pub mod call;
 mod edge;
 use axum::{
     Router,
