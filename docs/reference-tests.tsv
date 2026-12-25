@@ -128,7 +128,7 @@ digest_test.go	523	TestALineWithoutItsDigestIsAFinding	verified	store/sqlite+pos
 digest_test.go	545	TestACheckWithTheWrongKeyFindsEverything	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L314	-	
 digest_test.go	577	TestADigestCopiedOntoTheNewestLineIsForged	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L299	-	
 digest_test.go	599	TestARowRemovedPastTheServersIsMissing	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L349	-	
-digest_test.go	640	TestARowASweepRemovedIsFiledUnderItsOwnTenant	tracked			208	
+digest_test.go	640	TestARowASweepRemovedIsFiledUnderItsOwnTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/trail.rs#L20	-	
 digest_test.go	692	TestAKindACheckDoesNotReadIsSaidWithWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L267	-	
 digest_test.go	707	TestARowNobodyWroteSinceItsWindowIsCarriedForward	verified	store/sqlite+postgres	runtime/tests/trail_integrity.rs#L443	-	
 domains_test.go	54	TestTheManifestAndTheAccessRecordAreTheDomainsTheAppGivesThem	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L836	-	
@@ -187,7 +187,7 @@ layers_test.go	626	TestTheTrailIsNotWrittenByHand	verified	store/sqlite+postgres
 layers_test.go	650	TestEveryWriteIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
 layers_test.go	711	TestTheTrailTakesNoNullFromPayday	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
 layers_test.go	787	TestAWriteNothingCouldRecordIsUndone	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L570	-	
-layers_test.go	877	TestACheckFindsWhatARecorderDropped	tracked			208	
+layers_test.go	877	TestACheckFindsWhatARecorderDropped	verified	store/sqlite+postgres	runtime/tests/reference_cases/trail.rs#L89	-	
 layers_test.go	972	TestTheTrailNamesWhatChangedByKind	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 layers_test.go	1016	TestASoftErasedRowIsGoneToEveryReadAndStillThere	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 layers_test.go	1069	TestTheWallReadsTheKeyRatherThanWalkingToIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
@@ -632,7 +632,7 @@ stop_test.go	260	TestACallBeingAnsweredWhenTheServerStopsIsAnsweredAndRecorded	t
 stop_test.go	298	TestAStopEndsAWatch	tracked			206	
 storemark_test.go	31	TestAStoreSaysWhichPaydayMigratedIt	tracked			206	
 storemark_test.go	90	TestAnAppThatMigratesWithFilesMarksItsStore	tracked			206	
-tables_test.go	19	TestEveryTableIsListedOnce	tracked			208	
+tables_test.go	19	TestEveryTableIsListedOnce	verified	store/sqlite+postgres	runtime/tests/reference_cases/trail.rs#L142	-	
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 testing_guide_test.go	27	TestTheTestingGuidesEngine	not-applicable			-	pins pdtest.Engine's Go API as the testing guide shows it; what it asks and answers is read_test.go:304 and :449
