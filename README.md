@@ -226,7 +226,7 @@ A field that is a `payday.Asset` holds a file by digest (payday's
 after the call is admitted, for the tenant of the row: the row's first hop for an
 Add, the row itself for a Patch or an Apply, read through the caller's wall. The
 write goes on with the claimed file: the digest found in the tenant's namespace
-(or taken from the store's pool), the store's size, and a `ref.url` the server
+(or in the tenant's own upload straight to a bucket, and nowhere else), the store's size, and a `ref.url` the server
 writes. A write behind the gate is stored as written. A tenant's Add that sets a
 file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
 gate could not claim for one tenant.
@@ -237,7 +237,8 @@ in `app.json`, keep the files in the app's database, or hand a store in with `Da
 
 ```json
 "assets": {"dir": "/var/lib/app/assets", "path": "/files/", "max_upload_size": 67108864,
-           "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000}
+           "max_embedded_size": 65536, "redirect_ttl_ms": 300000, "upload_ttl_ms": 300000,
+           "upload_through_server": false}
 ```
 
 Every key but `dir` is optional, and zero is its default.
@@ -276,14 +277,42 @@ let assets = Some(config.assets.on(std::sync::Arc::new(s3))?);
 ```
 
 On such a store the bytes go between the client and the bucket, as payday's
-do: an upload asked about first is answered with a `PUT` the bucket signed,
-whose signature covers the file's SHA-256, its length,
-`content-type: application/octet-stream` and `if-none-match: *`, and a `GET` is
-answered `307` to a URL the bucket signed (or with the URL, for
-`Accept: application/json`). A store that signs no upload (`S3DirectAdd::Never`,
-a service that does not check the checksum, a file over 5 GiB) sends the client
-to the server's own upload path, and a `HEAD` or a download the store fails to
-sign is answered with the bytes. flob's S3 client is rustls on ring; the
+do. An upload asked about first is answered with a `PUT` the bucket signed, good
+for `upload_ttl_ms`, whose signature covers the file's SHA-256, its length and
+`content-type: application/octet-stream`. The bytes land under
+`up/<namespace>/`, a place of the tenant's own, until a row of that tenant
+claims them; no other tenant's row finds them there. A file over 5 GiB, more than
+one `PUT` takes, is refused at the ask. A `GET` is answered `307` to a URL the
+bucket signed (or with the URL, for `Accept: application/json`), and a `HEAD` or a
+download the store fails to sign with the bytes. An app that has decided a file
+of one tenant may be another's copies it with `Store::copy`.
+
+What the bucket must allow, all under the store's prefix:
+
+- The server's own credential: read, write and delete on `blob/`, `refs/`,
+  `trash/` and `up/`, write and delete on `probe/`, and listing the bucket. An
+  upload is signed with this credential, so a client's `PUT` needs its right to
+  write `up/`; erasing a file deletes the tenant's upload of it, so it needs the
+  right to delete there. `probe/checksum` is written to see that the bucket
+  refuses bytes that are not their checksum's, before any upload is signed.
+- A page on another origin (CORS): `PUT` with the request headers `content-type`
+  and `x-amz-checksum-sha256` on `up/`, and `GET` on `blob/` and `trash/`. No
+  credential is sent, and no response header has to be exposed.
+- A lifecycle rule, if there is one, may expire `up/`, after longer than flob's
+  reclaim grace. A rule on `blob/` is a rule on files rows hold.
+
+A bucket that will not sign an upload -- a credential without the right to
+`probe/`, a service that does not check the checksum, `S3DirectAdd::Never` --
+stops the server as it starts, with what the bucket said, and an ask while serving
+is `FailedPrecondition`, `NO_DIRECT_UPLOAD`. One that gave no answer does not stop
+the start, and an ask is `Unavailable` until it does. The start does not prove
+the right to write `up/`: upload one file after changing a policy.
+`"upload_through_server": true` takes the uploads through the server instead,
+wherever the bucket signs none; each is then written whole to the server's
+temporary directory first. A client that sends its bytes to the server's own path
+without asking is taken there on every store. An app made before this adds
+`if let Some(files) = &assets { files.check().await?; }` after `check_assets` in
+its `src/main.rs`. flob's S3 client is rustls on ring; the
 server's TLS names aws-lc-rs, and both run in one process. An app made before
 this adds `"assets-s3"` to the features of its native `paydirt` dependency to
 name the S3 store.

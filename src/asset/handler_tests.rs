@@ -630,14 +630,33 @@ async fn test_handler_asks_nothing_of_the_namespace() {
 
 /// Stores whose namespaces sign download and upload URLs, as flob's S3 stores
 /// do, over a memory pool: a download URL names the namespace, the digest and
-/// the time it is good for; an upload URL the digest and the time. `fail`
-/// makes every signature fail, and `unavailable` every upload's unavailable.
+/// the time it is good for; an upload URL the same, and what is [Signing::put]
+/// there waits for a claim of that namespace. `fail` makes every signature
+/// fail, `unavailable` every upload's unavailable, and `held` has the store
+/// say a file is held that is not.
 #[derive(Default)]
 struct Signing {
     pool: MemStores,
     fail: std::sync::atomic::AtomicBool,
     unavailable: std::sync::atomic::AtomicBool,
+    held: std::sync::atomic::AtomicBool,
+    uploads: std::sync::Mutex<std::collections::BTreeMap<(String, String), Vec<u8>>>,
     signed: AtomicUsize,
+}
+impl Signing {
+    /// `b` sent to the bucket by the URL of `up`, an ask's answer.
+    fn put(&self, up: &Value, b: &[u8]) {
+        assert_eq!(up["method"], "PUT", "{up}");
+        let url = up["url"].as_str().unwrap();
+        let (at, _) = url
+            .strip_prefix("https://bucket.example/up/")
+            .and_then(|v| v.split_once('?'))
+            .unwrap();
+        let (ns, d) = at.split_once('/').unwrap();
+        assert_eq!(d, digest_of(b), "the signature covers the bytes");
+        let key = (ns.to_owned(), d.to_owned());
+        self.uploads.lock().unwrap().insert(key, b.to_vec());
+    }
 }
 struct SigningStore {
     of: Arc<Signing>,
@@ -679,9 +698,10 @@ impl flob::Store for SigningStore {
         self.store.label(d, l)
     }
     fn erase<'a>(&'a self, d: &'a flob::Digest) -> BoxFuture<'a, flob::Result<()>> {
+        self.of.uploads.lock().unwrap().remove(&self.key(d));
         self.store.erase(d)
     }
-    /// What has flob find the memory store's pool linker beneath this one,
+    /// What has flob find the memory store's walker beneath this one,
     /// as it finds an S3 store's.
     fn inner(&self) -> Option<&dyn flob::Store> {
         Some(&*self.store)
@@ -689,7 +709,7 @@ impl flob::Store for SigningStore {
     fn presigner(&self) -> Option<&dyn flob::Presigner> {
         Some(self)
     }
-    fn upload_presigner(&self) -> Option<&dyn flob::UploadPresigner> {
+    fn namespace_uploader(&self) -> Option<&dyn flob::NamespaceUploader> {
         Some(self)
     }
 }
@@ -719,11 +739,16 @@ impl flob::Presigner for SigningStore {
         })
     }
 }
-impl flob::UploadPresigner for SigningStore {
-    fn presign_add<'a>(
+impl SigningStore {
+    fn key(&self, d: &flob::Digest) -> (String, String) {
+        (self.id.clone(), d.to_string())
+    }
+}
+impl flob::NamespaceUploader for SigningStore {
+    fn presign_upload<'a>(
         &'a self,
         d: &'a flob::Digest,
-        _: u64,
+        size: u64,
         ttl: Duration,
     ) -> BoxFuture<'a, flob::Result<flob::PresignedUpload>> {
         Box::pin(async move {
@@ -731,18 +756,57 @@ impl flob::UploadPresigner for SigningStore {
                 return Err(flob::Error::other("the bucket is away"));
             }
             if self.of.unavailable.load(Ordering::SeqCst) {
-                return Err(flob::Error::PresignUnavailable);
+                return Err(flob::Error::PresignUnavailable("the probe: 403".into()));
+            }
+            if size > 5 << 30 {
+                return Err(flob::Error::BlobTooLarge(5 << 30));
+            }
+            if self.of.held.load(Ordering::SeqCst) {
+                return Err(flob::Error::AlreadyExists(d.clone()));
             }
             self.of.signed.fetch_add(1, Ordering::SeqCst);
             Ok(flob::PresignedUpload {
                 pooled: false,
                 method: "PUT".into(),
-                url: format!("https://bucket.example/blob/{d}?ttl={}s", ttl.as_secs()),
+                url: format!(
+                    "https://bucket.example/up/{}/{d}?ttl={}s",
+                    self.id,
+                    ttl.as_secs()
+                ),
                 headers: vec![
-                    ("Content-Length".into(), "1".into()),
+                    ("Content-Length".into(), size.to_string()),
                     ("X-Amz-Checksum-Sha256".into(), "c3VtCg==".into()),
                 ],
             })
+        })
+    }
+    fn take_upload<'a>(
+        &'a self,
+        d: &'a flob::Digest,
+        size: Option<u64>,
+        labels: flob::Labels,
+    ) -> BoxFuture<'a, flob::Result<Meta>> {
+        Box::pin(async move {
+            let b = self.of.uploads.lock().unwrap().get(&self.key(d)).cloned();
+            let b = b.ok_or(flob::Error::NotExist)?;
+            if size.is_some_and(|n| n != b.len() as u64) {
+                return Err(flob::Error::DigestMismatch);
+            }
+            self.of.uploads.lock().unwrap().remove(&self.key(d));
+            let meta = AddMeta {
+                labels,
+                ..Default::default()
+            };
+            self.store
+                .add(meta, &mut futures_util::io::Cursor::new(b))
+                .await
+        })
+    }
+    fn drop_uploads(&self) -> BoxFuture<'_, flob::Result<()>> {
+        Box::pin(async move {
+            let mut uploads = self.of.uploads.lock().unwrap();
+            uploads.retain(|(ns, _), _| *ns != self.id);
+            Ok(())
         })
     }
 }
@@ -1022,20 +1086,19 @@ async fn test_an_ask_of_a_store_that_signs_nothing() {
         assert_eq!(code, "invalid_argument");
         assert!(msg.contains("ref.size"), "{msg}");
 
-        // Held by another tenant's namespace: in the pool, and taken from
-        // there into the namespace the ask is for.
+        // Held by another tenant's namespace alone: to be sent, as what
+        // nobody holds is, and nothing taken into this one.
         let theirs = b"theirs, asked about";
         let d = upload(&s, &other, theirs).await;
+        let (st, _, a, _) = ask(&h, "/files/", &ask_body(theirs)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            a,
+            json!({"upload": {"method": "POST", "url": format!("/files/{m}")}})
+        );
         assert_eq!(
             read(&s, &mine, &d).await.unwrap_err().code,
             ErrorCode::NotFound
-        );
-        let (st, _, a, _) = ask(&h, "/files/", &ask_body(theirs)).await;
-        assert_eq!(st, StatusCode::OK);
-        assert!(a.get("asset").is_some(), "{a}");
-        assert_eq!(
-            read(&s, &mine, &d).await.expect("taken into the namespace"),
-            theirs
         );
     })
     .await;
@@ -1116,57 +1179,169 @@ async fn test_an_ask_of_a_store_that_signs_uploads() {
     let content = b"to the bucket";
     let digest = digest_of(content);
 
+    // Held by nobody, and then by another tenant: signed alike.
     let before = std::time::SystemTime::now();
-    let (st, _, a, _) = ask(&h, "/files/_", &ask_body(content)).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["method"], "PUT");
-    assert_eq!(
-        a["upload"]["url"],
-        format!("https://bucket.example/blob/{digest}?ttl=40s")
-    );
-    assert_eq!(
-        a["upload"]["headers"],
-        json!({"content-length": "1", "x-amz-checksum-sha256": "c3VtCg=="})
-    );
-    let expires = httpdate_of(a["upload"]["expires"].as_str().unwrap());
-    let secs =
-        |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    assert!(
-        secs(expires) >= secs(before) + 40
-            && secs(expires) <= secs(std::time::SystemTime::now()) + 40
-    );
-    assert_eq!(
-        read(&s, &tenant, &digest).await.unwrap_err().code,
-        ErrorCode::NotFound,
-        "nothing is in the namespace until a claim"
-    );
+    for _ in 0..2 {
+        let (st, _, a, _) = ask(&h, "/files/_", &ask_body(content)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(a["upload"]["method"], "PUT");
+        let ns = namespace_of(&tenant);
+        assert_eq!(
+            a["upload"]["url"],
+            format!("https://bucket.example/up/{ns}/{digest}?ttl=40s")
+        );
+        assert_eq!(
+            a["upload"]["headers"],
+            json!({"content-length": "13", "x-amz-checksum-sha256": "c3VtCg=="})
+        );
+        let expires = httpdate_of(a["upload"]["expires"].as_str().unwrap());
+        let secs =
+            |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert!(
+            secs(expires) >= secs(before) + 40
+                && secs(expires) <= secs(std::time::SystemTime::now()) + 40
+        );
+        upload(&s, &other, content).await;
+    }
 
-    // In the pool: nothing to send, and nothing signed.
-    upload(&s, &other, content).await;
+    // Sent for this one: nothing to send, and nothing signed.
+    upload(&s, &tenant, content).await;
     signing.signed.store(0, Ordering::SeqCst);
     let (st, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
     assert_eq!(st, StatusCode::OK);
     assert!(a.get("asset").is_some(), "{a}");
     assert_eq!(signing.signed.load(Ordering::SeqCst), 0);
+}
 
-    let more = b"not signed";
-    signing.unavailable.store(true, Ordering::SeqCst);
-    let (st, _, a, _) = ask(&h, "/files/", &ask_body(more)).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(a["upload"]["method"], "POST");
-    assert_eq!(a["upload"]["url"], format!("/files/{}", id(&tenant)));
+/// TestAnUploadStraightToTheBucketIsTheTenantsOwn: a claim of the tenant the
+/// URL was signed for takes the bytes in, and one of another that knows the
+/// digest finds nothing, before that claim and after it.
+#[tokio::test]
+async fn test_an_upload_straight_to_the_bucket_is_the_tenants_own() {
+    let signing = Arc::new(Signing::default());
+    let s = Arc::new(new_store(
+        Arc::new(Shared(signing.clone())),
+        Options::default(),
+    ));
+    let (b, c) = (new_tenant(), new_tenant());
+    let h = Handler::new(s.clone(), Arc::new(as_(b)));
+    let content = b"B's, straight to the bucket";
+    let (d, n) = (digest_of(content), content.len() as i64);
+    let refused = async |t: &Tenant, size: i64| {
+        s.claim(t, Some(&reference(&d, size)))
+            .await
+            .unwrap_err()
+            .violations[0]
+            .field
+            .clone()
+    };
 
-    signing.unavailable.store(false, Ordering::SeqCst);
-    signing.fail.store(true, Ordering::SeqCst);
-    let (st, _, _, b) = ask(&h, "/files/", &ask_body(more)).await;
-    assert_eq!(st, StatusCode::OK);
-    let b = String::from_utf8_lossy(&b);
-    assert!(
-        b.contains(&format!(r#""url":"/files/{}""#, id(&tenant))),
-        "{b}"
-    );
-    assert!(said().contains("did not sign an upload"));
-    assert!(!b.contains("away"));
+    let (_, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
+    assert_eq!(refused(&b, 0).await, "ref.digest", "before the bytes");
+    signing.put(&a["upload"], content);
+    assert!(read(&s, &b, &d).await.is_err(), "not until a claim");
+    let (_, _, again, _) = ask(&h, "/files/", &ask_body(content)).await;
+    assert_eq!(again["upload"]["method"], "PUT", "signed again");
+
+    assert_eq!(refused(&c, n).await, "ref.digest");
+    for wrong in [n + 1, -1] {
+        assert_eq!(refused(&b, wrong).await, "ref.size");
+    }
+    let got = s.claim(&b, Some(&reference(&d, 0))).await.unwrap().unwrap();
+    assert_eq!(got.reference().unwrap().size, n);
+    assert_eq!(read(&s, &b, &d).await.unwrap(), content);
+    assert_eq!(refused(&c, 0).await, "ref.digest", "the pool has it now");
+
+    // What no row claimed goes with an erasure of it, and with the tenant.
+    let sent = async |content: &[u8]| {
+        let (_, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
+        signing.put(&a["upload"], content);
+        digest_of(content)
+    };
+    let gone = sent(b"erased").await;
+    s.erase(&b, &[&gone]).await.unwrap();
+    assert!(s.claim(&b, Some(&reference(&gone, 0))).await.is_err());
+    let gone = sent(b"emptied").await;
+    assert_eq!(s.empty(&b).await.unwrap(), 1, "the one a claim took in");
+    assert!(s.claim(&b, Some(&reference(&gone, 0))).await.is_err());
+}
+
+/// TestAnUploadABucketWillNotSignIsRefused,
+/// TestAnUploadABucketGaveNoAnswerForIsWaitedFor and
+/// TestADeploymentMayTakeTheUploadsItself: the client is not sent to this
+/// server instead unless the deployment says so, and a file larger than the
+/// bucket takes is too large either way.
+#[tokio::test]
+async fn test_an_upload_a_bucket_does_not_sign() {
+    use crate::refusal::{Reason, reason_of, retry_after};
+    let tenant = new_tenant();
+    for through in [false, true] {
+        let signing = Arc::new(Signing::default());
+        let s = Arc::new(new_store(
+            Arc::new(Shared(signing.clone())),
+            Options {
+                upload_limit: 1 << 40,
+                upload_through_server: through,
+                ..Default::default()
+            },
+        ));
+        let h = Handler::new(s.clone(), Arc::new(as_(tenant)));
+        let content = b"a file";
+        let d = flob::Digest::from_bytes(content);
+        for (not, reason, status) in [
+            (
+                &signing.unavailable,
+                Some(Reason::NoDirectUpload),
+                StatusCode::BAD_REQUEST,
+            ),
+            (&signing.fail, None, StatusCode::SERVICE_UNAVAILABLE),
+            (&signing.held, None, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            not.store(true, Ordering::SeqCst);
+            let (st, _, a, b) = ask(&h, "/files/", &ask_body(content)).await;
+            if through {
+                let path = format!("/files/{}", id(&tenant));
+                assert_eq!(a, json!({"upload": {"method": "POST", "url": path}}));
+            } else {
+                assert_eq!(st, status);
+                let b = String::from_utf8(b).unwrap();
+                assert!(!b.contains("403") && !b.contains("away"), "{b}");
+                let err = s.ask(&tenant, &d, 6).await.unwrap_err().into_connect();
+                assert_eq!(reason_of(&err), reason);
+                let wait = reason.is_none().then_some(super::direct::RETRY_UNANSWERED);
+                assert_eq!(retry_after(&err), wait);
+            }
+            not.store(false, Ordering::SeqCst);
+        }
+        let (_, _, a, _) = ask(&h, "/files/", &ask_body(content)).await;
+        assert_eq!(
+            a["upload"]["method"], "PUT",
+            "once it signs, through or not"
+        );
+
+        let huge = ask_of(&digest_of(b"huge"), (5 << 30) + 1);
+        let (st, _, _, b) = ask(&h, "/files/", &huge).await;
+        assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(!refusal(&b).1.contains(" bytes"));
+    }
+    for said_so in [
+        "every upload is refused until it does: presigned upload unavailable: the probe: 403",
+        "asks are refused until it does: the bucket is away",
+        "uploads go through this server (assets.upload_through_server): the bucket is away",
+    ] {
+        assert!(said().contains(said_so), "{said_so}: {}", said());
+    }
+}
+
+/// TestACauseIsSaidOnce: not for a request, and again once an hour.
+#[test]
+fn test_a_cause_is_said_once() {
+    let u = super::direct::Unsigned::default();
+    let now = flob::SystemTime::now();
+    assert!(u.first("a", now));
+    assert!(!u.first("a", now));
+    assert!(u.first("another", now));
+    assert!(u.first("a", now + Duration::from_secs(3600)));
 }
 
 /// An RFC 3339 time, as a client reads `expires`.

@@ -49,28 +49,28 @@ asset_nested_test.go	483	TestAnAddManyRefusalSaysWhichItemAndWhereInTheColumn	tr
 asset_nested_test.go	519	TestAWriteBehindTheGateIsNotClaimedInsideAColumn	tracked			203	
 asset_nested_test.go	538	TestEraseNowCountsEveryFileInsideAColumn	tracked			203	
 asset_test.go	91	TestAFileGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L267	-	
-asset_test.go	146	TestAFileOfAnotherTenantIsNotClaimedByItsDigest	tracked			204	
-asset_test.go	218	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	tracked	connect/sqlite	tests/fleet/assets.rs#L357	204	a file uploaded for another tenant is refused on the row since b5302d0; the fixture holds that it is taken
+asset_test.go	146	TestAFileOfAnotherTenantIsNotClaimedByItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L326	-	
+asset_test.go	218	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	verified	connect/sqlite	tests/fleet/assets.rs#L357	-	
 asset_test.go	266	TestAFileWrittenInTheCallIsKeptAsARef	verified	connect/sqlite	tests/fleet/assets.rs#L400	-	
 asset_test.go	312	TestAPatchClaimsWhatItWritesAndTouchesNothingElse	verified	connect/sqlite	tests/fleet/assets.rs#L472	-	
 asset_test.go	384	TestAnApplyWritesTheFileItClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L546	-	
 asset_test.go	445	TestAnAddManyRefusalSaysWhichItemAndWhichField	verified	connect/sqlite	tests/fleet/assets.rs#L616	-	
-asset_test.go	477	TestAFileIsTheTenantsOfItsRowHoweverFarAway	tracked	connect/sqlite	tests/fleet/assets.rs#L656	204	a file uploaded for another tenant is refused on the row since b5302d0; the fixture holds that it is taken
+asset_test.go	477	TestAFileIsTheTenantsOfItsRowHoweverFarAway	verified	connect/sqlite	tests/fleet/assets.rs#L656	-	
 asset_test.go	596	TestAPersonalFileIsNotOnTheTrail	verified	connect/sqlite	tests/fleet/assets.rs#L753	-	
 asset_test.go	623	TestAWriteBehindTheGateIsNotClaimed	verified	connect/sqlite	tests/fleet/assets.rs#L787	-	
 assetcheck_test.go	66	TestAServerWhoseFilesHaveNoTablesDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L1940	-	this server makes the files' tables as it opens the database, as it makes its own (no `db.migrate`): a database with the app's tables gets them, and tables of a layout it does not know stop it
 assetcheck_test.go	94	TestFilesElsewhereAreAskedNothing	verified	connect/sqlite	tests/fleet/assets.rs#L1963	-	
-assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	tracked			204	
+assetcheck_test.go	122	TestAServerWhoseBucketSignsNoUploadDoesNotStart	verified	connect/sqlite	tests/fleet/assets.rs#L2089	-	the server makes its tables as it opens the database, so migrating or not is one case here
 assetclient_test.go	57	TestTheGoClientGoesUpAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1460	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	90	TestTheGoClientIsRefusedByCode	verified	connect/sqlite	tests/fleet/assets.rs#L1498	-	paydirt::asset::client, the Rust client of the same handler
 assetclient_test.go	145	TestACommandUploadsAFileItNames	verified	connect/sqlite	tests/fleet/operator-types.rs#L287	-	the URL the command prints is not read: the command writes to the process stdout
 assetclient_test.go	193	TestACommandWithNoClientSendsTheFileInTheCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L319	-	
 assetclient_test.go	230	TestACommandRefusesAFileItCannotReadBeforeAnyCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L356	-	a command takes one request document; the second of two files is the second item of an AddMany
 assetclient_test.go	268	TestAStrictRequestNamesNoFile	verified	connect/sqlite	tests/fleet/operator-types.rs#L386	-	
-assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	tracked	connect/sqlite	tests/fleet/operator-types.rs#L404	204	since b5302d0 the file of another tenant is refused without --files-for, and the flag needs a server that takes it
+assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	tracked	connect/sqlite	tests/fleet/operator-types.rs#L404	204	the file of another tenant is refused without --files-for and taken with it; the server that takes none for another tenant, and the words of the two refusals, are not there yet
 assetkeep_test.go	90	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
 assetkeep_test.go	109	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
-assetkeep_test.go	130	TestEraseNowOnABucket	tracked			204	
+assetkeep_test.go	130	TestEraseNowOnABucket	verified	connect/sqlite	tests/fleet/assets.rs#L2155	-	
 assetkeep_test.go	187	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
 assetkeep_test.go	209	TestTheReadOfTheRowsIsEveryRowInPages	verified	connect/sqlite	tests/fleet/assets.rs#L929	-	
 audit_filter_test.go	135	TestTheTrailIsListedByWhatALineSays	tracked			199	
@@ -140,7 +140,7 @@ entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/gran
 files_test.go	139	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1055	-	
 files_test.go	188	TestAFileIsForWhoeverKnowsItsDigest	tracked	connect/sqlite	tests/fleet/assets.rs#L1113	204	since b5302d0 a caller reaches other tenants only where the app gives the rule; the fixture holds the server that has none, open to all
 files_test.go	235	TestAFileIsItsOwnTenantsToReach	tracked			204	
-files_test.go	265	TestARowKeepsThePathItWasWrittenAt	tracked			204	
+files_test.go	265	TestARowKeepsThePathItWasWrittenAt	verified	connect/sqlite	tests/fleet/assets.rs#L2041	-	
 files_test.go	329	TestAFileIsHeldToTheTenantsTheAppSays	tracked			204	
 files_test.go	412	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1172	-	
 files_test.go	448	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1211	-	
