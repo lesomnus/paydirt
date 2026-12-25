@@ -101,7 +101,7 @@ content_test.go	231	TestATenantIsNobody	verified	store/sqlite+postgres	runtime/t
 content_test.go	261	TestADocumentThatNamesAFieldByNameIsWithheldAllTheSame	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 content_test.go	305	TestAContentLevelIsAWordTheTrailKnows	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L1660	-	
 cost_test.go	60	TestAnAddManyCostsItsItems	tracked	connect/tls-sqlite	web/generated-serving.mjs#L81	209	the code or the reason moved at b5302d0; the fixture holds the one before
-cost_test.go	100	TestAStreamIsCountedWithTheCalls	tracked			205	
+cost_test.go	100	TestAStreamIsCountedWithTheCalls	tracked	connect/sqlite	tests/fleet/streams.rs#L273	205	counted and refused; RATE_LIMITED and the time to wait come with the refusals
 cursor_test.go	325	TestACheckOfTheRowsReadsTheTrailFromWhereItLeftOff	verified	store/sqlite+postgres	runtime/tests/reference_cases.rs#L448	-	
 cursor_test.go	361	TestAPassReadsTheTrailFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
 cursor_test.go	395	TestAPassReadsTheAccessRecordFromWhereItLeftOff	verified	store/postgres	runtime/src/trail_page.rs#L400	-	
@@ -676,9 +676,9 @@ via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
 wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
-watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L159	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
-watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L175	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
-watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L195	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
+watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L168	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L184	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L204	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
 watch_backlog_test.go	222	TestTheDrainPublishesAtARate	verified	store/sqlite	runtime/tests/outbox.rs#L172	-	
 watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	verified	store/sqlite	runtime/tests/outbox.rs#L219	-	the wait is a parameter and short here, where payday's test moves the clock; the generated server gives it outbox::LATE
 watch_ref_test.go	27	TestAWatchTakesARefAndNothingBeside	tracked			199	

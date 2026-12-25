@@ -5,17 +5,20 @@
 //! this process can have: `memory`, NATS where `NATS_URL` names a server, and
 //! PostgreSQL where `DATABASE_URL` does. The rows are in SQLite in each.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use connectrpc::client::{ClientConfig, HttpClient};
+use connectrpc::{
+    ConnectError, ErrorCode,
+    client::{ClientConfig, HttpClient},
+};
 use fleet::{
     proto::{
-        app::{RobotAddManyRequest, RobotWatchRequest, RobotWatchResponse},
+        app::{RobotAddManyRequest, RobotListRequest, RobotWatchRequest, RobotWatchResponse},
         payday::{WatchEvent, WatchRequest},
     },
     router,
     services::{app::RobotServiceClient, payday::ResourceServiceClient},
     transport::{Database, MODEL, POLICIES},
 };
-use paydirt::watch::{Broker, Event, Memory, nats::Nats, postgres::Postgres};
+use paydirt::watch::{BEHIND, Broker, Event, Memory, nats::Nats, postgres::Postgres};
 use paydirt_store::{Call, Frame, MOST_ITEMS, Packet, Store, outbox};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc, time::Duration};
@@ -53,6 +56,9 @@ struct Case {
 }
 impl Case {
     async fn new(broker: Arc<dyn Broker>) -> Self {
+        Self::limited(broker, None).await
+    }
+    async fn limited(broker: Arc<dyn Broker>, rate: Option<paydirt_server::Rate>) -> Self {
         let fixture = paydirt_test::Fixture::new().unwrap();
         let tenant = paydirt_test::id(1, 700);
         let hex: String = tenant.iter().map(|b| format!("{b:02x}")).collect();
@@ -60,10 +66,13 @@ impl Case {
         behind
             .seed(vec![("app.Tenant".into(), json!({"id":STANDARD.encode(tenant),"alias":"acme"}))])
             .unwrap();
-        let db = Database::from_store(Self::store(&fixture), &json!({"member": hex}).to_string())
+        let mut db = Database::from_store(Self::store(&fixture), &json!({"member": hex}).to_string())
             .unwrap()
             .allow_general_writes(true)
             .with_broker(Some(broker.clone()));
+        if let Some(rate) = rate {
+            db = db.with_rate(paydirt_server::Limiter::new(rate).unwrap());
+        }
         let server = connectrpc::Server::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", server.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -254,4 +263,58 @@ async fn an_entity_watch_survives_a_catch_up_and_a_whole_call() {
         }
         case.close().await;
     }
+}
+
+/// payday's `TestAStreamIsCountedWithTheCalls` (`cost_test.go`): the limit is
+/// one budget for what a caller calls and the streams it opens. A stream is one
+/// of it as it opens, whatever it then carries, and past the limit it is refused
+/// as a call is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_is_counted_with_the_calls() {
+    // Four at once, and no more for as long as this runs.
+    let rate = paydirt_server::Rate { per_second: 0.0001, burst: 4 };
+    let broker: Arc<dyn Broker> = Arc::new(Memory::default());
+    let mut case = Case::limited(broker, Some(rate)).await;
+    let robots = case.robots();
+    let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), case.config());
+
+    // One, and what it is sent costs nothing: three rows, written past the
+    // server, are three messages on it.
+    let mut stream = resources.watch(WatchRequest::default()).await.unwrap();
+    case.drains();
+    for i in 0..3 {
+        let one = case.many(&format!("sent-{i}"), 1);
+        case.write("AddMany", one);
+        let sent = due("a row", stream.message()).await;
+        assert!(sent.expect("the stream goes on").is_some());
+    }
+
+    // Two and three, an entity's own Watch being one as well, and a call is the
+    // fourth.
+    let mut second = resources.watch(WatchRequest::default()).await.unwrap();
+    let watched = case.write("Add", json!({"tenant":{"id":STANDARD.encode(case.tenant)},"alias":"watched"}));
+    let watch: RobotWatchRequest =
+        serde_json::from_value(json!({"filters":[{"ref":{"id":watched["id"]}}]})).unwrap();
+    let mut third = robots.watch(watch.clone()).await.unwrap();
+    assert!(due("the snapshot", third.message()).await.unwrap().is_some());
+    robots.list(RobotListRequest::default()).await.unwrap();
+
+    let refused = |e: ConnectError| {
+        assert_eq!(e.code, ErrorCode::ResourceExhausted, "{e:?}");
+        assert_ne!(e.message.as_deref(), Some(BEHIND));
+    };
+    macro_rules! at_open {
+        ($opened:expr) => {
+            match $opened {
+                Err(e) => refused(e),
+                Ok(mut s) => refused(due("a refusal", s.message()).await.err().expect("refused as it opens")),
+            }
+        };
+    }
+    at_open!(resources.watch(WatchRequest::default()).await);
+    at_open!(robots.watch(watch).await);
+    refused(robots.list(RobotListRequest::default()).await.err().expect("no call is left"));
+    // What was open is.
+    assert!(due("the second's row", second.message()).await.unwrap().is_some());
+    case.close().await;
 }
