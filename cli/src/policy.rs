@@ -28,6 +28,93 @@ fn refused(name: &str, entity: &Value, rpc: &str, input: &Value) -> Option<(&'st
         .then_some(("global", json!(true)))
 }
 
+/// The message a file a row refers to is written as.
+const ASSET: &str = "payday.Asset";
+
+/// Every message `msg` declares, itself and the ones inside it, by full name.
+fn declared<'a>(prefix: &str, msg: &'a Value, out: &mut BTreeMap<String, &'a Value>) {
+    let name = format!("{prefix}.{}", msg["name"].as_str().unwrap_or_default());
+    let name = name.trim_start_matches('.').to_owned();
+    for nested in msg["nestedType"].as_array().into_iter().flatten() {
+        declared(&name, nested, out);
+    }
+    out.insert(name, msg);
+}
+
+/// A field as `paydirt::asset::Member` reads it.
+fn member(f: &Value) -> Value {
+    let kind = f["type"].as_str().unwrap_or_default();
+    let mut out = json!({"name":f["name"],"json":f["jsonName"],"number":f["number"],
+        "kind":kind.trim_start_matches("TYPE_")});
+    if matches!(kind, "TYPE_MESSAGE" | "TYPE_GROUP") {
+        out["target"] = json!(target(f));
+    }
+    if f["label"] == "LABEL_REPEATED" {
+        out["repeated"] = json!(true);
+    }
+    if f["proto3Optional"] != true && !f["oneofIndex"].is_null() {
+        out["oneof"] = f["oneofIndex"].clone();
+    }
+    out
+}
+
+fn target(f: &Value) -> &str {
+    let name = f["typeName"].as_str().unwrap_or_default();
+    name.trim_start_matches('.')
+}
+
+/// What a value of the column `f` can hold (`paydirt::asset::Shape`), where one
+/// of the messages it can hold is a file and the column is not itself one: a
+/// message, a list or a map, at any depth (payday's `assetIn`). None of an
+/// edge, which holds the key of a row of its own.
+fn holding(f: &Value, messages: &BTreeMap<String, &Value>) -> Option<Value> {
+    let entity = |m: &&Value| {
+        let options = &m["options"];
+        options
+            .get("[payday.entity]")
+            .or(options.get("[orm.message]"))
+            .is_some()
+    };
+    if !matches!(f["type"].as_str(), Some("TYPE_MESSAGE" | "TYPE_GROUP"))
+        || (target(f) == ASSET && f["label"] != "LABEL_REPEATED")
+        || f["options"].get("[orm.edge]").is_some()
+        || messages.get(target(f)).is_some_and(entity)
+    {
+        return None;
+    }
+    let (mut table, mut files) = (BTreeMap::new(), false);
+    let mut next = vec![target(f)];
+    while let Some(name) = next.pop() {
+        files |= name == ASSET;
+        // A file is claimed as one, and the messages of protobuf's own are
+        // written in JSON in a way of their own.
+        if name == ASSET || name.starts_with("google.protobuf.") || table.contains_key(name) {
+            continue;
+        }
+        let Some(m) = messages.get(name) else {
+            continue;
+        };
+        let mut fields: Vec<Value> = m["field"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(member)
+            .collect();
+        fields.sort_by_key(|f| f["number"].as_u64());
+        let inner = m["field"].as_array().into_iter().flatten();
+        next.extend(
+            inner
+                .filter(|f| member(f).get("target").is_some())
+                .map(target),
+        );
+        table.insert(
+            name,
+            json!({"map":m["options"]["mapEntry"]==true,"fields":fields}),
+        );
+    }
+    files.then(|| json!({"column":member(f),"messages":table}))
+}
+
 pub fn generate(work: &Path) -> Result<()> {
     let dest = work.join("resolved.json");
     let status = crate::project::buf()
@@ -58,6 +145,13 @@ pub fn generate(work: &Path) -> Result<()> {
         return Err("failed to export RPC descriptors".into());
     }
     let image: Value = serde_json::from_slice(&fs::read(dest)?)?;
+    let mut messages = BTreeMap::new();
+    for file in image["file"].as_array().into_iter().flatten() {
+        for message in file["messageType"].as_array().into_iter().flatten() {
+            let package = file["package"].as_str().unwrap_or_default();
+            declared(package, message, &mut messages);
+        }
+    }
     let mut policies = BTreeMap::new();
     let mut apps = BTreeMap::new();
     let mut event_types = BTreeMap::new();
@@ -120,6 +214,17 @@ pub fn generate(work: &Path) -> Result<()> {
                     fields.insert(field["name"].as_str().ok_or("field name")?, value);
                 }
             }
+            // The fields that hold files rather than being one.
+            let mut holds = BTreeMap::new();
+            for f in message["field"].as_array().into_iter().flatten() {
+                if let Some(shape) = holding(f, &messages) {
+                    holds.insert(f["name"].as_str().ok_or("field name")?, shape);
+                }
+            }
+            let file = |f: &&Value| {
+                (target(f) == ASSET && f["label"] != "LABEL_REPEATED")
+                    || f["name"].as_str().is_some_and(|n| holds.contains_key(n))
+            };
             // The fields that hold a file, which the gate claims as a write
             // sets them (payday's `readAssets`): a stamped one is the app's
             // layer's to claim, and the schemas a file is refused in were
@@ -128,11 +233,7 @@ pub fn generate(work: &Path) -> Result<()> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|f| {
-                    f["typeName"] == ".payday.Asset"
-                        && f["label"] != "LABEL_REPEATED"
-                        && f["options"]["[payday.field]"]["stamped"] != true
-                })
+                .filter(|f| file(f) && f["options"]["[payday.field]"]["stamped"] != true)
                 .map(|f| {
                     json!({"name":f["name"],"json":f["jsonName"],"number":f["number"],
                         "immutable":f["options"]["[orm.field]"]["immutable"]==true})
@@ -145,11 +246,7 @@ pub fn generate(work: &Path) -> Result<()> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|f| {
-                    f["typeName"] == ".payday.Asset"
-                        && f["label"] != "LABEL_REPEATED"
-                        && f["options"]["[payday.field]"]["stamped"] == true
-                })
+                .filter(|f| file(f) && f["options"]["[payday.field]"]["stamped"] == true)
                 .map(|f| &f["name"])
                 .collect();
             let mut policy = json!({"entity":entity,"fields":fields,"methods":{}});
@@ -158,6 +255,9 @@ pub fn generate(work: &Path) -> Result<()> {
             }
             if !stamped.is_empty() {
                 policy["stamped_assets"] = json!(stamped);
+            }
+            if !holds.is_empty() {
+                policy["holds"] = json!(holds);
             }
             policies.insert(format!("{package}.{name}"), policy);
         }
@@ -214,7 +314,7 @@ pub fn generate(work: &Path) -> Result<()> {
             }
         }
     }
-    let mut messages = BTreeMap::new();
+    let mut described = BTreeMap::new();
     fn describe(
         prefix: &str,
         msg: &Value,
@@ -286,14 +386,14 @@ pub fn generate(work: &Path) -> Result<()> {
             describe(
                 file["package"].as_str().unwrap_or_default(),
                 msg,
-                &mut messages,
+                &mut described,
                 &policies,
             );
         }
     }
     fs::write(
         work.join("generated/storage/admission.json"),
-        serde_json::to_vec(&messages)?,
+        serde_json::to_vec(&described)?,
     )?;
     fs::write(
         work.join("generated/storage/policies.json"),
@@ -305,6 +405,53 @@ pub fn generate(work: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_column_holds_files_wherever_in_it_one_is() {
+        let of = |name: &str, number: u32, ty: &str| json!({"name":name,"jsonName":name,"number":number,"type":"TYPE_MESSAGE","typeName":format!(".{ty}")});
+        let list = |mut f: Value| {
+            f["label"] = json!("LABEL_REPEATED");
+            f
+        };
+        let caption =
+            json!({"name":"caption","jsonName":"caption","number":1,"type":"TYPE_STRING"});
+        let image = json!([
+            // A node holds itself, and a file by a map of its own.
+            {"name":"Node","field":[of("next", 3, "app.Node"), list(of("files", 2, "app.Node.FilesEntry")), caption],
+                "nestedType":[{"name":"FilesEntry","options":{"mapEntry":true},"field":[
+                    {"name":"key","jsonName":"key","number":1,"type":"TYPE_STRING"}, of("value", 2, "payday.Asset")]}]},
+            {"name":"Note","field":[caption, of("at", 2, "google.protobuf.Timestamp")]},
+            {"name":"Robot","field":[of("manual", 1, "payday.Asset")],"options":{"[payday.entity]":{}}},
+        ]);
+        let mut messages = BTreeMap::new();
+        for m in image.as_array().unwrap() {
+            declared("app", m, &mut messages);
+        }
+        let holds = |f: Value| holding(&f, &messages);
+
+        let shape = holds(of("node", 9, "app.Node")).unwrap();
+        assert_eq!(shape["column"]["target"], "app.Node");
+        let table = shape["messages"].as_object().unwrap();
+        assert_eq!(
+            table.keys().collect::<Vec<_>>(),
+            ["app.Node", "app.Node.FilesEntry"]
+        );
+        assert_eq!(table["app.Node.FilesEntry"]["map"], true);
+        let names: Vec<_> = table["app.Node"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| &f["name"])
+            .collect();
+        assert_eq!(names, ["caption", "files", "next"]);
+        assert!(holds(list(of("photos", 9, "payday.Asset"))).is_some());
+
+        // A file is not a column that holds one, nor is an edge to a row with one.
+        assert_eq!(holds(of("manual", 9, "payday.Asset")), None);
+        assert_eq!(holds(of("note", 9, "app.Note")), None);
+        assert_eq!(holds(of("robot", 9, "app.Robot")), None);
+        assert_eq!(holds(list(of("robots", 9, "app.Robot"))), None);
+    }
 
     #[test]
     fn a_generated_write_is_refused_as_the_schema_says() {

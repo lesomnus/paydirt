@@ -31,6 +31,7 @@ pub mod handler;
 #[cfg(test)]
 mod handler_tests;
 mod json;
+mod nested;
 mod patch;
 mod refs;
 pub mod sandbox;
@@ -44,7 +45,8 @@ pub use error::{Error, Violation, at};
 /// The flob a store is made on, for an app that hands one in.
 pub use flob;
 pub use json::{Asset, Body, Ref};
-pub use patch::{Column, claim_patch};
+pub use nested::{Member, Message, Place, Shape};
+pub use patch::{Column, claim_patch, claim_patch_in};
 pub use refs::{Held, held_by, ref_of};
 
 use error::{failed, no_tenant, not_found};

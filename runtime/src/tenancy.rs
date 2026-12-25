@@ -281,7 +281,8 @@ impl Transaction<'_> {
     /// row's key, a column of each row and not the row. It answers
     /// `{"refs": [{"tenant", "digest"}], "next"}`, with `next` null once every
     /// column was read to its end; a `ref` this server did not write is a
-    /// digest of no tenant (`tenant` null).
+    /// digest of no tenant (`tenant` null). A column that holds files rather
+    /// than being one is a ref for every place in it that holds one.
     pub(crate) fn asset_refs(&mut self, after: Option<&Value>) -> Result<Value> {
         use crate::driver::Query;
         use paydirt_model::{Dialect, Scalar, quote};
@@ -298,6 +299,7 @@ impl Transaction<'_> {
             let e = self.model.entity(entity).map_err(Fault::internal)?;
             let k = e.key().map_err(Fault::internal)?;
             let f = e.field(name).map_err(Fault::internal)?;
+            let shape = self.policies.get(entity).and_then(|p| p.holds.get(name));
             let d = self.db.dialect();
             let kc = format!("r.{}", quote(&k.column()));
             let projected = if k.scalar().map_err(Fault::internal)? == Scalar::Binary {
@@ -338,7 +340,11 @@ impl Transaction<'_> {
                 let Ok(stored) = serde_json::from_str::<Value>(&stored) else {
                     continue;
                 };
-                if let Some(h) = paydirt::asset::held_by(&stored) {
+                let held = match shape {
+                    Some(shape) => shape.held(&stored),
+                    None => paydirt::asset::held_by(&stored).into_iter().collect(),
+                };
+                for h in held {
                     refs.push(serde_json::json!({
                         "tenant": h.tenant.and_then(|t| paydirt::format_id(&t)),
                         "digest": h.digest,
