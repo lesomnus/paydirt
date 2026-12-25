@@ -74,9 +74,11 @@ impl Cookies {
     }
     /// Pages of these origins sign in and out here too, besides the server's
     /// own: the origins the deployment lets call with credentials
-    /// ([crate::webcall::Door::origins]).
+    /// ([crate::webcall::Door::origins]). One written with a slash after it is
+    /// the origin a browser says without.
     pub fn origins(mut self, origins: &[String]) -> Self {
-        self.origins = origins.into();
+        let bare = |o: &String| o.trim_end_matches('/').to_owned();
+        self.origins = origins.iter().map(bare).collect();
         self
     }
     pub fn sessions(&self) -> &Sessions {
@@ -234,7 +236,15 @@ where
         let cleared = end.end(&headers);
         (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)])
     };
-    Router::new().route("/session", get(which).post(sign_in).delete(sign_out))
+    // A HEAD is no question a page asks here, and is not answered as a GET.
+    let other = || async {
+        let mut res = said(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+        let takes = HeaderValue::from_static("GET, POST, DELETE");
+        res.headers_mut().insert(header::ALLOW, takes);
+        res
+    };
+    let route = get(which).post(sign_in).delete(sign_out);
+    Router::new().route("/session", route.head(other).fallback(other))
 }
 
 /// Which session the browser holds, and nothing about the person. A key that
