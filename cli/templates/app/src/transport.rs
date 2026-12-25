@@ -179,6 +179,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
                         address: None,
                         delegated: false,
                         nobody: false,
+                        methods: None,
                         row: None,
                         caller_row: None,
                         counterpart: None,
@@ -755,7 +756,7 @@ impl Database {
         let mut event = first;
         loop {
             event
-                .ok_or_else(|| ConnectError::unavailable("watch ended"))?
+                .ok_or_else(|| refuse(Reason::FellBehind, paydirt::watch::BEHIND))?
                 .map_err(|e| broken(ctx, e))?;
             match stream.next().now_or_never() {
                 Some(next) => event = next,
@@ -1659,7 +1660,7 @@ impl Database {
         entity: &'static str,
         req: &I,
     ) -> connectrpc::ServiceResult<connectrpc::ServiceStream<O>> {
-        let request = serde_json::to_value(req)
+        let mut request = serde_json::to_value(req)
             .map_err(|_| ConnectError::invalid_argument("invalid listen request"))?;
         let routes = serde_json::from_value(
             self.read(&ctx, entity, "$listen_interest", &request)
@@ -1677,6 +1678,8 @@ impl Database {
             )
             .await?;
         let start = self.read(&ctx, entity, "$listen", &request).await?;
+        // The reader it began with is its reader: one that is another by now ends it.
+        request["readerId"] = start["readerId"].clone();
         let db = self.clone();
         let stream = async_stream::try_stream! {
             let mut old=start["revisions"].clone();

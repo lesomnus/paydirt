@@ -15,7 +15,7 @@ export function accounts(tenants) {
   const principals={member:{account},single:{account:one},noMember:{account:none,topics:{read:["n:jobs"]}},bound:{account,tenant:a},
     notices:{tenant:a,actor:id(a,1),topics:{read:["n:jobs"]}},publisher:{tenant:a,actor:id(a,1),topics:{publish:["*"],producer:"worker"}},
     manyNotices:{tenant:b,tenants:[a,b],actor:id(b,1),topics:{read:["n:jobs"]}},
-    foreignNotices:{tenant:b,actor:id(b,1),topics:{read:["n:jobs"]}},
+    foreignNotices:{tenant:b,actor:id(b,1),topics:{read:["n:jobs"]}},fewNotices:{tenant:a,actor:id(a,1),topics:{read:["n:jobs"]},methods:["/app.NotificationService/Read"]},manyTopics:{tenant:a,actor:id(a,1),topics:{read:["*"]}},noReader:{tenant:a,topics:{read:["*"],publish:["*"],producer:"service"}},
     attenuated:{account,methods:["/app.RobotService/Get"]}};
   const policy={roles:{["@"+a+"/reader"]:{methods:["/app.RobotService/List","/app.RobotService/Watch"]}},
     groups:{["@"+a+"/office"]:{members:["@"+a+"/alice"]}},bindings:[{role:"@"+a+"/reader",group:"@"+a+"/office"}]};

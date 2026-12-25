@@ -127,10 +127,12 @@ impl Database {
     pub(super) fn represented(
         &self,
         ctx: &mut RequestContext,
-        device: Principal,
+        mut device: Principal,
         method: &str,
         direct: bool,
     ) -> Result<(Principal, Bound), ConnectError> {
+        // Every credential passes here, and its own list stays on the call.
+        device.frame.methods = device.methods.clone();
         let mut auth = Authentication {
             method: "credential".into(),
             at: None,
@@ -277,6 +279,7 @@ impl Database {
         }
         frame.presence = presence;
         frame.delegated = who.delegated;
+        frame.methods = device.frame.methods;
         frame.caller = device.frame.actor;
         frame.caller_row = device.frame.row;
         frame.caller_tenant = Some(device.frame.tenant);

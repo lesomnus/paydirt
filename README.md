@@ -531,6 +531,19 @@ the current templates the calls of `storage::register_types` in `src/main.rs` an
 `src/display.rs` walk an `Any`. Take them together: with the types registered and the
 rest as it was, what is stored would change its form.
 
+### Notifications
+
+What a request may ask, how it is refused and how a `Listen` ends are Payday's
+(`docs/notify.md`). A publisher needs a stable producer and no reader identity: the
+reader a policy answers for an `Add` may be empty.
+
+An app made before this has a `Frame` written out in `tokens` of its `src/transport.rs`,
+which needs `methods: None`. For a cursor to be refused to a credential of the same
+reader that may call less, take the two lines of `methods` in `represented` from the
+current `src/presence.rs`; for a `Listen` to end when its reader changes, and as one
+that fell behind when its broker ends, `listen` and `next_change` from the current
+`src/transport.rs`.
+
 ### Write admission
 
 Construct a store with `Store::open(...).with_admission(ADMISSION_SCHEMA,

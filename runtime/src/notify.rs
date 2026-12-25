@@ -23,7 +23,9 @@ pub struct TopicGrants {
 
 /// Application-owned topic policy. The reader and grants are resolved again on
 /// each call, including stream invalidation. Relationships are read on the same
-/// connection and under the same scope as the outer operation.
+/// connection and under the same scope as the outer operation. An `Add` is
+/// asked for its grants alone: a publisher needs a producer and no reader, and
+/// the reader answered for one may be empty.
 pub trait Policy: Send + Sync + 'static {
     fn resolve(
         &self,
@@ -127,6 +129,39 @@ fn seq(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
+/// The topics a request names, each by its key, in the order it names them.
+fn topics(v: &Value) -> Result<Vec<(String, Value)>> {
+    let requested = seq(v);
+    if requested.is_empty() {
+        return Err(Fault::invalid("at least one topic is required"));
+    }
+    if requested.len() > 100 {
+        return Err(Fault::field(
+            "topics",
+            &format!(
+                "at most 100 may be requested, and there are {}",
+                requested.len()
+            ),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    requested
+        .iter()
+        .map(|v| {
+            let k = topic(v)?;
+            if !seen.insert(k.clone()) {
+                return Err(Fault::invalid("duplicate topic"));
+            }
+            Ok((k, v.clone()))
+        })
+        .collect()
+}
+/// The reader an open `Listen` began with, which the transport says each time
+/// it asks again. No caller can: the request has no such field.
+fn listening<'a>(method: &str, req: &'a Value) -> Option<&'a Value> {
+    req.get("readerId").filter(|_| method == "$listen")
+}
+
 struct Reader<'a> {
     namespace: &'a str,
     tenant: Value,
@@ -135,6 +170,20 @@ struct Reader<'a> {
 }
 impl Transaction<'_> {
     pub(crate) fn notify(&mut self, service: &str, method: &str, req: &Value) -> Result<Value> {
+        let answer = self.notice_call(service, method, req);
+        if listening(method, req).is_none() {
+            return answer;
+        }
+        // An outage is not a revocation: a client drops what it holds on the
+        // one, and asks again on the other.
+        answer.map_err(|e| match e.code.as_str() {
+            "permission_denied" | "not_found" | "unauthenticated" => {
+                Fault::denied("notification subscription lost its access")
+            }
+            _ => e,
+        })
+    }
+    fn notice_call(&mut self, service: &str, method: &str, req: &Value) -> Result<Value> {
         let cfg = &self
             .policies
             .values()
@@ -190,23 +239,40 @@ impl Transaction<'_> {
             }
             t
         };
+        let topics = match method {
+            "List" | "Read" | "Count" | "$listen" | "$listen_interest" => topics(&req["topics"])?,
+            _ => Vec::new(),
+        };
+        let publishes = method == "Add";
         let (actor, grants) = match (frame, self.topic_policy) {
             (None, _) if internal && method == "Add" => (vec![0; 16], host),
             (Some(f), Some(policy)) => {
                 let (reader, grants) = policy.resolve(&mut Rows(self), f, &tenant, method, req)?;
-                if reader.len() != 16 || reader.iter().all(|&b| b == 0) {
+                let nobody = reader.len() != 16 || reader.iter().all(|&b| b == 0);
+                if nobody && !publishes && listening(method, req).is_none() {
                     return Err(Fault::precondition("topic policy returned an empty reader"));
                 }
                 (reader, grants)
             }
             (Some(f), None) => (
-                f.actor.clone().ok_or_else(|| {
-                    Fault::precondition("notification requires a reader identity")
-                })?,
+                match &f.actor {
+                    Some(actor) => actor.clone(),
+                    None if publishes => Vec::new(),
+                    None => {
+                        return Err(Fault::precondition(
+                            "notification requires a reader identity",
+                        ));
+                    }
+                },
                 f.topics.clone(),
             ),
             _ => return Err(Fault::unauthenticated("notification requires a caller")),
         };
+        if listening(method, req).is_some_and(|began| *began != value::encoded(&actor)) {
+            return Err(Fault::denied(
+                "notification subscription changed its reader",
+            ));
+        }
         if let Some(row) = found {
             if !visible(&grants.read, row["topicKey"].as_str().unwrap_or(""), &actor) {
                 return Err(Fault::missing());
@@ -259,7 +325,7 @@ impl Transaction<'_> {
             "Get" => notice(&db.visible_notice(&record, &r, &req["ref"]["id"])?),
             "Mark" => db.mark(&record, &receipts, &r, req),
             "Read" | "List" | "Count" | "$listen" | "$listen_interest" => {
-                db.inbox(service, method, &record, &receipts, &r, req)
+                db.inbox(service, method, &record, &receipts, &r, req, &topics)
             }
             _ => Err(Fault::unsupported("unknown notification method")),
         }
@@ -285,15 +351,11 @@ impl Transaction<'_> {
         let key = topic(&req["topic"])?;
         let kind = text(&req["kind"], 128)?;
         let idem = text(&req["idempotencyKey"], 256)?;
-        if !visible(&r.grants.publish, &key, &r.actor) {
-            return Err(Fault::denied("topic publication denied"));
-        }
         let producer = r
             .grants
             .producer
             .as_deref()
-            .filter(|s| !s.is_empty() && s.len() <= 256)
-            .ok_or_else(|| Fault::precondition("no stable producer"))?;
+            .filter(|s| !s.is_empty() && s.len() <= 256);
         let mut row = json!({"tenantId":r.tenant,"topicKey":key,"kind":kind,"producer":producer,"idempotencyKey":idem,"payloadPresent":false});
         if let Some(v) = req.get("sourceId").filter(|v| v.as_str() != Some("")) {
             id(v)?;
@@ -312,6 +374,10 @@ impl Transaction<'_> {
             row["payloadValue"] = any["value"].clone();
             row["payloadPresent"] = json!(true);
         }
+        if !visible(&r.grants.publish, &key, &r.actor) {
+            return Err(Fault::denied("topic publication denied"));
+        }
+        let producer = producer.ok_or_else(|| Fault::precondition("no stable producer"))?;
         let lookup = [
             ("tenant_id", &r.tenant),
             ("producer", &row["producer"]),
@@ -500,21 +566,16 @@ impl Transaction<'_> {
         receipts: &Entity,
         r: &Reader<'_>,
         req: &Value,
+        requested: &[(String, Value)],
     ) -> Result<Value> {
-        let mut topics = BTreeMap::new();
-        let requested = seq(&req["topics"]);
-        if requested.is_empty() || requested.len() > 100 {
-            return Err(Fault::invalid("request needs 1 to 100 topics"));
-        }
-        for v in requested {
-            let k = topic(v)?;
-            if !visible(&r.grants.read, &k, &r.actor) {
+        for (k, _) in requested {
+            if !visible(&r.grants.read, k, &r.actor) {
                 return Err(Fault::denied("topic outside reader policy"));
             }
-            if topics.insert(k, v.clone()).is_some() {
-                return Err(Fault::invalid("duplicate topic"));
-            }
         }
+        // By key: what a cursor is bound to does not turn on their order.
+        let topics: BTreeMap<&str, &Value> =
+            requested.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let actor = value::encoded(&r.actor);
         if method == "$listen_interest" {
             let mut routes = Vec::new();
@@ -551,32 +612,41 @@ impl Transaction<'_> {
             .iter()
             .map(id)
             .collect::<Result<BTreeSet<_>>>()?;
-        if seq(&filter["kinds"]).len() > 100 || seq(&filter["sourceIds"]).len() > 100 {
-            return Err(Fault::invalid("too many kinds or sources"));
+        for (name, distinct) in [("kinds", kinds.len()), ("sourceIds", sources.len())] {
+            let given = seq(&filter[name]).len();
+            if given > 100 {
+                return Err(Fault::invalid("too many kinds or sources"));
+            }
+            if given != distinct {
+                return Err(Fault::invalid(format!("duplicate {name} are invalid")));
+            }
         }
         let mut scope_hash = Sha256::new();
         let f = self
             .frame
             .ok_or_else(|| Fault::unauthenticated("notification requires a caller"))?;
-        scope_hash.update(
-            json!([
-                service,
-                method,
-                r.tenant,
-                actor,
-                topics.keys().collect::<Vec<_>>(),
-                kinds,
-                sources,
-                unread,
-                f.actor,
-                f.caller,
-                f.account,
-                f.tenants,
-                f.sets,
-                f.topics.read
-            ])
-            .to_string(),
-        );
+        let mut binding = json!([
+            service,
+            method,
+            r.tenant,
+            actor,
+            topics.keys().collect::<Vec<_>>(),
+            kinds,
+            sources,
+            unread,
+            f.actor,
+            f.caller,
+            f.account,
+            f.tenants,
+            f.sets,
+            f.topics.read
+        ]);
+        // Said only of a credential that may not call everything, so that a
+        // cursor given to one that may, before this was said, is good still.
+        if let (Some(methods), Some(binding)) = (&f.methods, binding.as_array_mut()) {
+            binding.push(json!(methods.iter().collect::<BTreeSet<_>>()));
+        }
+        scope_hash.update(binding.to_string());
         let scope = hex::encode(scope_hash.finalize());
         let mut q = Query::new("");
         let d = self.db.dialect();
@@ -591,7 +661,7 @@ impl Transaction<'_> {
         predicates.push(format!("r.{}={tenant}", col(e, "tenant_id")?));
         let keys: Vec<_> = topics
             .keys()
-            .map(|k| q.param(Bind::Text(k.clone()), d))
+            .map(|k| q.param(Bind::Text(k.to_string()), d))
             .collect();
         predicates.push(format!(
             "r.{} IN ({})",
@@ -689,8 +759,8 @@ impl Transaction<'_> {
                     entry.1.insert(source);
                 }
             }
-            let per = topics
-                .into_iter()
+            let per = requested
+                .iter()
                 .map(|(key, topic)| {
                     let (n, s) = counts.remove(key.as_str()).unwrap_or_default();
                     json!({"topic":topic,"count":n.to_string(),"sourceCount":s.len().to_string()})

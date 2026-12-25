@@ -58,6 +58,11 @@ pub struct Frame {
     /// as before, and is not taken for nobody.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nobody: bool,
+    /// The methods the credential may call, `None` where it says none: what a
+    /// cursor is bound to, and asked of nothing here. The transport has
+    /// refused what they do not cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub methods: Option<Vec<String>>,
 }
 
 impl Frame {
@@ -82,6 +87,7 @@ impl Frame {
             counterpart: None,
             delegated: false,
             nobody: true,
+            methods: None,
             action,
         }
     }

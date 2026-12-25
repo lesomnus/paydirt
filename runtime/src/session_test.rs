@@ -48,6 +48,7 @@ fn exercise(url: &str) {
         action: "/app.RobotService/Move".into(),
         delegated: false,
         nobody: false,
+        methods: None,
     };
     let begin = || Packet::Begin {
         id: "owner".into(),
@@ -193,6 +194,7 @@ fn nobody_is_said_not_read_off_the_frame() {
     // In nobody's shape but not said to be nobody's: refused, not served.
     let shaped = Frame {
         nobody: false,
+        methods: None,
         ..nobody.clone()
     };
     assert_eq!(begin("shaped", &shaped).unwrap_err(), "unauthenticated");
