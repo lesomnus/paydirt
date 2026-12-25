@@ -13,7 +13,7 @@ jobs:
   # What a new app is made of and builds, with no service, Go reference or browser.
   new-app:
     runs-on: ubuntu-latest
-    # Expected to take about 13 minutes.
+    # About 10 minutes on 2026-12-25.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           PAYDIRT_BIN: ${{ github.workspace }}/target/debug/paydirt
   external-app:
     runs-on: ubuntu-latest
-    # Expected to take about 28 minutes.
+    # About 21 minutes on 2026-12-25.
     timeout-minutes: 55
     services:
       nats:
