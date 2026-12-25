@@ -7,15 +7,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$bin" new page-app "$work/app"
 cd "$work/app"
-# The app's own words, of which the sandbox says the same: its name, what it streams, a trail that is read.
+# The app's own word, of which the sandbox says the same: its name. What it streams and that its
+# trail is read are a new app's defaults.
 python3 - <<'PY'
 import json
 from pathlib import Path
 app = json.loads(Path("app.json").read_text())
 app["service_name"] = "Page application"
 Path("app.json").write_text(json.dumps(app))
-Path("resources.json").write_text('{"entities":["app.Tenant","app.Holder"],"previous":false}\n')
-Path("trail.json").write_text('{"reads":true}\n')
 sink = Path("src/sink.rs")
 source, found = sink.read_text(), 'Some(setting_ref::Key::Alias(alias)) => alias == "service",'
 assert found in source
