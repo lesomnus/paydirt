@@ -17,6 +17,8 @@ await cp(resolve("generated-request-streams.js"),join(root,"request-streams.js")
 await cp(resolve("generated-pair.js"),join(root,"pair.js"));
 await cp(resolve("generated-query.js"),join(root,"query.js"));
 await cp(resolve("generated-move.js"),join(root,"moves.js"));
+// The server's files again under a path of their own, as a second app's are on one page.
+for(const f of ["server.js","database.js","pkg"])await cp(join(root,"public",f),join(root,"public/second",f),{recursive:true});
 await writeFile(join(root,"harness.js"),`
 import { start } from "./sandbox.js";
 import { fromBinary, createFileRegistry } from "@bufbuild/protobuf";
@@ -60,6 +62,22 @@ export async function rename(token,id,alias){const row=await robots.get({ref:key
 export async function watch(token,id){watching=robots.watch({filters:[{ref:key(id)}]},as(token))[Symbol.asyncIterator]();return (await watching.next()).value.items.map(v=>v.value?.alias)}
 export const heard=async()=>(await watching.next()).value.items.map(v=>v.value?.alias);
 export const reset=()=>box.reset();
+// Two apps' servers on one page, each started as a page starts it, on what is built into it:
+// this app's, and it again as another app whose files are under a path of their own.
+export async function pair(){
+  const {start:open}=await import("@lesomnus/payday/sandbox");const {server,at}=await import("./descriptor.js");
+  const admin={headers:{authorization:"Plain @acme/admin"}};
+  const boxes=[await open({...server,mode:"shared"}),await open({...at("/second/"),name:"second",mode:"shared"})];
+  const robots=boxes.map(b=>createClient(RobotService,b.transport));
+  const count=()=>Promise.all(robots.map(async r=>(await r.list({},admin)).items.length));
+  try{
+    const before=await count();
+    const row=await robots[0].add({tenant:{key:{case:"alias",value:"acme"}},alias:"only-here"},admin);
+    const after=await count();
+    const other=await code(async()=>(await robots[1].get({ref:key(row.id)},admin)).alias);
+    return {roles:boxes.map(b=>b.state.role),before,after,other};
+  }finally{for(const b of boxes)b.close()}
+}
 export const close=()=>box.close();
 export async function opfs(){const names=[];for await(const [name] of (await navigator.storage.getDirectory()).entries())names.push(name);return names.sort()}
 // The page's files (payday's AssetClient, given box.assets): each request travels the
@@ -259,6 +277,14 @@ async function contract(browser,url,[tenant,other]){
     await ctx.close();
   }
   console.log("tab: a reload is a fresh, seeded database in memory, and the files go up and down through the bridge");
+
+  // The server a page starts with nothing to say: its own callers and first rows. And two on one page.
+  {
+    const ctx=await browser.newContext();const page=await open(ctx);
+    assert.deepEqual(await call(page,"pair"),{roles:["leader","leader"],before:[0,0],after:[1,0],other:"code:5"});
+    await ctx.close();
+  }
+  console.log("shared: two servers of two names on one page, each with its own callers, rows and data");
 
   const ctx=await browser.newContext();
   let fetched=0;
