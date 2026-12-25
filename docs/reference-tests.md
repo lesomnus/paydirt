@@ -1,6 +1,6 @@
 # Payday reference app tests
 
-[reference-tests.tsv](reference-tests.tsv) lists every top-level test in the Go reference app’s cmd package. The baseline is [Payday at b5302d0](https://github.com/lesomnus/payday/tree/b5302d0e38f9ddf6a66fc562ca6e78fa53fdb37b/internal/apptest/cmd). Each Go case is identified by name and its original file and line. Subtests remain part of their parent.
+[reference-tests.tsv](reference-tests.tsv) lists every top-level test in the Go reference app’s cmd package. The baseline is [Payday at 714a143](https://github.com/lesomnus/payday/tree/714a1431fa880b0eb5deaf9395aa050cdd7f89ac/internal/apptest/cmd). Each Go case is identified by name and its original file and line. Subtests remain part of their parent.
 
 A verified row identifies a Rust-side fixture exercising the corresponding observable behavior. The environment column distinguishes direct store assertions, native Connect, CLI processes, and browser dRPC with SQLite on OPFS in a separate Worker. `opensearch` in it names a running OpenSearch: `native/opensearch` is the adapter alone, and `connect/sqlite+opensearch` is the generated application's whole served stack. An evidence link in a tracked row identifies existing partial coverage. The linked issue owns the remaining assertion or implementation.
 
