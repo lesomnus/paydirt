@@ -1,17 +1,15 @@
 //! Verified native identity evidence. Deployment bindings supply application roles.
+pub(crate) mod issuer;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use connectrpc::{ConnectError, RequestContext};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use issuer::{Issuer, read, secure};
+use jsonwebtoken::{Algorithm, Validation, decode, decode_header};
 use paydirt::refusal::{Reason, refuse};
 use reqwest::{Client, Url};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
-use tokio::sync::Mutex;
+use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, ConnectError>;
 fn bad() -> ConnectError {
     ConnectError::unauthenticated("invalid or expired credential")
@@ -38,6 +36,14 @@ pub struct Config {
     pub introspection: Option<Remote>,
     pub bindings: BTreeMap<String, Value>,
     pub sessions: bool,
+    /// How long a session lives unused, in milliseconds: half an hour when
+    /// it is not said, and for ever, up to its lifetime, at zero.
+    pub session_idle_ms: Option<u64>,
+    /// `POST /session` takes an introspected token and a client certificate
+    /// too. The session is not asked about again: it goes on after the token
+    /// is revoked or the certificate has run out, for as long as a session
+    /// lasts, and without the certificate's key.
+    pub sessions_outlive_credentials: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
@@ -84,9 +90,15 @@ pub const SESSION_COOKIE: &str = "__Host-pd_session";
 /// The attributes it is set with: a browser matches the cookie to replace by
 /// name, path and domain, so one cleared at another path leaves the original
 /// where it was, and a `__Host-` one without `Secure` or `Path=/` is not
-/// stored at all.
+/// stored at all. A name without that prefix is not `Secure`, as
+/// [crate::sign_in::session::Cookies::insecure] sets it.
 pub fn cleared(name: &str) -> String {
-    format!("{name}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+    let secure = if name.starts_with("__") {
+        "Secure; "
+    } else {
+        ""
+    };
+    format!("{name}=; Path=/; {secure}HttpOnly; SameSite=Lax; Max-Age=0")
 }
 /// The evidence the session `key`, read from the cookie `name`, was signed
 /// in with: payday's `Sessions.Handler`.
@@ -101,6 +113,24 @@ pub fn cleared(name: &str) -> String {
 /// is not a cookie's cleared, which payday reads as no cookie at all.
 pub fn session(
     sessions: &paydirt_store::auth::Sessions,
+    name: &str,
+    ctx: &RequestContext,
+    key: &str,
+) -> Result<Evidence> {
+    evidence(sessions.open(key, []), name, ctx, key)
+}
+/// [session], for a stream that asks whether it still stands: not a use of
+/// the session, so a page left open does not keep it from going idle.
+pub fn session_stands(
+    sessions: &paydirt_store::auth::Sessions,
+    name: &str,
+    ctx: &RequestContext,
+    key: &str,
+) -> Result<Evidence> {
+    evidence(sessions.peek(key, []), name, ctx, key)
+}
+fn evidence(
+    found: std::result::Result<paydirt_store::auth::Session, paydirt_store::auth::Refusal>,
     name: &str,
     ctx: &RequestContext,
     key: &str,
@@ -120,7 +150,7 @@ pub fn session(
     };
     // The session before the identity a page expects of it, so a dead one is
     // cleared whatever the page was made for.
-    let s = sessions.open(key, []).map_err(|_| gone())?;
+    let s = found.map_err(|_| gone())?;
     for h in ctx.headers().get_all("payday-identity") {
         let expected = h
             .to_str()
@@ -137,59 +167,37 @@ pub fn session(
     e.live().map_err(|_| gone())?;
     Ok(e)
 }
-struct Keys {
-    set: JwkSet,
-    loaded: Instant,
-}
 pub struct Verifier {
     client: Client,
-    oidc: Option<Oidc>,
+    oidc: Option<(Issuer, String)>,
     remote: Option<(Url, String)>,
-    keys: Mutex<Option<Keys>>,
-}
-fn endpoint(source: &str) -> std::result::Result<Url, String> {
-    let u = Url::parse(source).map_err(|e| e.to_string())?;
-    if !u.username().is_empty()
-        || u.password().is_some()
-        || u.fragment().is_some()
-        || u.query().is_some()
-    {
-        return Err("invalid identity provider URL".into());
-    }
-    if u.scheme() != "https"
-        && !(u.scheme() == "http"
-            && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
-    {
-        return Err("identity provider requires HTTPS".into());
-    }
-    Ok(u)
-}
-async fn read<T: DeserializeOwned>(mut response: reqwest::Response, limit: usize) -> Result<T> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
-        if chunk.len() > limit.saturating_sub(bytes.len()) {
-            return Err(unavailable());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| unavailable())
 }
 impl Verifier {
     pub fn new(config: &Config) -> std::result::Result<Self, String> {
-        if let Some(o) = &config.oidc {
-            endpoint(&o.issuer)?;
-            if o.audience.is_empty() {
-                return Err("OIDC requires audience".into());
-            }
-        }
+        let oidc = config
+            .oidc
+            .as_ref()
+            .map(|o| {
+                if o.audience.is_empty() {
+                    return Err("OIDC requires audience".to_string());
+                }
+                Ok((Issuer::new(&o.issuer)?, o.audience.clone()))
+            })
+            .transpose()?;
         let remote = config
             .introspection
             .as_ref()
             .map(|r| {
-                let u = endpoint(&format!(
-                    "{}/payday.TokenService/Introspect",
-                    r.url.trim_end_matches('/')
-                ))?;
+                let u = secure(
+                    &format!(
+                        "{}/payday.TokenService/Introspect",
+                        r.url.trim_end_matches('/')
+                    ),
+                    false,
+                )?;
+                if u.query().is_some() {
+                    return Err("introspection.url has no query".to_string());
+                }
                 let token = std::env::var(&r.bearer_env)
                     .map_err(|_| "missing introspection service credential")?;
                 if token.is_empty() {
@@ -198,31 +206,13 @@ impl Verifier {
                 Ok((u, token))
             })
             .transpose()?;
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|e| e.to_string())?;
         Ok(Self {
-            client,
-            oidc: config.oidc.clone(),
+            client: issuer::client()?,
+            oidc,
             remote,
-            keys: Default::default(),
         })
     }
-    async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| unavailable())?;
-        if !response.status().is_success() {
-            return Err(unavailable());
-        }
-        read(response, 1 << 20).await
-    }
-    async fn jwt(&self, o: &Oidc, token: &str) -> Result<Evidence> {
+    async fn jwt(&self, issuer: &Issuer, audience: &str, token: &str) -> Result<Evidence> {
         let h = decode_header(token).map_err(|_| bad())?;
         if !matches!(h.alg, Algorithm::RS256 | Algorithm::ES256)
             || !matches!(h.typ.as_deref(), Some("at+jwt" | "application/at+jwt"))
@@ -234,67 +224,16 @@ impl Verifier {
             .as_deref()
             .filter(|s| !s.is_empty() && s.len() < 256)
             .ok_or_else(bad)?;
-        let mut keys = self.keys.lock().await;
-        if keys.as_ref().is_none_or(|cache| {
-            cache.loaded.elapsed() > Duration::from_secs(300)
-                || (cache.set.find(kid).is_none()
-                    && cache.loaded.elapsed() > Duration::from_secs(1))
-        }) {
-            #[derive(Deserialize)]
-            struct Discovery {
-                issuer: String,
-                jwks_uri: String,
-            }
-            let discovery: Discovery = self
-                .get(
-                    endpoint(&format!(
-                        "{}/.well-known/openid-configuration",
-                        o.issuer.trim_end_matches('/')
-                    ))
-                    .map_err(|_| unavailable())?,
-                )
-                .await?;
-            if discovery.issuer != o.issuer {
-                return Err(unavailable());
-            }
-            let jwks = endpoint(&discovery.jwks_uri).map_err(|_| unavailable())?;
-            if o.issuer.starts_with("https://") && jwks.scheme() != "https" {
-                return Err(unavailable());
-            }
-            *keys = Some(Keys {
-                set: self.get(jwks).await?,
-                loaded: Instant::now(),
-            });
-        }
-        let jwk = keys
-            .as_ref()
-            .and_then(|v| v.set.find(kid))
+        let key = issuer
+            .key(kid, h.alg, None)
+            .await
+            .map_err(|_| unavailable())?
             .ok_or_else(bad)?;
-        use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
-        if jwk
-            .common
-            .public_key_use
-            .as_ref()
-            .is_some_and(|u| u != &PublicKeyUse::Signature)
-            || jwk
-                .common
-                .key_operations
-                .as_ref()
-                .is_some_and(|ops| !ops.contains(&KeyOperations::Verify))
-            || jwk
-                .common
-                .key_algorithm
-                .is_some_and(|alg| Algorithm::try_from(alg).ok() != Some(h.alg))
-        {
-            return Err(bad());
-        }
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| bad())?;
-        drop(keys);
         let mut validation = Validation::new(h.alg);
         validation.leeway = 0;
         validation.validate_nbf = true;
-        validation.set_issuer(&[&o.issuer]);
-        validation.set_audience(&[&o.audience]);
+        validation.set_issuer(&[&issuer.url]);
+        validation.set_audience(&[audience]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         let c = decode::<Value>(token, &key, &validation)
             .map_err(|_| bad())?
@@ -336,14 +275,14 @@ impl Verifier {
             .await
             .map_err(|_| unavailable())?;
         if !reply.status().is_success() {
-            let err: Value = read(reply, 32768).await?;
+            let err: Value = read(reply, 32768).await.map_err(|_| unavailable())?;
             return Err(if err["code"] == "not_found" {
                 refuse(Reason::UnknownToken, "no such token")
             } else {
                 unavailable()
             });
         }
-        let c: Value = read(reply, 65536).await?;
+        let c: Value = read(reply, 65536).await.map_err(|_| unavailable())?;
         let id = |v: &Value| {
             STANDARD
                 .decode(v.as_str().ok_or_else(unavailable)?)
@@ -422,10 +361,10 @@ impl Verifier {
                 })
                 .map(|(_, t)| t)
                 .ok_or_else(bad)?;
-            if let Some(o) = &self.oidc
+            if let Some((issuer, audience)) = &self.oidc
                 && (self.remote.is_none() || token.matches('.').count() == 2)
             {
-                return self.jwt(o, token).await.map(Some);
+                return self.jwt(issuer, audience, token).await.map(Some);
             }
             if let Some((u, t)) = &self.remote {
                 return self.introspect(u, t, token).await.map(Some);

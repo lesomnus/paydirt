@@ -121,6 +121,20 @@ try{
      assert.deepEqual(await jar(),[],what+": the browser was told to drop it");
    }
  }finally{await browser?.close();await sdk.close()}
+ // `/session`, which the app mounts from one function: a page exchanges the credential it has for a cookie.
+ const at=(method,headers={})=>fetch("http://"+address+"/session",{method,headers});
+ const begun=await at("POST",{authorization:"Bearer "+jwt()});assert.equal(begun.status,204,await begun.clone().text());
+ const [given]=begun.headers.getSetCookie();for(const a of ["__Host-pd_session=","Secure","HttpOnly","Path=/","SameSite=Lax"])assert(given.includes(a),given);
+ const signed={cookie:given.split(";")[0]};
+ const which=await(await at("GET",signed)).json();assert.match(which.identity,/^[0-9a-f]{16}$/);assert.deepEqual([which.id,which.tenantId],[uuid(device),uuid(tenant)]);
+ await ok(await call("Who",null,{...signed,"payday-identity":which.identity}),2);
+ await denied(await call("Who",null,{...signed,"payday-identity":"other"}),"unauthenticated");
+ // A token that is asked about at each call begins no session: it would go on after the token is revoked.
+ for(const headers of [{},{authorization:"Bearer unknown"},{authorization:"Bearer opaque"}]){const r=await at("POST",headers);assert.equal(r.status,401);keeps(r)}
+ const foreign=await at("POST",{authorization:"Bearer "+jwt(),origin:"http://elsewhere.example"});assert.equal(foreign.status,403);keeps(foreign);
+ const ended=await at("DELETE",signed);assert.equal(ended.status,204);assert.deepEqual(ended.headers.getSetCookie(),[cleared]);
+ const asked=await at("GET",signed);assert.equal(asked.status,401);clears(asked);
+ await denied(await call("Who",null,signed),"unauthenticated");
  const stale=await call("Login",jwt());const proof=stale.headers.get("set-cookie").split(";")[0];
  execFileSync(process.env.GENERATED_APP,["app.Holder","Erase",JSON.stringify({id:device.toString("base64")})],{env,cwd:tmp});
  const missingHolder=await call("Who",null,{cookie:proof});
