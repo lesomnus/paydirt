@@ -131,6 +131,16 @@ fn asset(f: &Field, v: &Value) -> Result<Value> {
             }))
         })
 }
+/// A column that holds files, as a document that assigns it whole writes it.
+fn holding(shape: &paydirt::asset::Shape, v: &Value) -> Result<Value> {
+    shape.read(v).map(|(v, _)| v).map_err(|err| {
+        if err.violations.is_empty() {
+            return Fault::unsupported(err.message);
+        }
+        let of = |v: paydirt::asset::Violation| crate::Violation::new(v.field, v.description);
+        Fault::validation(err.violations.into_iter().map(of))
+    })
+}
 fn test(
     test: &Value,
     observed: Option<&Value>,
@@ -307,10 +317,13 @@ impl Plan<'_> {
                             ));
                         }
                     }
-                    self.patch[&f.json] = if matches!(f.kind.as_str(), "MESSAGE" | "JSON")
-                        && tx
-                            .policies
-                            .get(&e.name)
+                    let policy = tx.policies.get(&e.name);
+                    self.patch[&f.json] = if let Some(shape) =
+                        policy.and_then(|p| p.holds.get(&f.name))
+                    {
+                        holding(shape, &entry[op]["value"])?
+                    } else if matches!(f.kind.as_str(), "MESSAGE" | "JSON")
+                        && policy
                             .is_some_and(|p| p.assets.iter().any(|a| a["name"] == f.name.as_str()))
                     {
                         asset(f, &entry[op]["value"])?

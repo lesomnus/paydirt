@@ -1,6 +1,7 @@
 //! payday's `Store.ClaimPatch` (`asset/patch.go`): the claim of the file a
-//! patch document writes to a column, over the document as protobuf JSON.
-use super::{Asset, Error, Store, Tenant, at};
+//! patch document writes to a column, or of the files it writes in one, over
+//! the document as protobuf JSON.
+use super::{Asset, Error, Shape, Store, Tenant, at};
 use connectrpc::ErrorCode;
 use serde_json::Value;
 use std::future::Future;
@@ -152,5 +153,77 @@ where
         .expect("a claim of a file is a file");
     let mut out = doc.clone();
     out["delta"]["entries"][i]["assign"]["value"] = claimed.to_literal();
+    Ok(Some(out))
+}
+
+/// [claim_patch] of a column that holds files rather than being one (payday's
+/// `claimPatchIn`): one entry that sets it, alone in its entry and the only one
+/// that writes it, is claimed file by file and written with what the claims
+/// answered, and one that removes it is passed as it is.
+///
+/// Every other write of it is refused Unimplemented, whatever it writes: a
+/// path into the column, an insert, an append, a `nest`. Each is a change the
+/// store would merge into what the row holds, and an element with no file in
+/// it now is one a later entry could fill.
+pub async fn claim_patch_in<F, Fut>(
+    store: &Store,
+    doc: &Value,
+    column: Column,
+    shape: &Shape,
+    tenant: F,
+) -> Result<Option<Value>, Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Tenant, Error>>,
+{
+    if !writes(doc, column) {
+        return Ok(None);
+    }
+    let whole = || {
+        Error::new(
+            ErrorCode::Unimplemented,
+            format!(
+                "{}: holds files, and is written whole: set the whole field, in an entry of its own, so that the server can claim each file in it; a document that writes inside it, or writes it more than once, would store a file nobody claimed",
+                column.name
+            ),
+        )
+    };
+    let mut found = None;
+    for (i, e) in entries(doc).iter().enumerate() {
+        if let Some(first) = e["path"]["segments"].as_array().and_then(|s| s.first()) {
+            // Anything under the column is inside it.
+            if column.named(&first["field"]) {
+                return Err(whole());
+            }
+            continue;
+        }
+        let selectors = e["targets"]["selectors"].as_array();
+        for s in selectors.into_iter().flatten() {
+            // A test reads it, and does not write it.
+            if !column.named(&s["key"]["field"]) || e.get("test").is_some() {
+                continue;
+            }
+            let set = e.get("assign").is_some() || e.get("remove").is_some();
+            if !set || found.is_some() || selectors.is_some_and(|s| s.len() > 1) {
+                return Err(whole());
+            }
+            found = Some((i, e));
+        }
+    }
+    let (i, e) = found.ok_or_else(whole)?;
+    let Some(assign) = e.get("assign") else {
+        // Cleared: there is no file to claim.
+        return Ok(None);
+    };
+    let (_, places) = shape.read(&assign["value"])?;
+    if places.is_empty() {
+        return Ok(None);
+    }
+    let t = tenant().await?;
+    let mut out = doc.clone();
+    let value = &mut out["delta"]["entries"][i]["assign"]["value"];
+    store
+        .claim_at(&t, value, &places, Asset::from_literal, Asset::to_literal)
+        .await?;
     Ok(Some(out))
 }
