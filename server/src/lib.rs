@@ -1,4 +1,5 @@
 //! Native deployment listeners for generated applications.
+mod call;
 mod edge;
 use axum::{
     Router,
@@ -249,7 +250,7 @@ pub fn connect_service(router: Arc<connectrpc::Router>, spec: &Serving) -> Resul
         .methods()
         .map(|m| m.trim_start_matches('/').to_owned())
         .collect();
-    let mut service = ConnectRpcService::from_arc(router);
+    let mut service = ConnectRpcService::from_arc(router).with_interceptor(call::Around);
     if let Some(ms) = spec.deadline_ms {
         if ms == 0 {
             return Err("deadline_ms must be positive".into());

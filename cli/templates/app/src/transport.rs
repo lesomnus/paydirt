@@ -398,7 +398,8 @@ impl Database {
             .name("paydirt-database".into())
             .spawn(move || {
                 for (packet, reply) in events {
-                    let _ = reply.send(store.handle(packet));
+                    // A panic is the packet's: this thread serves every call.
+                    let _ = reply.send(store.serve(packet));
                 }
             })
             .map_err(|e| e.to_string())?;

@@ -284,6 +284,49 @@ impl Store {
             None => result,
         }
     }
+    /// [Store::handle] for a store that serves on after a panic, as the thread
+    /// that owns it does. What panics fails the packet it was met in, and what
+    /// it left half done is thrown away: a request's transaction is refused
+    /// from there on and rolled back as it ends, and one that was the packet's
+    /// own is rolled back here.
+    pub fn serve(&mut self, packet: Packet) -> Result<Value> {
+        // Read before, since the panic may take the session with it.
+        let method = match &packet {
+            Packet::Begin { frame, .. } | Packet::BeginOrigin { frame, .. } => {
+                Some(frame.action.clone())
+            }
+            _ => self.session.as_ref().map(|s| s.frame.action.clone()),
+        };
+        let within = !matches!(
+            packet,
+            Packet::Begin { .. }
+                | Packet::BeginOrigin { .. }
+                | Packet::Settle { .. }
+                | Packet::Finish { .. }
+        );
+        let run = std::panic::AssertUnwindSafe(|| self.handle(packet));
+        let panic = match std::panic::catch_unwind(run) {
+            Ok(result) => return result,
+            Err(panic) => panic,
+        };
+        let what = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let mut fault = Fault::internal(format!("panic: {what}"));
+        if let Some(method) = method {
+            fault = fault.within(&method);
+        }
+        match &mut self.session {
+            Some(session) if within => session.failed = Some(fault.clone()),
+            _ => {
+                self.session = None;
+                self.discard();
+            }
+        }
+        Err(fault)
+    }
     fn handle_packet(&mut self, packet: Packet) -> Result<Value> {
         match packet {
             Packet::Concerning { id, tenant } => {

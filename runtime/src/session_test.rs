@@ -302,3 +302,60 @@ fn postgres_label_filters() {
         exercise_label_filters(&url);
     }
 }
+
+/// What a panic leaves of a transaction the store opened itself is thrown
+/// away, whether diesel counts it or not, and the connection takes the next.
+fn exercise_discard(url: &str) {
+    let mut db = Store::open(
+        url,
+        include_str!("../../generated/storage/model.json"),
+        include_str!("../../generated/storage/policies.json"),
+    )
+    .unwrap();
+    let id = paydirt::mint(1);
+    let alias = format!("discard-{}", hex::encode(id));
+    let row = json!({"id":encoded(&id),"alias":alias});
+    let add = || Call {
+        entity: "app.Tenant".into(),
+        method: "Add".into(),
+        request: row.clone(),
+    };
+    let panicked = std::panic::AssertUnwindSafe(|| {
+        db.transaction(&Scope::Internal, |tx| -> Result<()> {
+            tx.call(add()).unwrap();
+            panic!("inside a transaction")
+        })
+    });
+    assert!(std::panic::catch_unwind(panicked).is_err());
+    db.discard();
+    assert!(
+        !db.lost,
+        "the connection is kept: a store in memory is its rows"
+    );
+    // Not there, and not in the way of the same one again.
+    db.call(&Scope::Internal, add()).unwrap();
+
+    db.db.driver().unwrap().batch("BEGIN").unwrap();
+    db.discard();
+    let get = Call {
+        method: "Get".into(),
+        request: json!({"ref":{"id":encoded(&id)}}),
+        ..add()
+    };
+    assert_eq!(db.call(&Scope::Internal, get).unwrap()["alias"], alias);
+    assert!(!db.lost);
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn sqlite_discard() {
+    exercise_discard(":memory:")
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn postgres_discard() {
+    if let Ok(url) = std::env::var("DATABASE_URL") {
+        exercise_discard(&url);
+    }
+}
