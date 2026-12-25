@@ -3,6 +3,7 @@ use crate::{
     driver::{Bind, Query},
     value,
 };
+use paydirt::refusal::Reason;
 use paydirt_model::{Dialect, Entity, Field, Scalar, quote};
 use serde_json::{Map, Value, json};
 type Object = Map<String, Value>;
@@ -655,7 +656,7 @@ impl Transaction<'_> {
                 params.push("NULL".into());
                 continue;
             } else if !f.target.is_empty() {
-                return Err(Fault::invalid(format!("{} required", f.name)));
+                return Err(Fault::field(&f.name, &format!("{} required", f.name)));
             } else if f.name == e.key {
                 return Err(Fault::invalid("primary key required"));
             } else if let Some(def) = &f.default
@@ -693,7 +694,7 @@ impl Transaction<'_> {
         }) {
             if let Some(v) = req.get(&f.json).filter(|v| !v.is_null()) {
                 let target = self.model.entity(&f.target).map_err(Fault::invalid)?;
-                self.check_reference(target, v, "")?;
+                self.check_reference(target, v, &f.name)?;
             }
         }
         Ok(())
@@ -739,7 +740,7 @@ impl Transaction<'_> {
                 == Some(f.name.as_str())
             {
                 if req.get(&f.json).is_some() {
-                    return Err(Fault::invalid("tenant stamp is server-owned"));
+                    return Err(Fault::field(&f.name, "tenant stamp is server-owned"));
                 }
                 continue;
             }
@@ -750,7 +751,7 @@ impl Transaction<'_> {
                 if let Some(t) = req.get(&f.json)
                     && value::bind(f, t)?.as_text() != value::bind(f, &row[&f.json])?.as_text()
                 {
-                    return Err(Fault::precondition("a test in the patch did not hold"));
+                    return Err(Fault::patch_test());
                 }
                 Some(q.param(
                     value::bind(f, &value::next_stamp(&row[&f.json], (self.inputs.clock)())?)?,
@@ -863,7 +864,17 @@ impl Transaction<'_> {
                 conditions.join(" AND ")
             )
         };
-        let erased = self.db.exec(q)? == 1;
+        // The one constraint a row's going can break is another row's edge to it.
+        let erased = self.db.exec(q).map_err(|f| match f.code.as_str() {
+            "failed_precondition" => Fault::refused(
+                Reason::RowInUse,
+                format!(
+                    "{} is still named by another row and cannot be erased",
+                    e.name.rsplit('.').next().unwrap_or(&e.name)
+                ),
+            ),
+            _ => f,
+        })? == 1;
         if erased {
             self.forget_references();
             self.record(e, "Erase", "Erase", &Value::Null, Some(&row), post.as_ref())?;
@@ -1010,12 +1021,13 @@ pub(crate) fn check_reference(
     let parts = key_parts(e, key).map_err(|f| Fault::field(at, &f.message))?;
     // key_parts has found the one key the reference is by.
     let name = key.as_object().and_then(|o| o.keys().next()).unwrap();
-    let base = join(at, name);
+    // `name` is a field's or an index's in JSON; a path is of proto names.
+    let base = join(at, &heck::AsSnakeCase(name).to_string());
     for (f, v) in parts {
         let path = if *name == f.json {
             base.clone()
         } else {
-            join(&base, &f.json)
+            join(&base, &f.name)
         };
         let checked = if is_alias(f) {
             v.as_str()

@@ -3,6 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use connectrpc::{ConnectError, RequestContext};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use paydirt::refusal::{Reason, refuse};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -337,7 +338,7 @@ impl Verifier {
         if !reply.status().is_success() {
             let err: Value = read(reply, 32768).await?;
             return Err(if err["code"] == "not_found" {
-                bad()
+                refuse(Reason::UnknownToken, "no such token")
             } else {
                 unavailable()
             });

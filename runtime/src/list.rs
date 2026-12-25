@@ -51,63 +51,76 @@ impl Transaction<'_> {
     }
     fn filters(&mut self, e: &Entity, q: &mut Query, fs: &[Value], spec: &Value) -> Result<String> {
         if fs.len() > crate::MOST_FILTERS {
-            return Err(Fault::invalid(format!(
-                "at most {} filters",
-                crate::MOST_FILTERS
-            )));
+            return Err(
+                Fault::invalid(format!("at most {} filters", crate::MOST_FILTERS)).at("filters"),
+            );
         }
-        let mut any = Vec::new();
-        for filter in fs {
-            let mut and = Vec::new();
-            for (name, v) in filter
-                .as_object()
-                .ok_or_else(|| Fault::invalid("filter must be a message"))?
-            {
-                if name == "ref" {
-                    for (f, part) in self.key_parts(e, v)? {
-                        and.push(self.same(q, f, part)?);
+        let any = fs
+            .iter()
+            .enumerate()
+            .map(|(i, filter)| {
+                self.filter(e, q, filter, spec)
+                    .map_err(|err| err.at(&format!("filters[{i}]")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(format!("({})", any.join(" OR ")))
+    }
+    fn filter(
+        &mut self,
+        e: &Entity,
+        q: &mut Query,
+        filter: &Value,
+        spec: &Value,
+    ) -> Result<String> {
+        let mut and = Vec::new();
+        for (name, v) in filter
+            .as_object()
+            .ok_or_else(|| Fault::invalid("filter must be a message"))?
+        {
+            if name == "ref" {
+                self.check_reference(e, v, "ref")?;
+                for (f, part) in self.key_parts(e, v)? {
+                    and.push(self.same(q, f, part)?);
+                }
+            } else {
+                let name = spec["by"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v["name"].as_str())
+                    .find(|field| heck::AsLowerCamelCase(*field).to_string() == *name)
+                    .ok_or_else(|| Fault::invalid("undeclared filter"))?;
+                let f = e.field(name).map_err(Fault::invalid)?;
+                if f.collection == "map" {
+                    let entries = v
+                        .as_object()
+                        .ok_or_else(|| Fault::field(name, "expected label map"))?;
+                    if entries.is_empty() {
+                        continue;
                     }
-                } else {
-                    let name = spec["by"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v["name"].as_str())
-                        .find(|field| heck::AsLowerCamelCase(*field).to_string() == *name)
-                        .ok_or_else(|| Fault::invalid("undeclared filter"))?;
-                    let f = e.field(name).map_err(Fault::invalid)?;
-                    if f.collection == "map" {
-                        let entries = v
-                            .as_object()
-                            .ok_or_else(|| Fault::invalid("expected label map"))?;
-                        if entries.is_empty() {
-                            continue;
-                        }
-                        if entries.values().any(|value| !value.is_string()) {
-                            return Err(Fault::invalid("expected string label values"));
-                        }
-                        let dialect = self.db.dialect();
-                        let wanted = q.param(Bind::Text(v.to_string()), dialect);
-                        let column = quote(&f.column());
-                        and.push(match dialect {
-                            Dialect::Postgres => format!("r.{column}::jsonb @> {wanted}::jsonb"),
-                            Dialect::Sqlite => format!(
-                                "NOT EXISTS (SELECT 1 FROM json_each({wanted}) want WHERE NOT EXISTS \
+                    if entries.values().any(|value| !value.is_string()) {
+                        return Err(Fault::field(name, "expected string label values"));
+                    }
+                    let dialect = self.db.dialect();
+                    let wanted = q.param(Bind::Text(v.to_string()), dialect);
+                    let column = quote(&f.column());
+                    and.push(match dialect {
+                        Dialect::Postgres => format!("r.{column}::jsonb @> {wanted}::jsonb"),
+                        Dialect::Sqlite => format!(
+                            "NOT EXISTS (SELECT 1 FROM json_each({wanted}) want WHERE NOT EXISTS \
                                  (SELECT 1 FROM json_each(r.{column}) have WHERE have.key=want.key \
                                   AND have.type='text' AND have.value=want.value))"
-                            ),
-                        });
-                    } else {
-                        and.push(self.same(q, f, v)?);
-                    }
+                        ),
+                    });
+                } else {
+                    and.push(self.same(q, f, v).map_err(|err| err.at(name))?);
                 }
             }
-            if and.is_empty() {
-                return Err(Fault::invalid("filter names nothing"));
-            }
-            any.push(format!("({})", and.join(" AND ")));
         }
-        Ok(format!("({})", any.join(" OR ")))
+        if and.is_empty() {
+            return Err(Fault::invalid("filter names nothing"));
+        }
+        Ok(format!("({})", and.join(" AND ")))
     }
     pub(crate) fn list(&mut self, e: &Entity, req: &Value) -> Result<Value> {
         let spec = &self
@@ -137,7 +150,7 @@ impl Transaction<'_> {
         {
             let orders = spec["orders"]
                 .as_array()
-                .ok_or_else(|| Fault::invalid("unknown list order"))?;
+                .ok_or_else(|| Fault::invalid("unknown list order").at("order"))?;
             let entry = orders
                 .iter()
                 .enumerate()
@@ -147,7 +160,7 @@ impl Transaction<'_> {
                             .as_str()
                             .is_some_and(|n| order_name == format!("{prefix}{}", n.to_uppercase()))
                 })
-                .ok_or_else(|| Fault::invalid("unknown list order"))?
+                .ok_or_else(|| Fault::invalid("unknown list order").at("order"))?
                 .1;
             tag = entry["name"].as_str().unwrap().into();
             columns = &entry["order"];
@@ -173,7 +186,7 @@ impl Transaction<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         if let Some(token) = req["after"].as_str().filter(|s| !s.is_empty()) {
-            let bad = || Fault::invalid("cursor does not match list order");
+            let bad = || Fault::invalid("cursor does not match list order").at("after");
             let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| bad())?;
             let values: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| bad())?;
             let prefix = usize::from(!tag.is_empty());
@@ -183,8 +196,9 @@ impl Transaction<'_> {
             let mut equals = Vec::new();
             let mut after = Vec::new();
             for ((f, desc), v) in order.iter().zip(&values[prefix..]) {
-                let v = from_cursor(f, v)?;
-                let b = value::bind(f, &v)?;
+                let b = from_cursor(f, v)
+                    .and_then(|v| value::bind(f, &v))
+                    .map_err(|_| bad())?;
                 let param = q.param(b, self.db.dialect());
                 let col = format!("r.{}", quote(&f.column()));
                 let mut leg = equals.clone();

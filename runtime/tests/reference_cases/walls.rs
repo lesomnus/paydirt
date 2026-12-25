@@ -1206,3 +1206,20 @@ fn concurrent_entitlement_limit_serializes_a_write_while_an_unlocked_read_allows
         }
     });
 }
+
+// payday's account.ErrInNone: an account in no tenant, whose call names none.
+#[test]
+fn an_account_in_no_tenant_is_refused_for_that() {
+    backends(|f, url, _| {
+        let err = f
+            .open(url, &f.policies, false)
+            .handle(Packet::ResolveAccount {
+                account: paydirt::mint(9).to_vec(),
+                bound: None,
+                selector: String::new(),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "failed_precondition");
+        assert_eq!(err.reason, Some(paydirt::refusal::Reason::NoTenant));
+    });
+}

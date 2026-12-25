@@ -143,11 +143,7 @@ fn test(
     } else {
         return Err(Fault::invalid("missing patch test condition"));
     };
-    if ok {
-        Ok(())
-    } else {
-        Err(Fault::precondition("a test in the patch did not hold"))
-    }
+    if ok { Ok(()) } else { Err(Fault::patch_test()) }
 }
 
 struct Plan<'a> {
