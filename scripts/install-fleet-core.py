@@ -104,14 +104,6 @@ for old, new in [
     source = source.replace(old, new)
 lib.write_text(source)
 
-# The upstream test page authenticates with Plain @acme/admin. Only this reference fixture trusts it.
-worker=app / "src/worker.rs"
-source=worker.read_text()
-needle=".allow_general_writes(general_writes);"
-if needle in source:
-    worker.write_text(source.replace(needle, """.allow_general_writes(general_writes)
-        .with_resolver(|ctx| Ok((ctx.headers().get("authorization").and_then(|v|v.to_str().ok())==Some("Plain @acme/admin")).then(||"sdk-admin".to_owned())));"""))
-
 # Install a policy on the transaction-owning store used by the external native server.
 main = app / "src/main.rs"
 source = main.read_text()
