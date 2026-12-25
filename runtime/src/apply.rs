@@ -488,7 +488,7 @@ impl Transaction<'_> {
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 4096)
             .ok_or_else(|| Fault::invalid("expected a nonempty patch delta"))?;
-        let row = self.lookup_at(e, &req["ref"], true, "ref")?;
+        let row = self.lookup_at(e, &req["ref"], Some(crate::crud::Lock::Write), "ref")?;
         let mut plan = Plan {
             row: &row,
             patch: json!({"ref":req["ref"]}),

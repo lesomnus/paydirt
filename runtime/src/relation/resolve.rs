@@ -22,7 +22,7 @@ impl Transaction<'_> {
                 .entity(r["entity"].as_str().unwrap_or_default())
                 .map_err(Fault::invalid)?;
             let at = r["at"].as_str().unwrap_or_default();
-            match self.lookup_at(e, &r["ref"], false, at) {
+            match self.lookup_at(e, &r["ref"], None, at) {
                 Ok(row) => {
                     let key = e.key().map_err(Fault::invalid)?;
                     names.push(json!({ "key": row[&key.json] }));

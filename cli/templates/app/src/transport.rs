@@ -1356,8 +1356,7 @@ impl Database {
         let call = Call {
             entity: entity.into(),
             method: method.into(),
-            request: serde_json::to_value(request)
-                .map_err(|_| ConnectError::invalid_argument("invalid request"))?,
+            request: paydirt::refusal::request(request)?,
         };
         if let Some(guard) = &self.relations {
             let out = self.decided(guard, ctx, id, call).await?;
@@ -1696,8 +1695,7 @@ impl Database {
         entity: &'static str,
         request: &I,
     ) -> connectrpc::ServiceResult<connectrpc::ServiceStream<O>> {
-        let request = serde_json::to_value(request)
-            .map_err(|_| ConnectError::invalid_argument("invalid watch request"))?;
+        let request = paydirt::refusal::request(request)?;
         let key_of = |id: &serde_json::Value| {
             use base64::Engine;
             let raw = base64::engine::general_purpose::STANDARD
