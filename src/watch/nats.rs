@@ -1,5 +1,7 @@
 //! Core NATS adapter. Each native interest is installed before a Watch becomes ready.
-use super::{Broker, Change, Event, Interest, Result, Subscription, route_key, service_of, wire};
+use super::{
+    Broker, Change, Event, Interest, Result, Subscription, backlog, route_key, service_of, wire,
+};
 use futures_util::{StreamExt, future::BoxFuture, stream::SelectAll};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -115,6 +117,23 @@ impl Nats {
             .collect()
     }
 }
+/// The event a message completes, if it does.
+fn read(parts: &mut wire::Receiver, data: &[u8]) -> Result<Option<Event>> {
+    if data.len() <= 24 {
+        return Err("short NATS fragment".into());
+    }
+    let id = Uuid::from_bytes(data[0..16].try_into().unwrap());
+    let index = u32::from_be_bytes(data[16..20].try_into().unwrap()) as usize;
+    let count = u32::from_be_bytes(data[20..24].try_into().unwrap()) as usize;
+    parts.accept(id, index, count, &data[24..])
+}
+/// What reads for one subscriber, and unsubscribes as it leaves.
+struct Pump(tokio::task::JoinHandle<()>);
+impl Drop for Pump {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 impl Broker for Nats {
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>> {
         Box::pin(async move {
@@ -128,23 +147,35 @@ impl Broker for Nats {
             if generation.has_changed().unwrap_or(true) {
                 return Err("NATS registration interrupted".into());
             }
-            Ok(async_stream::try_stream!{
-                let mut parts=wire::Receiver::default();
-                loop{
-                    let msg=tokio::select!{
+            let (feed, waiting) = backlog();
+            // Read whether or not the subscriber takes, so that what waits is
+            // counted here and not in the client, where a message that finds
+            // no room is a gap for every stream of this connection.
+            let pump = tokio::spawn(async move {
+                let mut parts = wire::Receiver::default();
+                let cause = loop {
+                    let msg = tokio::select! {
                         biased;
-                        _=generation.changed()=>Err("NATS watch disconnected; reconnect"),
-                        _=wire::expiration(parts.deadline())=>Err("incomplete NATS publication"),
-                        msg=streams.next()=>msg.ok_or("NATS subscription ended"),
-                    }?;
-                    let data=msg.payload;
-                    if data.len()<=24{Err("short NATS fragment")?}
-                    let id=Uuid::from_bytes(data[0..16].try_into().unwrap());
-                    let index=u32::from_be_bytes(data[16..20].try_into().unwrap()) as usize;
-                    let count=u32::from_be_bytes(data[20..24].try_into().unwrap()) as usize;
-                    if let Some(e)=parts.accept(id,index,count,&data[24..])?.filter(|e|interest.accepts(e)){yield Arc::new(e)}
-                }
-            }.boxed())
+                        _=generation.changed()=>break "NATS connection interrupted".to_owned(),
+                        _=wire::expiration(parts.deadline())=>break "incomplete NATS publication".to_owned(),
+                        msg=streams.next()=>msg,
+                    };
+                    let Some(msg) = msg else {
+                        break "NATS subscription ended".to_owned();
+                    };
+                    match read(&mut parts, &msg.payload) {
+                        Ok(Some(event)) if interest.accepts(&event) => {
+                            if !feed.put(Arc::new(event)) {
+                                return;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => break e,
+                    }
+                };
+                feed.lost("nats", &cause);
+            });
+            Ok(waiting.holding(Pump(pump)))
         })
     }
     fn publish(&self, event: Event) -> BoxFuture<'_, Result<()>> {

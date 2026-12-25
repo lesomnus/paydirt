@@ -4256,10 +4256,10 @@ async fn a_stream_that_falls_behind_while_its_checks_wait_is_ended_as_any_slow_o
     let mut w = subscribe(&s, "").await;
     added(&s.writer, paydirt::mint(ROBOT), "first", b.tenant).await;
     tokio::time::timeout(Duration::from_secs(5), entered.notified())
-        .await
-        .expect("the first image was not asked about");
-    for i in 0..=paydirt::watch::BACKLOG {
-        added(&s.writer, paydirt::mint(ROBOT), &format!("more-{i}"), b.tenant).await;
+        .await.expect("the first image was not asked about");
+    for n in 0..=paydirt::watch::BACKLOG / 1000 {
+        let more: Vec<_> = (0..1000).map(|i| json!({"tenant":key(b.tenant),"alias":format!("more-{n}-{i}")})).collect();
+        assert_eq!(ask!(s.writer.robots, add_many, json!({"items":more})).code(), "Ok");
     }
     release.notify_one();
     loop {

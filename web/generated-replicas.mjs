@@ -167,9 +167,9 @@ with sqlite3.connect(sys.argv[1]) as db:
     // A queue far longer than a subscriber's backlog, all of it of the row this stream is
     // about, is drained without cutting the stream off.
     const robots=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
-    const open=robots.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:20000})[Symbol.asyncIterator]();
+    const open=robots.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:60000})[Symbol.asyncIterator]();
     assert.equal((await open.next()).value.items.length,1);
-    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000) INSERT INTO "pd_app__Outbox" SELECT ${queued.map((v,i)=>columns[i]==="f1"?"randomblob(16)":v).join()} FROM n`);
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO "pd_app__Outbox" SELECT ${queued.map((v,i)=>columns[i]==="f1"?"randomblob(16)":v).join()} FROM n`);
     const cut=open.next().then(()=>"another change",e=>String(e));
     for(let i=0;i<400 && count("Outbox");i++)await delay(20);
     assert.equal(count("Outbox"),0);

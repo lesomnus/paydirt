@@ -472,6 +472,9 @@ pub fn schema_advice(root: &Path) -> Result<()> {
                 "wiring: draining requires a broker, outbox and a positive drain_every_ms".into(),
             );
         }
+        if w["outbox"] == true && broker == "none" {
+            return Err("wiring: watch.outbox: true with watch.broker: none queues every change for a broker there is not".into());
+        }
         if broker == "nats" && w["dsn"].as_str().unwrap_or_default().is_empty() {
             return Err("wiring: watch.dsn required for NATS".into());
         }
