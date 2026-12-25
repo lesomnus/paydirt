@@ -192,6 +192,10 @@ impl Connection {
             url.split(':').next().unwrap_or("")
         )))
     }
+    /// Whether the database answers, asked with a statement that reads no row.
+    pub fn ping(&mut self) -> Result<()> {
+        self.driver()?.batch("SELECT 1")
+    }
     pub(crate) fn driver(&mut self) -> Result<&mut dyn Driver> {
         match self {
             #[cfg(feature = "postgres")]

@@ -77,9 +77,11 @@ struct Search {
     #[serde(default)]
     options: paydirt::search::Options,
 }
+/// The app's schema, every file it imports with it.
+const DESCRIPTORS: &[u8] = include_bytes!("../generated/storage/descriptors.binpb");
 /// The full name of the message each RPC path takes, from the app's descriptors.
 fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Error>> {
-    let pool = buffa_reflect::DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    let pool = buffa_reflect::DescriptorPool::decode(DESCRIPTORS)?;
     Ok(pool
         .services()
         .flat_map(|s| {
@@ -88,6 +90,25 @@ fn rpc_inputs() -> Result<std::collections::HashMap<String, String>, Box<dyn Err
                 .collect::<Vec<_>>()
         })
         .collect())
+}
+/// The tables of the files kept in the app's database, for `migrate`. Of
+/// app.json it reads `assets` alone.
+async fn migrate_files(url: &str) -> Result<(), Box<dyn Error>> {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default)]
+        assets: paydirt::asset::Config,
+    }
+    let bytes = match fs::read("app.json") {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let only: Only = serde_json::from_slice(&bytes)?;
+    if only.assets.database {
+        only.assets.store_in(Some(paydirt_store::files_connector(url))).await?;
+    }
+    Ok(())
 }
 /// Whether app.json names a search engine, for the commands that write
 /// without serving: every write of a searched row then puts a line on the
@@ -185,6 +206,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
             [_, cmd, flag] if cmd == "env" && matches!(flag.as_str(), "-h" | "--help") => { println!("config env [--set]"); Ok(()) },
             _ => Err("usage: config env [--set]".into()),
         };
+    }
+    // Brings the database into shape and serves nothing, for a deployment that
+    // migrates in a step of its own. The server does the same as it opens the
+    // store, so nothing has to run this. It needs the database, and of the
+    // configuration nothing but where the files are kept.
+    if args.first().map(String::as_str) == Some("migrate") {
+        if args.len() > 1 {
+            return Err("expected migrate, with nothing after it".into());
+        }
+        paydirt_store::Store::open(&url, MODEL, POLICIES)?;
+        migrate_files(&url).await?;
+        return Ok(());
     }
     if let [command, tenant, config]=args.as_slice() && command=="past-expire" {
         #[derive(Deserialize)]
@@ -303,7 +336,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(std::env::VarError::NotPresent) => config.listen,
         Err(e) => return Err(e.into()),
     };
-    let principals = std::env::var(paydirt::environment::PAYDIRT_PRINCIPALS).unwrap_or_else(|_| "{}".into());
+    // Who may call is said, or nothing is served: an app that was told nothing
+    // would answer every call as if its caller were wrong.
+    let principals = match std::env::var(paydirt::environment::PAYDIRT_PRINCIPALS) {
+        Ok(principals) => principals,
+        Err(std::env::VarError::NotPresent)
+            if config.authentication.as_ref().is_some_and(|a| {
+                a.oidc.is_some() || a.introspection.is_some() || a.sessions || !a.bindings.is_empty()
+            }) => "{}".into(),
+        Err(std::env::VarError::NotPresent) => return Err(
+            "nothing says how a credential is read, so nothing is served: set PAYDIRT_PRINCIPALS to the JSON map of bearer tokens to who they are ('{}' serves what is public and nobody else), or name oidc, introspection, sessions or bindings under authentication in app.json".into(),
+        ),
+        Err(e) => return Err(e.into()),
+    };
     let broker = config.watch.connect(&url).await?;
     // The engine the deployment names, and none for none: whether a write is
     // queued for it, whether the loop that keeps its index runs, and what a
@@ -500,6 +545,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     // The message each RPC takes, which a body that is not one is told it is not.
     config.serving.inputs = rpc_inputs()?;
+    config.serving.descriptors = Some(DESCRIPTORS);
+    // What probes this process, at `/healthz` and `/readyz`: it is ready while
+    // the database answers, until it is told to stop.
+    let ping = paydirt_store::Ping::new(&url)?;
+    let ready = Arc::new(paydirt_server::ready::Ready::default().check(move || {
+        let said = ping.ask();
+        async move { said.await.map_err(|e| e.to_string()) }
+    }));
+    config.serving.ready = Some(ready.clone());
+    let drain = Duration::from_millis(config.serving.drain_ms);
     let (routes, files) = serve(db.clone(), config.service_name.clone());
     // The app's own routes, which serve a request as a call of an RPC through
     // the same router the calls are served with (`paydirt_server::webcall`).
@@ -513,7 +568,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = paydirt_server::Host::bind_with_routes(addr, config.serving, &config.service_name, routes, http)
         .await
         .map_err(|e| e as Box<dyn Error>)?;
-    let stop = async {
+    let told = async {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
@@ -524,10 +579,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         let _ = tokio::signal::ctrl_c().await;
     };
+    // With a drain, everything goes on as it was until it is over, the workers
+    // with it; one of them that fails, or a listener, ends it.
     workers
-        .run(lease, stop, move |stop| async move {
+        .run(lease, ready.stop(told, drain), move |stop| async move {
             let served=listener.serve(stop).await.map_err(|e| e.to_string());
-            db.flush_access().await.map_err(|e|e.to_string())?;
+            // What was read while the server stopped, written when nothing is
+            // answered any longer. A database that does not answer costs those
+            // rows, and not the exit.
+            tokio::time::timeout(Duration::from_secs(2), db.flush_access())
+                .await
+                .map_err(|_| "access: the record waiting to be written was lost as the server stopped: the database did not answer".to_owned())?
+                .map_err(|e|e.to_string())?;
             served
         })
         .await

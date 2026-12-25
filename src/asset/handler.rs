@@ -940,6 +940,19 @@ struct Head<'a> {
     headers: &'a HeaderMap,
 }
 
+/// A file that is no store's, as [Handler] serves a stored one: a range, a
+/// conditional request on the `ETag` of `h`, `HEAD`. What a server's built page
+/// is served by.
+pub async fn serve_file(
+    method: &Method,
+    headers: &HeaderMap,
+    h: HeaderMap,
+    f: Box<dyn BlobReader>,
+    size: u64,
+) -> Response {
+    serve_content(Head { method, headers }, h, f, size, None).await
+}
+
 /// The file as Go's `http.ServeContent` serves one: a range, a conditional
 /// request on the ETag and the time it was added, `HEAD`.
 async fn serve_content(

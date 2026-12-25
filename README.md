@@ -15,10 +15,10 @@ cd inventory
 paydirt entity add --tenanted --watch Gauge .
 paydirt gen
 paydirt doctor
-cargo run
+PAYDIRT_PRINCIPALS='{}' cargo run
 ```
 
-In another terminal in the app directory, `node client.mjs` reads the deployment's public Setting over Connect. The native server uses `paydirt.sqlite3` by default. Set `DATABASE_URL` to a PostgreSQL URL to use PostgreSQL. `cargo run -- gauge --help` shows the generated operator commands. Remote calls use `PAYDIRT_URL` and `PAYDIRT_TOKEN`. The local provisioning command `cargo run -- app.Tenant Add '{"alias":"acme"}'` uses the binary's database connection. Configure the native token map with `PAYDIRT_PRINCIPALS`. The app README describes the token and ID format.
+In another terminal in the app directory, `node client.mjs` reads the deployment's public Setting over Connect. The native server uses `paydirt.sqlite3` by default. Set `DATABASE_URL` to a PostgreSQL URL to use PostgreSQL. `cargo run -- gauge --help` shows the generated operator commands. Remote calls use `PAYDIRT_URL` and `PAYDIRT_TOKEN`. The local provisioning command `cargo run -- app.Tenant Add '{"alias":"acme"}'` uses the binary's database connection. Configure the native token map with `PAYDIRT_PRINCIPALS`; `{}` lets nobody in and serves what is public. A server told neither this nor an `authentication` that reads a credential does not start. The app README describes the token and ID format.
 
 | App developer writes | Paydirt generates |
 | --- | --- |
@@ -103,6 +103,21 @@ To regenerate this repository's fixture, run `paydirt gen` at the root. The Type
 ## Updating a stored schema
 
 The generated app checks its stored ORM model and physical database layout at startup. Field numbers identify existing columns across protobuf field renames. New tables, nullable columns, supported default-valued columns and index changes run in a single transaction. A unique index that conflicts with existing data rolls back its migration. Removing a stored column, changing its key/type or adding a required field that needs a backfill reports a version or schema error. The upgrade suite exercises both dialects with rows written against the previous generated model.
+
+`APP migrate` does the same and exits, for a deployment that migrates in a step of its
+own. It needs `DATABASE_URL` and nothing else; of `app.json`, if there is one, it reads
+where the files are kept, and makes their tables if that is the database. Nothing has to
+run it: a server migrates as it opens its store, and never refuses one for not being
+migrated. Several may start together: they migrate one after another.
+
+An index the schema does not declare stays as it is and stops nothing: one a DBA adds is
+theirs. A unique constraint, a column or a table that is not the schema's still does.
+
+The store keeps one row that says which app migrated it, the build, the time and the
+number of the format (`paydirt_store`'s own, now 1). The build and the time are of the
+last open that changed something. A server, `migrate` and every command that opens the
+store refuse one another app wrote or a newer Paydirt did, before they change or serve
+anything. A store from before the row is marked the next time it is opened.
 
 ### Computed read resources
 
@@ -190,6 +205,40 @@ The [composition consumer](tests/composition/lib.rs), run by
 [`scripts/test-composition.sh`](scripts/test-composition.sh), declares a tenanted
 entity and a computed projection, then tests layer order, authorization,
 forwarding and default Unimplemented responses without linking any database.
+
+### Probes, a stop, reflection and the page
+
+What follows is of the `serving` entry of `app.json`, on both listeners.
+
+`GET /healthz` answers `ok` while the process answers. `GET /readyz` answers `ok` when
+the database does, and 503 with `not ready` when it does not within 800 ms or with
+`stopping` in a drain; why is in the log and not in the answer, which anybody can read.
+The question has a connection to the database of its own. Behind a `tls.client_ca`, a
+prober needs a certificate as every caller does.
+
+On `SIGTERM` the server closes its listeners, answers what it is answering, and after 5
+seconds cuts what is left, an open Watch among it. Then it writes the access record that
+is waiting, for 2 seconds at most. With `drain_ms` it first goes on as it was for that
+long with `/readyz` at 503, for a balancer that has to notice; whatever sends the signal
+has to wait `drain_ms` and 7 seconds before it kills.
+
+`allow_reflection: true` serves gRPC's reflection (`v1` and `v1alpha`), for `grpcurl` and
+its like. It tells the whole schema to anybody, with no credential, and is off unless
+said. It lists the services of the schema and not itself.
+
+`page: {"dir": "dist"}` serves a built single-page app beside the calls: a file by its
+path, 404 for one missing under `assets` (or the directory `assets` names, where files are
+cached for good, so their names must change with their content), and `index.html` for
+every other path. The probes, the app's own routes, the files' and the calls come first.
+`headers` adds headers to each answer; no Content-Security-Policy is set unless it is
+there. A file is read whole for each request, a range is one part, and nothing is
+compressed: put a proxy in front for more. Everything in the directory is public.
+
+An app made before this keeps its `src/main.rs` and has `page` and the
+stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`
+from the current `src/main.rs`; for reflection, `config.serving.descriptors`; for the
+command, `migrate` and `migrate_files`; for the refusal to serve with no authenticator,
+the reading of `PAYDIRT_PRINCIPALS`.
 
 ### Watch brokers and the outbox
 

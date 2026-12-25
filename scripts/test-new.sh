@@ -84,6 +84,10 @@ RS
 cargo test --quiet --test core --test extension
 cargo build --quiet
 target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
+# Who may call is said, or nothing is served; an empty map is an answer.
+if PAYDIRT_LISTEN=127.0.0.1:0 timeout 20 "$target/debug/sample-app" 2>../unserved; then exit 1; fi
+grep -q 'nothing says how a credential is read, so nothing is served: set PAYDIRT_PRINCIPALS' ../unserved
+export PAYDIRT_PRINCIPALS='{}'
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export PAYDIRT_PRINCIPALS='{"reader":{"tenant":"0199c3f42a1080008001000000000001"}}'
 PAYDIRT_LISTEN="127.0.0.1:$port" "$target/debug/sample-app" &

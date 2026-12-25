@@ -34,6 +34,8 @@ mod past;
 pub mod past_expiry;
 mod past_facts;
 mod past_values;
+#[cfg(not(target_arch = "wasm32"))]
+mod ping;
 pub mod relation;
 mod relations;
 pub mod resource;
@@ -55,6 +57,8 @@ pub use driver::files_connector;
 pub use notify::TopicGrants;
 use paydirt::refusal::{self, ConnectError, Reason};
 use paydirt_model::Model;
+#[cfg(not(target_arch = "wasm32"))]
+pub use ping::Ping;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Frame, Packet, PrincipalRow};
