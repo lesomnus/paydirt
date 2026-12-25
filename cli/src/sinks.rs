@@ -194,6 +194,7 @@ pub fn generate(work: &Path) -> Result<()> {
             writeln!(published, "\"{package}.{short}Service\" => true,")?;
         }
     }
+    let holding = policies.values().any(|p| p.get("holds").is_some());
     for (name, policy) in policies {
         let assets: Vec<&Value> = policy["assets"].as_array().into_iter().flatten().collect();
         claims.extend(
@@ -278,8 +279,14 @@ pub fn generate(work: &Path) -> Result<()> {
         let fields = assets
             .iter()
             .map(|a| {
+                // The shape of a column that holds files, read once.
+                let holds = policy["holds"].get(a["name"].as_str().unwrap_or_default());
+                let holds = holds.map_or("None".to_owned(), |shape| {
+                    let shape = shape.to_string();
+                    format!("Some(||{{static SHAPE:::std::sync::LazyLock<::paydirt::asset::Shape>=::std::sync::LazyLock::new(||::paydirt::asset::Shape::parse({shape:?}));&SHAPE}})")
+                });
                 format!(
-                    "::paydirt::asset::gate::Field{{name:{:?},json:{:?},number:{},immutable:{}}}",
+                    "::paydirt::asset::gate::Field{{name:{:?},json:{:?},number:{},immutable:{},holds:{holds}}}",
                     a["name"].as_str().unwrap_or_default(),
                     a["json"].as_str().unwrap_or_default(),
                     a["number"].as_u64().unwrap_or_default(),
@@ -660,10 +667,11 @@ pub fn generate(work: &Path) -> Result<()> {
     let refusal = if claims.is_empty() {
         "Ok(())".to_owned()
     } else {
-        let what = if claims.len() == 1 {
-            "is a file"
-        } else {
-            "are files"
+        let what = match (claims.len(), holding) {
+            (1, false) => "is a file",
+            (1, true) => "is a file, or holds files,",
+            (_, false) => "are files",
+            (_, true) => "are files, or hold files,",
         };
         format!(
             "if store.is_some() {{ return Ok(()) }} Err({:?}.into())",

@@ -4526,6 +4526,27 @@ pub fn mount_with(
     );
     crate::resource::mount(router, db, layers.public_methods(), search)
 }
+/// A generated write `closed` names (payday's `grpcx.ErrClosed`): what writes
+/// the row is an operation of the app's own, beneath the gate, and `why` says it.
+#[allow(dead_code)]
+fn closed_to_callers(action: &str, why: &str) -> ::connectrpc::ConnectError {
+    let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+    ::connectrpc::ConnectError::unimplemented(
+        format!(
+            "{action} is not served; it is how the servers write, not how a caller asks{why}"
+        ),
+    )
+}
+/// A generated write of an entity in no tenant, which nothing narrows, that
+/// `global: {writes: {}}` does not open (payday's `gate.ErrGlobal`).
+#[allow(dead_code)]
+fn global_to_callers(action: &str) -> ::connectrpc::ConnectError {
+    ::connectrpc::ConnectError::permission_denied(
+        format!(
+            "{action}: this entity is global, its rows in no tenant, and its writes are not open to callers"
+        ),
+    )
+}
 /// The gate a request of the file route is run through as the call
 /// `/payday.AssetService/Upload` or `/Download` (payday's `webcall`): the
 /// credential, the grants, the rate limit, the roles, the tenant policy, the

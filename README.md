@@ -231,6 +231,14 @@ writes. A write behind the gate is stored as written. A tenant's Add that sets a
 file is refused; attach the file with a Patch. protoc-gen-pd refuses a file the
 gate could not claim for one tenant.
 
+A field may also hold files: a message with a `payday.Asset` in it at any depth,
+payday's `EditableImage` among them, or a list or a map of them. Each file in it is
+claimed in place, a refusal is at its path (`picture.variants[1].file.ref.digest`),
+and `asset_refs` counts each place that holds one. The field is written whole: an
+Apply assigns or removes it in an entry of its own, and one that writes inside it
+is refused `Unimplemented`. Of protobuf's own messages an Apply writes only a
+`Timestamp` inside such a field; set one that holds another with a Patch.
+
 The native server does not start with such a field and no store. Name a directory
 in `app.json`, keep the files in the app's database, or hand a store in with `Database::with_assets`
 (`paydirt::asset::Config::on` over any `paydirt::asset::flob::Stores`):

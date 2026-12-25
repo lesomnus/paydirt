@@ -77,7 +77,8 @@ pub fn ref_of(a: &Asset) -> Result<Option<Held>, (Held, String)> {
 /// What a stored column value refers to, as the read of every row counts it
 /// (payday's `assetRefOf`): nothing for no file or an embedded one, and a
 /// `ref` this server did not write as a digest of no tenant. A value that is
-/// not a `payday.Asset` at all refers to nothing.
+/// not a `payday.Asset` at all refers to nothing. A column that holds files
+/// rather than being one is read by [Shape::held](super::Shape::held).
 pub fn held_by(stored: &serde_json::Value) -> Option<Held> {
     let a = Asset::from_json(stored).ok()?;
     match ref_of(&a) {

@@ -343,6 +343,10 @@ pub struct Policy {
     /// request writes them, and a row refers to their files all the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stamped_assets: Vec<String>,
+    /// What each of the fields above holds, by name, where it holds files --
+    /// a message, a list or a map of them -- rather than being one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<String, paydirt::asset::Shape>,
 }
 pub type Policies = BTreeMap<String, Policy>;
 /// Time and identity sources shared by all writes in a store, including nested writes.

@@ -518,9 +518,9 @@ impl Database {
             .ok_or_else(|| ConnectError::internal("invalid tenant of an alias"))
     }
     /// Every file a row of this app refers to (payday's generated
-    /// `AssetRefs`), by the columns that are a `payday.Asset`, claimed or
-    /// stamped: a tenant and a digest for each row that holds one, as often
-    /// as rows hold it. Read below the wall -- every tenant's rows, and a row
+    /// `AssetRefs`), by the columns that are a `payday.Asset` or hold
+    /// them, claimed or stamped: a tenant and a digest for each place of a row
+    /// that holds one, as often as rows hold it. Read below the wall -- every tenant's rows, and a row
     /// erased by a stamp with them -- a column at a time, a page at a time; a
     /// read that fails is yielded, and is the end. A `ref` this server did not
     /// write is a digest of no tenant, every tenant's.

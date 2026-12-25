@@ -35,19 +35,19 @@ aftercmd_test.go	88	TestAnAppIsToldAfterAUnaryCall	not-applicable			-	pins pdcmd
 aftercmd_test.go	123	TestNothingIsToldOfACallThatWasNotMade	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	183	TestAfterIsRefusedWhereThereIsNoOneCall	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
 aftercmd_test.go	208	TestAfterReadsAPathAsTheCommandLineDoes	not-applicable			-	pins pdcmd.Tree.After, the Go API an app extends the Go command tree with
-asset_image_test.go	56	TestAnEditableImageIsClaimedFileByFileAndReadBackAsWritten	tracked			203	
-asset_image_test.go	121	TestAFileNobodyUploadedInAnEditableImageIsRefusedAtItsPlace	tracked			203	
-asset_image_test.go	148	TestAnEditableImageIsReplacedWhole	tracked			203	
-asset_image_test.go	232	TestEraseNowCountsEachPlaceOfAnEditableImage	tracked			203	
-asset_nested_test.go	73	TestAFileInsideAColumnGoesUpIsWrittenOnARowAndComesDown	tracked			203	
-asset_nested_test.go	137	TestAFileNobodyUploadedInsideAColumnIsRefusedAtItsPlace	tracked			203	
-asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	tracked			203	
-asset_nested_test.go	258	TestAPatchClaimsTheWholeColumnItWrites	tracked			203	
-asset_nested_test.go	358	TestAnApplyWritesTheColumnItClaimed	tracked			203	
-asset_nested_test.go	424	TestAWriteInsideAColumnThatHoldsFilesIsRefused	tracked			203	
-asset_nested_test.go	483	TestAnAddManyRefusalSaysWhichItemAndWhereInTheColumn	tracked			203	
-asset_nested_test.go	519	TestAWriteBehindTheGateIsNotClaimedInsideAColumn	tracked			203	
-asset_nested_test.go	538	TestEraseNowCountsEveryFileInsideAColumn	tracked			203	
+asset_image_test.go	56	TestAnEditableImageIsClaimedFileByFileAndReadBackAsWritten	verified	connect/sqlite	tests/fleet/nested.rs#L529	-	
+asset_image_test.go	121	TestAFileNobodyUploadedInAnEditableImageIsRefusedAtItsPlace	verified	connect/sqlite	tests/fleet/nested.rs#L561	-	
+asset_image_test.go	148	TestAnEditableImageIsReplacedWhole	verified	connect/sqlite	tests/fleet/nested.rs#L577	-	
+asset_image_test.go	232	TestEraseNowCountsEachPlaceOfAnEditableImage	verified	connect/sqlite	tests/fleet/nested.rs#L627	-	
+asset_nested_test.go	73	TestAFileInsideAColumnGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/nested.rs#L210	-	
+asset_nested_test.go	137	TestAFileNobodyUploadedInsideAColumnIsRefusedAtItsPlace	verified	connect/sqlite	tests/fleet/nested.rs#L252	-	
+asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	tracked	connect/sqlite	tests/fleet/nested.rs#L275	204	a file uploaded for the caller's own tenant is refused on the row since b5302d0, inside a column as on it; the fixture holds the rest
+asset_nested_test.go	258	TestAPatchClaimsTheWholeColumnItWrites	verified	connect/sqlite	tests/fleet/nested.rs#L300	-	
+asset_nested_test.go	358	TestAnApplyWritesTheColumnItClaimed	verified	connect/sqlite	tests/fleet/nested.rs#L374	-	
+asset_nested_test.go	424	TestAWriteInsideAColumnThatHoldsFilesIsRefused	verified	connect/sqlite	tests/fleet/nested.rs#L414	-	
+asset_nested_test.go	483	TestAnAddManyRefusalSaysWhichItemAndWhereInTheColumn	verified	connect/sqlite	tests/fleet/nested.rs#L447	-	
+asset_nested_test.go	519	TestAWriteBehindTheGateIsNotClaimedInsideAColumn	verified	connect/sqlite	tests/fleet/nested.rs#L474	-	
+asset_nested_test.go	538	TestEraseNowCountsEveryFileInsideAColumn	verified	connect/sqlite	tests/fleet/nested.rs#L485	-	
 asset_test.go	91	TestAFileGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L267	-	
 asset_test.go	146	TestAFileOfAnotherTenantIsNotClaimedByItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L326	-	
 asset_test.go	218	TestACallerOfSeveralTenantsClaimsInTheRowsTenant	verified	connect/sqlite	tests/fleet/assets.rs#L357	-	
