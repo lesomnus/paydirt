@@ -2269,3 +2269,6 @@ mod refused;
 
 #[path = "reference_cases/trail.rs"]
 mod trail;
+
+#[path = "reference_cases/process.rs"]
+mod process;
