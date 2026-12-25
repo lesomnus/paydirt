@@ -31,6 +31,10 @@ SANDBOX_PROJECT="$work/app" SANDBOX_NAME=page-app SANDBOX_SERVICE="Page applicat
 # The page builds on what is published, and serves from under a path.
 cd "$work/app/sandbox"
 npm ci --no-audit --no-fund
+# A page in TypeScript has the types of the two files it imports.
+cp "$repo/scripts/fixtures/sandbox-page.ts" page.ts
+npx --yes --package typescript@5.9.3 tsc --strict --noEmit --target es2022 --lib es2022,dom,dom.iterable \
+  --module esnext --moduleResolution bundler page.ts
 npx vite build --base /second/ --logLevel warn
 grep -Rq '/second/' dist/assets
 test -f dist/server.js -a -f dist/pkg/app_bg.wasm

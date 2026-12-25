@@ -26,12 +26,12 @@ serde_json = "1"
 hex = "0.4"
 chrono-tz="0.10"
 chrono={version="0.4",features=["wasmbind"]}
-paydirt = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c"}
+paydirt = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372"}
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-paydirt-server = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c"}
-paydirt = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c",features=["watch-postgres","watch-nats","search-index","search-opensearch","assets-s3","assets-sql","asset-client"]}
-paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c",features=["postgres","sqlite","workers","relations","assets-sql"]}
+paydirt-server = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372"}
+paydirt = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372",features=["watch-postgres","watch-nats","search-index","search-opensearch","assets-s3","assets-sql","asset-client"]}
+paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372",features=["postgres","sqlite","workers","relations","assets-sql"]}
 connectrpc = {version="=0.8.2",default-features=false,features=["server","client-tls"]}
 buffa-reflect = {version="0.9.2", default-features=false, features=["serde","text-format"]}
 gtmpl = "0.7.1"
@@ -42,7 +42,7 @@ uuid="1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c"}
+paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372"}
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
@@ -51,7 +51,7 @@ bytes = "1"
 drpc-rs = { git = "https://github.com/lesomnus/drpc-rs", rev = "4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12" }
 web-sys = { version = "0.3", features = ["MessagePort"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-paydirt-test = {git="https://github.com/lesomnus/paydirt",rev="83c42c215faf387da69d71e7029d998e3e048f4c"}
+paydirt-test = {git="https://github.com/lesomnus/paydirt",rev="bf6f3e02841674a2d3769fb9c935eea054945372"}
 chrono = "0.4"
 
 [profile.release]

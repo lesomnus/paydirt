@@ -57,4 +57,14 @@ Every case of the browser suite passes.
 
 A Chromium that Playwright installs is all the browser part needs beside the build tools, so it runs outside CI too.
 
+### Held outside the suites and the ledger
+
+These are the contract's, and neither a page-side case nor a case of `cmd`.
+
+| Contract | Held by |
+| --- | --- |
+| Section 2, a descriptor a page in TypeScript takes for payday's `Server` | `scripts/test-sandbox.sh`, which compiles `scripts/fixtures/sandbox-page.ts` against the `.d.ts` files `sandbox init` writes |
+| Section 3, one policy on both doors, asked before a method is said to be closed (`TestThePagesDoorsHaveOnePolicy`) | `web/generated-sandbox.mjs` |
+| Section 5, what an identifier, an alias and a slug may be written as (`internal/vectors/vectors.json`) | `runtime/tests/vectors.rs`: every vector but the one of a number no byte holds, which a `u8` cannot say |
+
 What only Go tests hold (payday's contract, section 8) is [the ledger](reference-tests.md)'s. `web/generated-reason.mjs` and `web/generated-search.mjs` are evidence of it and not copies of `reason.test.ts` and `search.test.ts`: they port `reason_test.go` and the search cases of `cmd`.

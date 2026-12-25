@@ -49,7 +49,7 @@ Payday TypeScript Connect client
   → MessagePort → Rust storage Worker (Diesel + SQLite) → memory, or OPFS
 ```
 
-Inside an app, run `paydirt sandbox init`, then `npm ci`, `npm run build:wasm` and `npm run dev` in `sandbox/`. Building requires the `wasm32-unknown-unknown` Rust target, Clang, an LLVM archiver and `wasm-bindgen-cli` 0.2.130. `sandbox/descriptor.js` is all a page knows of the server: its `name`, which is the app's, and the URLs of its `worker` and main module (`url`), which stay the same from build to build. `sandbox/sandbox.js` is the app's own file and calls Payday's `start` with that descriptor. A web client passes `box.transport` to its generated Connect client and calls `box.close()` on shutdown.
+Inside an app, run `paydirt sandbox init`, then `npm ci`, `npm run build:wasm` and `npm run dev` in `sandbox/`. Building requires the `wasm32-unknown-unknown` Rust target, Clang, an LLVM archiver and `wasm-bindgen-cli` 0.2.130. `sandbox/descriptor.js` is all a page knows of the server: its `name`, which is the app's, and the URLs of its `worker` and main module (`url`), which stay the same from build to build. A `.d.ts` beside each of the two types them for a page in TypeScript; an app whose `sandbox/` is older copies both from a new one. `sandbox/sandbox.js` is the app's own file and calls Payday's `start` with that descriptor. A web client passes `box.transport` to its generated Connect client and calls `box.close()` on shutdown.
 
 **Who is calling.** A page calls as `authorization: Plain @<tenant>/<holder>`, by alias, or `Plain <identifier>` of a holder, and is believed: there is nobody else in the page to lie to. No header, or one that names nobody, is `Unauthenticated`. The code that believes it is compiled for the browser only, and a native server has none of it. A holder so named is granted every method, which is what the reads of the trail ask for; a role policy still narrows it by its name, `@<tenant>/<holder>`.
 
@@ -233,6 +233,22 @@ every other path. The probes, the app's own routes, the files' and the calls com
 `headers` adds headers to each answer; no Content-Security-Policy is set unless it is
 there. A file is read whole for each request, a range is one part, and nothing is
 compressed: put a proxy in front for more. Everything in the directory is public.
+
+Beside a page, a request at a service's path is a call only when it says that it is one,
+as payday reads it: by a content type of gRPC's or of Connect's streams, by
+`Connect-Protocol-Version`, or by the `connect=` query of a Connect GET. Every Connect and
+gRPC client says so; a JSON POST by hand needs `Connect-Protocol-Version: 1`, and without
+it is answered 405 as the page is. Where no page is served nothing else is at those paths,
+and such a POST is still served as a call, which payday answers 404.
+
+A call that panics is answered `internal error`, said on the log as `panic (/pkg.Service/Method): …`,
+and leaves its connection and the server serving; so does one that panics in the store's
+thread, whose transaction is thrown away. A method the deployment made public serves
+a call whose credential names nobody here -- a session this server does not know, whose
+cookie is cleared, an expired or unknown token -- as nobody's, and says why on the log; one
+that could not be asked about is `Unavailable`. An app
+made before this takes `store.serve(packet)`, and the uses of `refused` in
+`authorize_cost`, from the current `src/transport.rs` for the last two.
 
 An app made before this keeps its `src/main.rs` and has `page` and the
 stop once `paydirt upgrade` has run. For the probes and the drain take `ping`, `ready` and `ready.stop(told, drain)`

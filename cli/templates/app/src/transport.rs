@@ -400,7 +400,8 @@ impl Database {
             .name("paydirt-database".into())
             .spawn(move || {
                 for (packet, reply) in events {
-                    let _ = reply.send(store.handle(packet));
+                    // A panic is the packet's: this thread serves every call.
+                    let _ = reply.send(store.serve(packet));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -884,36 +885,73 @@ impl Database {
         });
         let presented = token.is_some();
         let mut principal = token.and_then(|t| self.principals.get(t)).cloned();
+        // A credential that names nobody here, on a method that needs nobody:
+        // the call is nobody's, and is refused as this says where it cannot be.
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut refused: Option<ConnectError> = None;
         #[cfg(not(target_arch = "wasm32"))]
         if principal.is_none()
             && let Some(auth) = &self.providers
-            && let Some(e) = if opened {
-                self.evidence(&ctx).cloned()
-            } else {
-                auth.verify(&ctx).await?
-            }
         {
-            let selected=auth.principal(&e,&action)?;
-            if auth.uses_session(&ctx)? && let Some(actor)=selected.frame.actor.as_ref().filter(|a|paydirt::has_domain(a,2)) {
-                let session=ctx.extensions().get::<Session>().map(|s|s.0.clone());
-                let _guard=if session.is_none(){Some(self.lock.lock_arc().await)}else{None};
-                self.send(Packet::SessionHolder{session,tenant:selected.frame.tenant.clone(),actor:actor.clone()}).await?;
+            let read = async {
+                let Some(e) = (if opened {
+                    self.evidence(&ctx).cloned()
+                } else {
+                    auth.verify(&ctx).await?
+                }) else {
+                    return Ok(None);
+                };
+                let selected=auth.principal(&e,&action)?;
+                if auth.uses_session(&ctx)? && let Some(actor)=selected.frame.actor.as_ref().filter(|a|paydirt::has_domain(a,2)) {
+                    let session=ctx.extensions().get::<Session>().map(|s|s.0.clone());
+                    let _guard=if session.is_none(){Some(self.lock.lock_arc().await)}else{None};
+                    self.send(Packet::SessionHolder{session,tenant:selected.frame.tenant.clone(),actor:actor.clone()}).await?;
+                }
+                Ok::<_, ConnectError>(Some((selected, e)))
+            };
+            match read.await {
+                Ok::<_, ConnectError>(Some((selected, e))) => {
+                    principal = Some(selected);
+                    ctx.extensions_mut().insert(providers::Verified(e));
+                }
+                Ok(None) => {}
+                // Not of a call already admitted, whose caller is asked about
+                // again; nor a credential that could not be asked about, which
+                // is Unavailable.
+                Err(e) if public
+                    && !direct
+                    && e.code == connectrpc::ErrorCode::Unauthenticated
+                    && ctx.extensions().get::<providers::Verified>().is_none() =>
+                {
+                    refused = Some(e);
+                }
+                Err(e) => return Err(e),
             }
-            principal = Some(selected);
-            ctx.extensions_mut().insert(providers::Verified(e));
         }
         #[cfg(target_arch = "wasm32")]
         if principal.is_none() && resolved.is_none() {
             principal = self.believed(&mut ctx).await?;
         }
         let Some(mut principal) = principal else {
+            let refused = refused
+                .or_else(|| presented.then(|| refuse(Reason::UnknownToken, "no such token")));
             if public
                 && !direct
-                && ctx.header("authorization").is_none()
                 && ["payday-presence", "payday-subject", "payday-recorded"]
                     .iter()
                     .all(|k| ctx.header(*k).is_none())
             {
+                // The caller is told nothing of what was wrong, so the log is;
+                // but the cookie of a session this server does not know is
+                // cleared, or the page would send it with every call.
+                if let Some(e) = &refused {
+                    paydirt::log::say(&format!(
+                        "level=WARN msg=\"a credential refused, and its call served as nobody\" method={action} cause={:?}",
+                        e.message.as_deref().unwrap_or_default()
+                    ));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    paydirt_server::call::say(&ctx, e.response_headers());
+                }
                 if shut {
                     return Err(closed(&action));
                 }
@@ -929,8 +967,8 @@ impl Database {
                 ctx.extensions_mut().insert(frame);
                 return Ok(ctx);
             }
-            if presented {
-                return Err(refuse(Reason::UnknownToken, "no such token"));
+            if let Some(e) = refused {
+                return Err(e);
             }
             return Err(ConnectError::unauthenticated(
                 "recognized credential required",

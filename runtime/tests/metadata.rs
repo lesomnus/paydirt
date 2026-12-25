@@ -1,5 +1,5 @@
 use paydirt_store::{
-    domain::Domains,
+    domain::{Domains, word},
     header::{Field, Header},
     paydirt_model::Model,
 };
@@ -8,20 +8,20 @@ use serde_json::json;
 #[test]
 fn historical_and_qualified_names_survive_ambiguity() {
     let mut d = Domains::default();
-    d.register("a.WorkCell", 9, "").unwrap();
-    d.formerly("a.Arm", 9, "").unwrap();
+    d.register("a.WorkCell", 9, &word("WorkCell", "")).unwrap();
+    d.formerly("a.Arm", 9, "arm").unwrap();
     assert_eq!(d.lookup("a.Arm"), Some(9));
     assert_eq!(d.domain_of("arm"), Some(9));
     assert_eq!(d.name(9), "work-cell");
-    d.register("b.Arm", 10, "").unwrap();
+    d.register("b.Arm", 10, "arm").unwrap();
     assert_eq!(d.domain_of("arm"), Some(10));
-    d.register("c.Arm", 11, "").unwrap();
+    d.register("c.Arm", 11, "arm").unwrap();
     assert_eq!(d.domain_of("arm"), None);
     assert_eq!(d.lookup("c.Arm"), Some(11));
-    d.register("b.Site", 9, "").unwrap();
+    d.register("b.Site", 9, "site").unwrap();
     assert_eq!(d.name(9), "domain(9)");
     assert!(d.entries().all(|(id, _)| id != 9));
-    assert!(d.register("b.Site", 12, "").is_err());
+    assert!(d.register("b.Site", 12, "site").is_err());
 }
 #[test]
 fn header_distinguishes_declared_empty_and_absent_fields() {

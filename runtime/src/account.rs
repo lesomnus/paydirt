@@ -132,20 +132,14 @@ impl Transaction<'_> {
         }
         let selector = selector.trim();
         if !selector.is_empty() {
-            let (column, bind) = if let Some(id) = paydirt::parse_id(selector) {
-                if id == [0; 16] {
-                    return Err(Fault::invalid("nil tenant selector"));
-                }
+            // A UUID no app makes is read as an alias, which it may be.
+            let id = paydirt::parse_id(selector).filter(|id| paydirt::domain_of(id).is_some());
+            let (column, bind) = if let Some(id) = id {
                 (key, Bind::Bytes(id.to_vec()))
             } else {
-                let alias = selector
-                    .strip_prefix('@')
-                    .unwrap_or(selector)
-                    .trim()
-                    .to_ascii_lowercase();
-                if !paydirt::rbac::alias(&alias) {
-                    return Err(Fault::invalid("invalid tenant selector"));
-                }
+                let alias = selector.strip_prefix('@').unwrap_or(selector);
+                let alias = crate::naming::parse(alias)
+                    .map_err(|_| Fault::invalid("invalid tenant selector"))?;
                 (t.field("alias").map_err(Fault::invalid)?, Bind::Text(alias))
             };
             let param = q.param(bind, d);

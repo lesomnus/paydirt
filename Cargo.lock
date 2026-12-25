@@ -2385,6 +2385,7 @@ dependencies = [
  "drpc-rs 0.1.0 (git+https://github.com/lesomnus/drpc-rs?rev=4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12)",
  "futures-util",
  "hex",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "jsonwebtoken",

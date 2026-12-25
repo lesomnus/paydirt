@@ -65,6 +65,7 @@ copyfile(repo / "tests/fleet/spicedb.rs", app / "tests/spicedb.rs")
 copyfile(repo / "tests/fleet/spicedb.zed", app / "tests/spicedb.zed")
 copyfile(repo / "tests/fleet/trail.rs", app / "tests/trail.rs")
 copyfile(repo / "tests/fleet/process.rs", app / "tests/process.rs")
+copyfile(repo / "tests/fleet/panics.rs", app / "tests/panics.rs")
 # The SpiceDB adapter, which the spicedb and coverage cases install as an app does.
 cargo = app / "Cargo.toml"
 source = cargo.read_text()

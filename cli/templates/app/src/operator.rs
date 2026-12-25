@@ -8,6 +8,7 @@ use __APP_CRATE__::{proto, transport::POLICIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, Kind, MessageDescriptor};
 use connectrpc::client::{ClientConfig, HttpClient};
+use paydirt_store::slug::{self, Slug};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -75,36 +76,31 @@ fn reference(v: &str, entity: &str) -> Result<Value> {
     let domains = __APP_CRATE__::transport::domains();
     let short = entity.rsplit('.').next().unwrap_or(entity).to_ascii_lowercase();
     let expected = domains.lookup(entity);
-    if let Ok(id) = uuid::Uuid::parse_str(v) {
+    if let Some(id) = paydirt::parse_id(v) {
         if let Some(domain) = expected {
-            domains.check_id(id.as_bytes(), domain)?;
+            domains.check_id(&id, domain)?;
         }
-        return Ok(json!({"id":STANDARD.encode(id.as_bytes())}));
+        return Ok(json!({"id":STANDARD.encode(id)}));
     }
-    let (name, suffix) = v.rsplit_once('#').unwrap_or((v, ""));
-    if !suffix.is_empty() {
-        let kind = suffix.to_ascii_lowercase();
-        let actual = domains.domain_of(&kind);
-        if expected.is_some() && actual.is_none() {
-            let names = domains.entries().map(|(_, n)| n).collect::<Vec<_>>().join(", ");
-            return Err(format!("unknown kind {kind}. Expected one of {names}").into());
-        }
-        if actual != expected || (actual.is_none() && kind != short) {
-            return Err(format!("expected {short}, got {kind}").into());
-        }
+    // The mark tells a name from an identifier, so it is asked for here.
+    if !slug::is(v) {
+        return Err("expected UUID or @name".into());
     }
-    let name = name.strip_prefix('@').ok_or("expected UUID or @name")?;
-    if name.is_empty() {
-        return Err("empty row name".into());
-    }
-    if let Some((tenant, alias)) = name.split_once('/') {
-        if tenant.is_empty() || alias.is_empty() {
-            return Err("expected @tenant/alias".into());
-        }
-        Ok(json!({"slug":{"tenant":{"alias":tenant.trim().to_ascii_lowercase()},"alias":alias.trim().to_ascii_lowercase()}}))
-    } else {
-        Ok(json!({"alias":name.trim().to_ascii_lowercase()}))
-    }
+    let name = match expected {
+        Some(domain) => Slug::parse(v, domains)?.expect(domain, domains)?,
+        // A type that declares no domain is called by its own name alone.
+        None => match v.split_once('#') {
+            Some((_, kind)) if !kind.trim().eq_ignore_ascii_case(&short) => {
+                return Err(format!("expected {short}, got {}", kind.trim()).into());
+            }
+            Some((name, _)) => Slug::parse(name, domains)?,
+            None => Slug::parse(v, domains)?,
+        },
+    };
+    Ok(match name.tenant() {
+        Some(tenant) => json!({"slug":{"tenant":{"alias":tenant},"alias":name.alias()}}),
+        None => json!({"alias":name.alias()}),
+    })
 }
 // Interpret only descriptor-declared types, including map values and repeated refs.
 fn translate(
@@ -399,7 +395,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
                 let name = args.next().ok_or("missing order")?;
                 body["order"] = json!(order(meta["input"].as_str().unwrap_or_default(), name)?);
             }
-            v if name.is_none() && (v.starts_with('@') || uuid::Uuid::parse_str(v).is_ok()) => {
+            v if name.is_none() && (slug::is(v) || paydirt::parse_id(v).is_some()) => {
                 name = Some(reference(v, entity)?)
             }
             v if name.is_none() && !v.starts_with(['{', '-']) && v.contains('=') => {

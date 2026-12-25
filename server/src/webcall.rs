@@ -289,14 +289,6 @@ pub fn refuse(err: ConnectError, said: &HeaderMap) -> Response {
 pub async fn recover(method: &str, route: impl Future<Output = Response>) -> Response {
     match std::panic::AssertUnwindSafe(route).catch_unwind().await {
         Ok(res) => res,
-        Err(p) => {
-            let what = p
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| p.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
-            paydirt::log::say(&format!("panic ({method}): {what}"));
-            refuse(ConnectError::internal("internal error"), &HeaderMap::new())
-        }
+        Err(p) => refuse(crate::call::panicked(method, p), &HeaderMap::new()),
     }
 }

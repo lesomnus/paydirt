@@ -858,7 +858,10 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
             let message: crate::proto::payday::Asset = ::serde_json::from_value(call.request.to_json()).unwrap_or_default();
             let mut extensions = ::paydirt::asset::handler::http::Extensions::new();
             if let Some(peer) = call.peer { extensions.insert(peer); }
-            let ctx = RequestContext::new(call.headers.clone()).with_extensions(extensions);
+            #[allow(unused_mut)]
+            let mut ctx = RequestContext::new(call.headers.clone()).with_extensions(extensions);
+            #[cfg(not(target_arch = "wasm32"))]
+            let told = ::paydirt_server::call::Told::of(&mut ctx);
             // What the call answered with besides the message, which the
             // file's answer carries as a call's would; a refusal carries its own.
             let mut said = ::paydirt::asset::handler::Said::default();
@@ -894,6 +897,8 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                     Err(e) => Err(attempt.failed(&self.db, e).await),
                 }
             }.await;
+            #[cfg(not(target_arch = "wasm32"))]
+            told.before(&mut said.headers);
             (result, said)
         })
     }

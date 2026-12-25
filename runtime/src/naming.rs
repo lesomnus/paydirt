@@ -26,7 +26,11 @@ pub fn required(request: NameRequest<'_>) -> Result<String> {
     parse(request.given)
 }
 
-pub(crate) fn parse(given: &str) -> Result<String> {
+/// The alphabet a made-up name is of: no `i`, `l` or `o` to be misread.
+pub const ALPHABET: &str = "abcdefghjkmnpqrstuvwxyz";
+
+/// The alias `given` is stored as: the room around it taken off, and folded.
+pub fn parse(given: &str) -> Result<String> {
     let folded = given.trim().to_ascii_lowercase();
     if paydirt::rbac::alias(&folded) {
         Ok(folded)
@@ -42,7 +46,7 @@ pub fn names(request: NameRequest<'_>) -> Result<String> {
     if !request.given.is_empty() {
         return parse(request.given);
     }
-    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz";
+    let letters = ALPHABET.as_bytes();
     let mut alias = String::with_capacity(7);
     while alias.len() < 7 {
         let mut random = [0; 8];
@@ -50,9 +54,9 @@ pub fn names(request: NameRequest<'_>) -> Result<String> {
         for byte in random
             .into_iter()
             .map(usize::from)
-            .filter(|n| *n < 256 - 256 % ALPHABET.len())
+            .filter(|n| *n < 256 - 256 % letters.len())
         {
-            alias.push(ALPHABET[byte % ALPHABET.len()] as char);
+            alias.push(letters[byte % letters.len()] as char);
             if alias.len() == 7 {
                 break;
             }

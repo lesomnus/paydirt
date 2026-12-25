@@ -568,6 +568,7 @@ async fn a_page_is_served_beside_the_rest() {
     let post = |path: &str| {
         c.post(format!("{}{path}", v.url))
             .header("content-type", "application/json")
+            .header("connect-protocol-version", "1")
             .body("{}")
             .send()
     };

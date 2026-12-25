@@ -392,3 +392,76 @@ async fn a_sign_in_without_sessions_or_at_two_issuers_is_refused_as_it_starts() 
     assert!(start(json!({})).unwrap_err().contains("authentication.sessions"));
     assert!(start(oidc("https://other.example")).unwrap_err().contains("one issuer"));
 }
+
+/// A session this server no longer has is nobody's: on a method the deployment
+/// made public the call is served as one with no cookie is, and the cookie is
+/// cleared; on another it is refused, and cleared too.
+#[tokio::test]
+async fn a_session_that_is_gone_is_nobody_on_a_public_method() {
+    let app = app().await;
+    let mut b = Browser::default();
+    app.issuer.sign_in_as("ann@sso");
+    b.visit(&app.at("/oidc/login")).await;
+    let left = b.cookies.clone();
+    b.send("DELETE", &app.at("/session"), &[], "").await;
+
+    let ask = json!({"ref": {"tenant": {"id": STANDARD.encode(tenant())}}}).to_string();
+    let public = app.at("/app.SettingService/Get");
+    let nobody = Browser::default().send("POST", &public, &[JSON], &ask).await;
+    assert_ne!(nobody.status, 401, "{}", nobody.body);
+    assert!(!nobody.headers.contains_key("set-cookie"));
+
+    b.cookies = left.clone();
+    let r = b.send("POST", &public, &[JSON], &ask).await;
+    assert_eq!((r.status, r.body), (nobody.status, nobody.body.clone()));
+    let cleared = format!("{SESSION}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+    assert_eq!(r.headers["set-cookie"], cleared);
+    assert!(b.cookies.is_empty(), "the page does not send it again");
+    let r = b.send("POST", &public, &[JSON], &ask).await;
+    assert_eq!((r.status, r.body), (nobody.status, nobody.body));
+
+    b.cookies = left;
+    let r = b.send("POST", &app.at("/app.RobotService/List"), &[JSON], "{}").await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    assert_eq!(r.headers["set-cookie"], cleared);
+}
+
+/// payday's "a credential that is no good is nobody on a public method"
+/// (`auth/grpc_test.go`): a token nothing holds, a scheme nothing reads and a
+/// certificate of nobody here are served as a call with none is, and refused
+/// where the method asks who is calling. A token that could not be asked about
+/// is neither.
+#[tokio::test]
+async fn a_credential_that_is_no_good_is_nobody_on_a_public_method() {
+    let ask = json!({"ref": {"tenant": {"id": STANDARD.encode(tenant())}}}).to_string();
+    let post = async |app: &App, path: &str, authorization: Option<&str>| {
+        let mut headers = vec![JSON];
+        headers.extend(authorization.map(|v| ("authorization", v)));
+        let r = Browser::default().send("POST", &app.at(path), &headers, &ask).await;
+        (r.status, r.body)
+    };
+    const PUBLIC: &str = "/app.SettingService/Get";
+    const CLOSED: &str = "/app.RobotService/Get";
+    let app = app().await;
+    let nobody = post(&app, PUBLIC, None).await;
+    assert_ne!(nobody.0, 401, "{}", nobody.1);
+    for bad in ["Bearer nope", "Bearer ", "Basic bm9wZTpub3Bl"] {
+        assert_eq!(post(&app, PUBLIC, Some(bad)).await, nobody, "{bad}");
+        let refused = post(&app, CLOSED, Some(bad)).await;
+        assert_eq!(refused.0, 401, "{bad}: {}", refused.1);
+    }
+
+    let app = app_with(json!({}), json!({}), |c| c, Some("a-stranger")).await;
+    assert_eq!(post(&app, PUBLIC, None).await, nobody);
+    assert_eq!(post(&app, CLOSED, None).await.0, 401);
+
+    // Nothing listens there.
+    let away = json!({"introspection": {
+        "url": "http://127.0.0.1:9/", "bearer_env": "CARGO_MANIFEST_DIR",
+    }});
+    let app = app_with(away, json!({}), |c| c, None).await;
+    for path in [PUBLIC, CLOSED] {
+        let r = post(&app, path, Some("Bearer nope")).await;
+        assert_eq!(r.0, 503, "{path}: {}", r.1);
+    }
+}

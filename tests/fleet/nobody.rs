@@ -404,3 +404,28 @@ async fn a_stream_for_nobody_is_sent_nothing_the_relations_decide() {
     assert!(e.take_listings().is_empty(), "the lister was asked nothing");
     s.task.abort();
 }
+
+/// A token no principal of the deployment is named by is nobody's on a public
+/// method and is told so on another, in payday's words (`auth/grpc_test.go`);
+/// one that is known is served as who it names.
+#[tokio::test]
+async fn a_token_nothing_holds_is_nobody_on_a_public_method() {
+    const PUBLIC: &[&str] = &[THING_LIST];
+    let s = served_with(PUBLIC, None).await;
+    let thing = id_of(&s.under("shared.Thing", "Add", json!({"alias":"global"})));
+    s.opened_for_nobody();
+    let unknown = things(&s.endpoint, Some("Bearer nope"));
+    let listed = unknown.list(serde_json::from_value(json!({})).unwrap()).await.unwrap().into_owned();
+    assert_eq!(listed.items.len(), 1);
+    assert!(s.opened_for_nobody(), "read as nobody");
+    let get = || serde_json::from_value::<ThingGetRequest>(json!({"ref":{"id":STANDARD.encode(&thing)}})).unwrap();
+    let err = unknown.get(get()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated, "{err:?}");
+    assert_eq!(err.message.as_deref(), Some("no such token"));
+
+    let member = things(&s.endpoint, Some("Bearer member"));
+    s.opened_for_nobody();
+    member.list(serde_json::from_value(json!({})).unwrap()).await.unwrap();
+    assert!(!s.opened_for_nobody(), "read as the member");
+    s.task.abort();
+}

@@ -1,5 +1,7 @@
 use crate::{Fault, Result};
 use diesel::Connection as _;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use diesel::connection::{AnsiTransactionManager, TransactionManager as _};
 use diesel::{
     connection::SimpleConnection,
     prelude::*,
@@ -166,6 +168,26 @@ pub fn files_connector(url: &str) -> paydirt::asset::flob::SqlConnector {
     })
 }
 
+/// [Connection::discard]: the transactions diesel counts, which an unwinding
+/// one leaves counted, and then one begun by a statement, which it does not.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn discard<C>(db: &mut C) -> bool
+where
+    C: diesel::Connection<TransactionManager = AnsiTransactionManager>,
+{
+    loop {
+        let status = AnsiTransactionManager::transaction_manager_status_mut(db);
+        match status.transaction_depth() {
+            Ok(Some(_)) if AnsiTransactionManager::rollback_transaction(db).is_ok() => {}
+            Ok(None) => break,
+            _ => return false,
+        }
+    }
+    // Refused where there is none, which is what is asked for.
+    let _ = db.batch_execute("ROLLBACK");
+    db.batch_execute("BEGIN").is_ok() && db.batch_execute("ROLLBACK").is_ok()
+}
+
 pub enum Connection {
     #[cfg(feature = "postgres")]
     Postgres(PgConnection),
@@ -195,6 +217,18 @@ impl Connection {
     /// Whether the database answers, asked with a statement that reads no row.
     pub fn ping(&mut self) -> Result<()> {
         self.driver()?.batch("SELECT 1")
+    }
+    /// Rolls back whatever is open on the connection, and says whether it
+    /// takes a transaction again.
+    pub(crate) fn discard(&mut self) -> bool {
+        match self {
+            #[cfg(feature = "postgres")]
+            Self::Postgres(c) => discard(c),
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(c) => discard(c),
+            #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+            _ => false,
+        }
     }
     pub(crate) fn driver(&mut self) -> Result<&mut dyn Driver> {
         match self {

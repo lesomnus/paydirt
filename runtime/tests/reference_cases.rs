@@ -2275,3 +2275,6 @@ mod trail;
 
 #[path = "reference_cases/process.rs"]
 mod process;
+
+#[path = "reference_cases/panics.rs"]
+mod panics;

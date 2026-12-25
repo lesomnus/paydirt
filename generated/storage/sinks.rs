@@ -4901,8 +4901,11 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
             if let Some(peer) = call.peer {
                 extensions.insert(peer);
             }
-            let ctx = RequestContext::new(call.headers.clone())
+            #[allow(unused_mut)]
+            let mut ctx = RequestContext::new(call.headers.clone())
                 .with_extensions(extensions);
+            #[cfg(not(target_arch = "wasm32"))]
+            let told = ::paydirt_server::call::Told::of(&mut ctx);
             let mut said = ::paydirt::asset::handler::Said::default();
             let result: Result<::paydirt::asset::Asset, ::connectrpc::ConnectError> = async {
                 let mut ctx = Database::presence_request(ctx, || message.clone())?;
@@ -4987,6 +4990,7 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 }
             }
                 .await;
+            #[cfg(not(target_arch = "wasm32"))] told.before(&mut said.headers);
             (result, said)
         })
     }

@@ -43,6 +43,7 @@ pub mod search;
 pub mod secrets;
 mod seen;
 mod session;
+pub mod slug;
 mod tenancy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tenant_keys;
@@ -601,6 +602,14 @@ impl Store {
             self.lost = false;
         }
         Ok(())
+    }
+    /// Throws away what a panic left of a transaction. A connection that does
+    /// not take another one is opened again by the next.
+    pub(crate) fn discard(&mut self) {
+        self.committed = None;
+        if !self.db.discard() {
+            self.lost = true;
+        }
     }
     /// Notes a fault that says the connection is lost.
     pub(crate) fn note<T>(&mut self, result: Result<T>) -> Result<T> {
