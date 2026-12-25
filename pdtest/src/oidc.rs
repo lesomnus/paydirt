@@ -12,7 +12,7 @@ use aws_lc_rs::{
 use axum::{
     Router,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -189,6 +189,9 @@ async fn discovery(State(s): State<Shared>) -> Response {
 }
 async fn keys(State(s): State<Shared>) -> Response {
     let s = s.lock().unwrap();
+    if s.down {
+        return DOWN.into_response();
+    }
     let point = s.keys.pair.public_key().as_ref();
     let key = json!({
         "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": s.keys.kid,
@@ -339,7 +342,8 @@ impl Browser {
                 .iter()
                 .map(|(k, v)| format!("{k}={v}"))
                 .collect();
-            req = req.header(header::COOKIE, all.join("; "));
+            let all = HeaderValue::from_bytes(all.join("; ").as_bytes());
+            req = req.header(header::COOKIE, all.expect("cookies"));
         }
         for (k, v) in headers {
             req = req.header(*k, *v);

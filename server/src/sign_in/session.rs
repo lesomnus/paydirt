@@ -28,6 +28,8 @@ pub use paydirt_store::auth::Who;
 
 /// How long a session lasts when nothing says: payday's.
 pub const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long a session lives unused when nothing says: payday's.
+pub const IDLE: Duration = Duration::from_secs(30 * 60);
 /// The most a sign-in's body may be. It is a form.
 const FORM: usize = 64 << 10;
 
@@ -38,16 +40,18 @@ pub struct Cookies {
     sessions: Sessions,
     secure: bool,
     lifetime: Duration,
+    idle: Option<Duration>,
     origins: Arc<[String]>,
 }
 
 impl Cookies {
-    /// `sessions` in [SESSION_COOKIE], for [LIFETIME].
+    /// `sessions` in [SESSION_COOKIE], for [LIFETIME], or for [IDLE] unused.
     pub fn new(sessions: Sessions) -> Self {
         Self {
             sessions,
             secure: true,
             lifetime: LIFETIME,
+            idle: Some(IDLE),
             origins: Arc::default(),
         }
     }
@@ -57,9 +61,15 @@ impl Cookies {
         self.secure = false;
         self
     }
-    /// How long a session lasts, used or not. There is no idle timeout.
+    /// How long a session lasts, used or not.
     pub fn lifetime(mut self, lifetime: Duration) -> Self {
         self.lifetime = lifetime;
+        self
+    }
+    /// How long a session lives unused, and `None` for as long as it lasts.
+    /// A call is a use of it, and a stream left open is not.
+    pub fn idle(mut self, idle: Option<Duration>) -> Self {
+        self.idle = idle;
         self
     }
     /// Pages of these origins sign in and out here too, besides the server's
@@ -94,9 +104,13 @@ impl Cookies {
         one(headers, self.name())
     }
     /// A session for `who`, and the `Set-Cookie` that carries it. A `who`
-    /// with no principal or no identity is refused.
+    /// that names nobody is refused `unauthenticated`: every call of such a
+    /// session would be refused, and the sign-in would look like it worked.
     pub fn mint(&self, who: Who) -> Result<HeaderValue, Fault> {
-        let (key, expires) = self.sessions.begin(who, self.lifetime)?;
+        if who.id.is_empty() {
+            return Err(Fault::unauthenticated("the session names nobody"));
+        }
+        let (key, expires) = self.sessions.begin(who, self.lifetime, self.idle)?;
         let age = (expires - chrono::Utc::now()).num_seconds().max(0);
         Ok(set(self.name(), &key, self.secure, age))
     }
@@ -136,19 +150,22 @@ impl Cookies {
     }
 }
 
-/// The value of the cookie `name`, carried once.
+/// The value of the cookie `name`, carried once. Two of the name are none:
+/// one of them may be another host's, and which is not said (payday's
+/// `Sessions.KeyOf`). A pair that does not read hides itself and no other.
 pub(super) fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut found = headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|h| h.to_str().ok())
-        .flat_map(|h| h.split(';'))
-        .filter_map(|c| c.trim().split_once('='))
-        .filter(|(n, _)| *n == name)
-        .map(|(_, v)| v);
+        .flat_map(|h| h.as_bytes().split(|b| *b == b';'))
+        .map(<[u8]>::trim_ascii)
+        .filter_map(|c| c.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
     let v = found.next()?;
-    let sound = !v.is_empty() && !v.contains(['"', '\\']);
-    (found.next().is_none() && sound).then_some(v)
+    let sound = |b: &u8| (0x20..0x7f).contains(b) && !matches!(b, b'"' | b'\\');
+    if found.next().is_some() || v.is_empty() || !v.iter().all(sound) {
+        return None;
+    }
+    std::str::from_utf8(v).ok()
 }
 
 /// A `Set-Cookie`. `Lax` and not `Strict`: a browser comes back from an issuer
@@ -205,7 +222,7 @@ where
                 Ok(cookie) => {
                     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
                 }
-                Err(f) if f.code == "invalid_argument" => {
+                Err(f) if f.code == "unauthenticated" => {
                     said(StatusCode::UNAUTHORIZED, "unauthorized")
                 }
                 Err(_) => later(),

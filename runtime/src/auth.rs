@@ -35,6 +35,18 @@ pub struct Session {
     pub tenant: String,
     pub held: String,
     expires: DateTime<Utc>,
+    idle: Option<Idle>,
+}
+/// How long a session lives unused, and when that is over.
+#[derive(Clone)]
+struct Idle {
+    of: chrono::TimeDelta,
+    until: DateTime<Utc>,
+}
+impl Session {
+    fn live(&self, now: DateTime<Utc>) -> bool {
+        self.expires > now && self.idle.as_ref().is_none_or(|i| i.until > now)
+    }
 }
 impl Default for Sessions {
     fn default() -> Self {
@@ -48,10 +60,16 @@ impl Sessions {
             identity,
             ..Default::default()
         };
-        self.begin(who, ttl).map(|(key, _)| key)
+        self.begin(who, ttl, None).map(|(key, _)| key)
     }
-    /// A session for `who`: its key, and when it ends.
-    pub fn begin(&self, who: Who, ttl: Duration) -> Result<(String, DateTime<Utc>)> {
+    /// A session for `who`: its key, and when it ends however much it is
+    /// used. With `idle` it ends that long after its last use, too.
+    pub fn begin(
+        &self,
+        who: Who,
+        ttl: Duration,
+        idle: Option<Duration>,
+    ) -> Result<(String, DateTime<Utc>)> {
         if who.identity.is_empty() || who.principal.is_empty() || ttl.is_zero() {
             return Err(Fault::invalid(
                 "principal, identity and session lifetime required",
@@ -65,11 +83,23 @@ impl Sessions {
             )
             .ok_or_else(|| Fault::invalid("invalid session lifetime"))?;
         let expires = who.until.map_or(expires, |t| t.min(expires));
+        let idle = idle
+            .map(|d| {
+                let of = chrono::TimeDelta::from_std(d)
+                    .ok()
+                    .filter(|d| !d.is_zero() && now.checked_add_signed(*d).is_some())
+                    .ok_or_else(|| Fault::invalid("invalid idle timeout"))?;
+                Ok::<_, Fault>(Idle {
+                    of,
+                    until: now + of,
+                })
+            })
+            .transpose()?;
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(|e| Fault::internal(e.to_string()))?;
         let key = hex::encode(secret);
         let mut sessions = self.0.lock().unwrap();
-        sessions.retain(|_, v| v.expires > now);
+        sessions.retain(|_, v| v.live(now));
         sessions.insert(
             key.clone(),
             Session {
@@ -79,6 +109,7 @@ impl Sessions {
                 tenant: who.tenant,
                 held: who.held,
                 expires,
+                idle,
             },
         );
         Ok((key, expires))
@@ -101,18 +132,40 @@ impl Sessions {
         self.open(key, expected).map_err(Fault::from)
     }
     /// The live session `key` names, which every identity in `expected`
-    /// (the `payday-identity` a page sent) must be.
+    /// (the `payday-identity` a page sent) must be. Asking is using it: its
+    /// idle time starts again.
     pub fn open<'a>(
         &self,
         key: &str,
         expected: impl IntoIterator<Item = &'a str>,
     ) -> std::result::Result<Session, Refusal> {
+        self.find(key, expected, true)
+    }
+    /// [Sessions::open], and not a use of it: what asks whether a stream's
+    /// session still stands. A stream left open is not somebody there.
+    pub fn peek<'a>(
+        &self,
+        key: &str,
+        expected: impl IntoIterator<Item = &'a str>,
+    ) -> std::result::Result<Session, Refusal> {
+        self.find(key, expected, false)
+    }
+    fn find<'a>(
+        &self,
+        key: &str,
+        expected: impl IntoIterator<Item = &'a str>,
+        used: bool,
+    ) -> std::result::Result<Session, Refusal> {
+        let now = Utc::now();
         let mut s = self.0.lock().unwrap();
-        let found = s.get(key).filter(|v| v.expires > Utc::now()).cloned();
-        let Some(found) = found else {
+        let Some(found) = s.get_mut(key).filter(|v| v.live(now)) else {
             s.remove(key);
             return Err(Refusal::Gone);
         };
+        if used && let Some(idle) = &mut found.idle {
+            idle.until = now + idle.of;
+        }
+        let found = found.clone();
         if expected.into_iter().any(|v| v != found.identity) {
             return Err(Refusal::OtherIdentity);
         }

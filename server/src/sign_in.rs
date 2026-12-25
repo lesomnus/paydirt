@@ -43,6 +43,7 @@
 //!   balancer that keeps a browser on one, and a restart signs everybody out.
 pub mod session;
 
+use crate::authentication::issuer::{Issuer, RETRY, read, secure};
 use aws_lc_rs::{
     aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey},
     constant_time::verify_slices_are_equal,
@@ -58,27 +59,17 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use chrono::{DateTime, Utc};
 use connectrpc::{ConnectError, ErrorCode};
-use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::{Jwk, JwkSet, KeyOperations, PublicKeyUse},
-};
-use reqwest::{Client, Url};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use jsonwebtoken::{Algorithm, Validation, decode, decode_header};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::{Cookies, Who, one, said, set};
 use sha2::{Digest, Sha256};
-use std::{
-    future::Future,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{future::Future, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 
 /// How long a browser has between leaving for the issuer and coming back.
 const FLOW: i64 = 600;
-/// How long an issuer that did not answer is taken to be down, so that the
-/// sign-ins that come meanwhile are told at once.
-const RETRY: Duration = Duration::from_secs(5);
 
 /// The issuer and this app's client there. The client is a confidential one
 /// with the authorization code grant, registered with `client_secret_basic`,
@@ -96,6 +87,12 @@ pub struct Config {
     /// read off a request: a proxy may have rewritten the `Host`, and the
     /// issuer compares the redirect exactly.
     pub origin: String,
+    /// A subject that is the identifier of a holder, spelled as this app
+    /// spells it, is that holder, with the whole of what they may do. For an
+    /// issuer that takes its subjects from this app's holders, and lets
+    /// nobody choose one: whoever chooses a `sub` chooses who they are here.
+    #[serde(default)]
+    pub subject_is_holder: bool,
 }
 
 /// What the issuer said of whom it signed in: an ID token's claims, verified.
@@ -115,15 +112,13 @@ pub struct Claims {
 pub struct Page(Arc<Inner>);
 
 struct Inner {
-    issuer: String,
+    issuer: Issuer,
     client_id: String,
     secret: String,
     origin: String,
     redirect: String,
-    client: Client,
     seal: RandomizedNonceKey,
     found: Mutex<Found>,
-    keys: Mutex<Option<(JwkSet, Instant)>>,
 }
 #[derive(Default)]
 struct Found {
@@ -162,19 +157,6 @@ fn forged(why: &str) -> Refused {
     Forged(why.into())
 }
 
-/// `url`, which the client's secret or a browser may be sent to: HTTPS, or
-/// HTTP on a loopback address unless `https`.
-fn secure(url: &str, https: bool) -> Result<Url, String> {
-    let u = Url::parse(url).map_err(|e| format!("{url:?}: {e}"))?;
-    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if u.scheme() != "https" && (https || u.scheme() != "http" || !loopback) {
-        return Err(format!("{url:?}: HTTPS, or HTTP on a loopback address"));
-    }
-    if !u.username().is_empty() || u.password().is_some() || u.fragment().is_some() {
-        return Err(format!("{url:?}: a URL with a user or a fragment"));
-    }
-    Ok(u)
-}
 fn random() -> Result<String, Refused> {
     let mut b = [0; 32];
     aws_lc_rs::rand::fill(&mut b).map_err(|_| Unavailable("no randomness".into()))?;
@@ -202,21 +184,9 @@ fn word(v: &str) -> String {
     let sound = |c: char| if c.is_ascii_graphic() { c } else { '?' };
     v.chars().take(64).map(sound).collect()
 }
-/// An answer of the issuer's, up to a mebibyte.
-async fn read<T: DeserializeOwned>(mut r: reqwest::Response) -> Result<T, String> {
-    let mut body = Vec::new();
-    while let Some(chunk) = r.chunk().await.map_err(|_| "it stopped answering")? {
-        if body.len() + chunk.len() > 1 << 20 {
-            return Err("its answer is too long".into());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&body).map_err(|_| "its answer does not read".into())
-}
-
 impl Page {
     pub fn new(config: Config) -> Result<Self, String> {
-        secure(&config.issuer, false).map_err(|e| format!("sign_in.issuer: {e}"))?;
+        let issuer = Issuer::new(&config.issuer).map_err(|e| format!("sign_in.issuer: {e}"))?;
         let origin = secure(&config.origin, false).map_err(|e| format!("sign_in.origin: {e}"))?;
         if origin.path() != "/" || origin.query().is_some() {
             return Err("sign_in.origin: a scheme and a host, and no path".into());
@@ -238,17 +208,11 @@ impl Page {
         Ok(Self(Arc::new(Inner {
             redirect: format!("{origin}/oidc/callback"),
             origin,
-            issuer: config.issuer,
+            issuer,
             client_id: config.client_id,
             secret,
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(5))
-                .build()
-                .map_err(|e| e.to_string())?,
             seal: seal.map_err(|_| "sign_in: no key for the flow's cookie")?,
             found: Default::default(),
-            keys: Default::default(),
         })))
     }
 
@@ -389,7 +353,7 @@ impl Inner {
         }
         let published = self.discover().await?;
         match param(r, "iss") {
-            Some(iss) if iss != self.issuer => {
+            Some(iss) if iss != self.issuer.url => {
                 return Err(forged("the answer names another issuer"));
             }
             None if published.names_itself => {
@@ -417,9 +381,10 @@ impl Inner {
             }
         })?;
         who.held = id_token;
-        let session = cookies
-            .mint(who)
-            .map_err(|f| Unavailable(format!("no session: {}", f.message)))?;
+        let session = cookies.mint(who).map_err(|f| match f.code.as_str() {
+            "unauthenticated" => Forged(f.message),
+            _ => Unavailable(format!("no session: {}", f.message)),
+        })?;
         // The session the browser held before is ended, not left beside this
         // one: whoever had its key does not go on holding it.
         if let Some(old) = cookies.key(&r.headers) {
@@ -505,15 +470,6 @@ impl Inner {
         serde_json::from_slice(plain).ok()
     }
 
-    async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T, String> {
-        let r = self.client.get(url).send().await;
-        let r = r.map_err(|_| "it does not answer")?;
-        if !r.status().is_success() {
-            return Err(format!("it answered {}", r.status().as_u16()));
-        }
-        read(r).await
-    }
-
     /// What the issuer publishes, asked once for every sign-in waiting on it.
     async fn discover(&self) -> Result<Arc<Published>, Refused> {
         let mut found = self.found.lock().await;
@@ -532,32 +488,18 @@ impl Inner {
         }
     }
     async fn ask(&self) -> Result<Published, String> {
-        #[derive(Deserialize)]
-        struct Discovery {
-            issuer: String,
-            authorization_endpoint: String,
-            token_endpoint: String,
-            jwks_uri: String,
-            end_session_endpoint: Option<String>,
-            #[serde(default)]
-            authorization_response_iss_parameter_supported: bool,
-        }
-        let https = self.issuer.starts_with("https://");
-        let at = format!(
-            "{}/.well-known/openid-configuration",
-            self.issuer.trim_end_matches('/')
-        );
-        let d: Discovery = self.get(secure(&at, https)?).await?;
-        if d.issuer != self.issuer {
-            return Err("it is another issuer's".into());
-        }
+        let d = self.issuer.discover().await?;
+        let at = |name: &str, url: Option<String>| {
+            let url = url.ok_or_else(|| format!("it publishes no {name}"))?;
+            self.issuer.endpoint(&url)
+        };
         Ok(Published {
-            authorization: secure(&d.authorization_endpoint, https)?,
-            token: secure(&d.token_endpoint, https)?,
-            jwks: secure(&d.jwks_uri, https)?,
+            authorization: at("authorization_endpoint", d.authorization_endpoint)?,
+            token: at("token_endpoint", d.token_endpoint)?,
+            jwks: at("jwks_uri", Some(d.jwks_uri))?,
             end_session: d
                 .end_session_endpoint
-                .map(|u| secure(&u, https))
+                .map(|u| self.issuer.endpoint(&u))
                 .transpose()?,
             names_itself: d.authorization_response_iss_parameter_supported,
         })
@@ -580,6 +522,7 @@ impl Inner {
             ("code_verifier", verifier),
         ]);
         let r = self
+            .issuer
             .client
             .post(at.clone())
             .basic_auth(half(&self.client_id), Some(half(&self.secret)))
@@ -596,7 +539,7 @@ impl Inner {
                 status.as_u16()
             )));
         }
-        let v: Value = read(r)
+        let v: Value = read(r, 1 << 20)
             .await
             .map_err(|why| Unavailable(format!("the issuer's tokens: {why}")))?;
         if !status.is_success() {
@@ -612,21 +555,6 @@ impl Inner {
         Ok((id.into(), access.into()))
     }
 
-    /// The key `kid`, fetched again when it is not among those kept.
-    async fn key(&self, at: &Url, kid: &str) -> Result<Option<Jwk>, Refused> {
-        let mut keys = self.keys.lock().await;
-        let stale = keys.as_ref().is_none_or(|(set, loaded)| {
-            loaded.elapsed() > Duration::from_secs(300)
-                || (set.find(kid).is_none() && loaded.elapsed() > Duration::from_secs(1))
-        });
-        if stale {
-            let set = self.get(at.clone()).await;
-            let set = set.map_err(|why| Unavailable(format!("the issuer's keys: {why}")))?;
-            *keys = Some((set, Instant::now()));
-        }
-        Ok(keys.as_ref().and_then(|(set, _)| set.find(kid)).cloned())
-    }
-
     async fn verify(
         &self,
         jwks: &Url,
@@ -639,26 +567,16 @@ impl Inner {
             return Err(forged("the ID token is signed neither RS256 nor ES256"));
         }
         let kid = head.kid.unwrap_or_default();
-        let jwk = self
-            .key(jwks, &kid)
-            .await?
-            .filter(|k| {
-                let k = &k.common;
-                k.public_key_use
-                    .as_ref()
-                    .is_none_or(|u| *u == PublicKeyUse::Signature)
-                    && k.key_operations
-                        .as_ref()
-                        .is_none_or(|ops| ops.contains(&KeyOperations::Verify))
-                    && k.key_algorithm
-                        .is_none_or(|a| Algorithm::try_from(a).ok() == Some(head.alg))
-            })
+        let key = self
+            .issuer
+            .key(&kid, head.alg, Some(jwks))
+            .await
+            .map_err(|why| Unavailable(format!("the issuer's keys: {why}")))?
             .ok_or_else(|| forged("the ID token is signed by no key of the issuer's"))?;
-        let key = DecodingKey::from_jwk(&jwk).map_err(|_| forged("the issuer's key is not one"))?;
         let mut rules = Validation::new(head.alg);
         rules.leeway = 60;
         rules.validate_nbf = true;
-        rules.set_issuer(&[&self.issuer]);
+        rules.set_issuer(&[&self.issuer.url]);
         rules.set_audience(&[&self.client_id]);
         rules.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         let all = decode::<Value>(raw, &key, &rules)

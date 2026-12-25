@@ -26,6 +26,15 @@ fn who(id: &str) -> Who {
     }
 }
 
+/// A principal of a tenant and of nobody in it.
+fn nobody() -> Who {
+    Who {
+        id: String::new(),
+        tenant: "acme".into(),
+        ..who("nobody")
+    }
+}
+
 struct App {
     url: String,
     issuer: Issuer,
@@ -44,6 +53,7 @@ async fn app() -> App {
         client_id: "the app".into(),
         client_secret_env: "SIGN_IN_TEST_SECRET".into(),
         origin: url.clone(),
+        subject_is_holder: false,
     })
     .unwrap();
     issuer.register(Client {
@@ -58,12 +68,14 @@ async fn app() -> App {
         match std::str::from_utf8(&body).unwrap() {
             "" => Err(ConnectError::unauthenticated("the reason")),
             "down" => Err(ConnectError::unavailable("the reason")),
+            "nobody" => Ok(nobody()),
             id => Ok(who(id)),
         }
     });
     let oidc = page.routes(cookies.clone(), |c| async move {
         match c.subject.as_str() {
             "stranger" => Err(ConnectError::permission_denied("the reason")),
+            "nobody" => Ok(nobody()),
             id => {
                 assert!(c.authenticated_at.is_some());
                 Ok(who(id))
@@ -140,13 +152,55 @@ async fn a_session_is_begun_asked_and_ended_at_one_endpoint() {
     assert!(!r.headers.contains_key("set-cookie"));
 }
 
+/// payday's `KeyOf`: `net/http` reads a `Cookie` pair by pair.
+#[tokio::test]
+async fn a_cookie_that_does_not_read_hides_itself_and_no_other() {
+    let app = app().await;
+    let mut b = Browser::default();
+    b.send("POST", &app.at("/session"), &[], "bob").await;
+    let key = b.cookies[SESSION].clone();
+    // Another page of this host set it.
+    b.cookies.insert("A".into(), "\u{e9}".into());
+    assert_eq!(app.holds(&mut b).await.as_deref(), Some("bob"));
+    // Two of the name are none, though one of them does not read.
+    let twice = format!("\u{e9}; {SESSION}={key}");
+    b.cookies.insert(SESSION.into(), twice);
+    assert_eq!(app.holds(&mut b).await, None);
+    // And a sign-out beside it is one.
+    b.cookies.insert(SESSION.into(), key.clone());
+    let r = b.send("DELETE", &app.at("/session"), &[], "").await;
+    assert_eq!(r.status, 204);
+    assert!(app.cookies.sessions().open(&key, []).is_err());
+}
+
+#[tokio::test]
+async fn a_session_nobody_uses_ends_and_a_stream_is_no_use_of_it() {
+    let sessions = Sessions::default();
+    let cookies = Cookies::new(sessions.clone()).idle(Some(Duration::from_secs(1)));
+    let set = cookies.mint(who("bob")).unwrap();
+    let set = set.to_str().unwrap();
+    let key = set.split_once('=').unwrap().1.split_once(';').unwrap().0;
+    let nap = || tokio::time::sleep(Duration::from_millis(600));
+    nap().await;
+    assert!(sessions.open(key, []).is_ok());
+    nap().await;
+    assert!(sessions.peek(key, []).is_ok(), "a use did not renew it");
+    nap().await;
+    assert!(sessions.open(key, []).is_err(), "a look renewed it");
+}
+
 #[tokio::test]
 async fn a_sign_in_that_is_refused_says_nothing_of_why() {
     let app = app().await;
     let mut b = Browser::default();
     let at = app.at("/session");
     let long = "x".repeat(65 << 10);
-    for (body, status) in [("", 401), ("down", 503), (long.as_str(), 413)] {
+    for (body, status) in [
+        ("", 401),
+        ("nobody", 401),
+        ("down", 503),
+        (long.as_str(), 413),
+    ] {
         let r = b.send("POST", &at, &[], body).await;
         app.refused(&mut b, &r, status).await;
         assert!(!r.headers.contains_key("set-cookie"));
@@ -387,6 +441,9 @@ async fn keys_rotate_and_a_stranger_is_told_so() {
     app.issuer.sign_in_as("stranger");
     let r = b.visit(&app.at("/oidc/login")).await;
     app.refused(&mut b, &r, 403).await;
+    app.issuer.sign_in_as("nobody");
+    let r = b.visit(&app.at("/oidc/login")).await;
+    app.refused(&mut b, &r, 400).await;
     // A key not among those kept is asked for, at most once a second.
     app.issuer.rotate();
     app.issuer.sign_in_as("alice");
