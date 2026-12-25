@@ -114,7 +114,7 @@ for (const door of ["admin", "app", "Dev", 7]) {
   await within(Promise.all([none.ended, call]), `the goodbye of door ${door}`, 5_000);
 }
 // A verb the schema closes stays closed on `dev`, which opens Patch and Apply.
-const gauge = await dev.of("app.GaugeService").add({ alias: "first" }, admin);
+const gauge = await dev.of("app.GaugeService").add({ tenant: id(acme.id), alias: "first" }, admin);
 for (const [door, conn] of [["none", early], ["dev", dev]]) {
   await refused(conn.of("app.GaugeService").erase(id(gauge.id), admin), "Unimplemented", `a closed Erase by door ${door}`, "METHOD_CLOSED");
 }
@@ -131,7 +131,7 @@ await delay(200);
 await dev.of("app.TenantService").patch(rename("Seen"), admin);
 assert.equal((await within(first, "the resource stream")).value.method, "/app.TenantService/Patch");
 const added = events.next();
-await early.of("app.GaugeService").add({ alias: "third" }, admin);
+await early.of("app.GaugeService").add({ tenant: id(acme.id), alias: "third" }, admin);
 assert.equal((await within(added, "an added entity on the stream")).value.method, "/app.GaugeService/Add");
 console.log("the trail and the resource stream are served to whom Plain names");
 
