@@ -162,12 +162,13 @@ pub fn violating<'a>(
     err.with_detail(detail("google.rpc.BadRequest", &all))
 }
 
-/// `request` as the JSON a store is handed. A value JSON has no form for, such
+/// `request` as the JSON a store is handed, an `Any` in the store's form
+/// ([`crate::any`]). A value JSON has no form for, such
 /// as a `Timestamp` out of its range, is refused at its field.
 pub fn request<T: Serialize>(request: &T) -> Result<serde_json::Value, ConnectError> {
     let mut track = serde_path_to_error::Track::new();
     let json = serde_path_to_error::Serializer::new(serde_json::value::Serializer, &mut track);
-    request.serialize(json).map_err(|err| {
+    crate::any::stored(|| request.serialize(json)).map_err(|err| {
         let why = err.to_string();
         let path = track.path();
         if path.iter().next().is_none() {

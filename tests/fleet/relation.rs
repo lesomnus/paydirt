@@ -3909,9 +3909,9 @@ async fn sent(w: &mut Subscription, within: Duration) -> Option<Result<Value, Co
 }
 /// The Robot an event's image, an `Any`, holds, as JSON.
 fn robot_of(any: &Value) -> Value {
-    use buffa::Message as _;
-    let bytes = STANDARD.decode(any["value"].as_str().unwrap_or_default()).unwrap();
-    let robot = fleet::proto::app::Robot::decode_from_slice(&bytes).expect("not a Robot");
+    assert_eq!(any["@type"], "type.googleapis.com/app.Robot", "not a Robot");
+    // On the wire an Any is the fields of the message it holds.
+    let robot: fleet::proto::app::Robot = serde_json::from_value(any.clone()).expect("not a Robot");
     serde_json::to_value(robot).unwrap()
 }
 

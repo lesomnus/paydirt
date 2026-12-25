@@ -120,7 +120,7 @@ impl Database {
     ) -> Result<RequestContext, ConnectError> {
         if ctx.header("payday-presence").is_some() {
             ctx.extensions_mut()
-                .insert(Request(serde_json::to_value(req()).map_err(|_| denied())?));
+                .insert(Request(paydirt::any::to_value(&req()).map_err(|_| denied())?));
         }
         Ok(ctx)
     }

@@ -120,6 +120,7 @@ impl Recorder {
             .pool
             .get_message_by_name("payday.WatchEvent")
             .ok_or_else(|| Fault::internal("missing WatchEvent"))?;
+        crate::audit_content::unpack(&desc, &mut event);
         let wire = DynamicMessage::deserialize(desc, event)
             .map_err(|e| Fault::internal(e.to_string()))?
             .encode_to_vec();

@@ -200,6 +200,8 @@ impl Config {
 async fn main() -> Result<(), Box<dyn Error>> {
     let url = std::env::var(paydirt::environment::DATABASE_URL).unwrap_or_else(|_| "paydirt.sqlite3".into());
     let args: Vec<_> = std::env::args().skip(1).collect();
+    // What the commands write and read of an `Any`; a server's Database does it too.
+    __APP_CRATE__::storage::register_types();
     if args.first().map(String::as_str) == Some("config") {
         return match args.as_slice() {
             [_, cmd] if cmd == "env" => Config::load()?.print_environment(false),

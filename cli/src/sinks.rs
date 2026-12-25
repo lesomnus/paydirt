@@ -149,6 +149,10 @@ pub fn generate(work: &Path) -> Result<()> {
                     &types.response.ok_or("missing interceptor output")?,
                     "crate::proto",
                 );
+                let taken = message_path(
+                    &types.request.ok_or("missing interceptor input")?,
+                    "crate::proto",
+                );
                 let Some(syn::FnArg::Typed(arg)) = f.sig.inputs.last() else {
                     return Err("missing RPC argument".into());
                 };
@@ -156,7 +160,7 @@ pub fn generate(work: &Path) -> Result<()> {
                 let input = if rpc["clientStreaming"] == true {
                     format!("let {arg}=call.stream_input({arg});")
                 } else {
-                    format!("call.receive({arg}.bytes())?;")
+                    format!("call.receive::<{taken}>({arg}.bytes())?;")
                 };
                 let finish = if rpc["serverStreaming"] == true {
                     "stream"
@@ -690,7 +694,7 @@ pub fn generate(work: &Path) -> Result<()> {
         async fn claim_assets<M: ::serde::Serialize + ::serde::de::DeserializeOwned>(db: &Database, ctx: &RequestContext, entity: &'static str, method: &'static str, fields: &'static [::paydirt::asset::gate::Field], request: &M) -> Result<Option<M>, ::connectrpc::ConnectError> {
             let value = ::paydirt::refusal::request(request)?;
             let claimed = ::paydirt::asset::gate::claim(db.assets().map(|s| &**s), method, fields, &value, |row| db.asset_tenant(ctx, entity, row)).await?;
-            claimed.map(|v| ::serde_json::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
+            claimed.map(|v| ::paydirt::any::from_value(v).map_err(|_| ::connectrpc::ConnectError::internal("invalid claimed request"))).transpose()
         }
 "#
             .to_owned()
@@ -749,6 +753,7 @@ pub fn generate(work: &Path) -> Result<()> {
         }}
         "#
     )?;
+    out.push_str(&registered(work, &descriptor)?);
     out.push_str(REFUSALS);
     out.push_str(ASSET_DOOR);
     let command_file = format!(
@@ -761,6 +766,61 @@ pub fn generate(work: &Path) -> Result<()> {
     let syntax = syn::parse_file(&out)?;
     fs::write(root.join("sinks.rs"), prettyplease::unparse(&syntax))?;
     Ok(())
+}
+
+/// The function that tells a process every message of the schema, for what an
+/// `Any` holds in JSON. They are read of the generated messages, whose names in
+/// Rust are the generator's to give, as the RPC types above are.
+fn registered(work: &Path, descriptor: &Value) -> Result<String> {
+    fn visit(items: Vec<Item>, at: &str, out: &mut String) -> Result<()> {
+        for item in items {
+            match item {
+                Item::Impl(i)
+                    if i.trait_
+                        .as_ref()
+                        .and_then(|(_, t, _)| t.segments.last())
+                        .is_some_and(|s| s.ident == "MessageName") =>
+                {
+                    write!(out, ".message::<{at}::{}>()", i.self_ty.to_token_stream())?
+                }
+                Item::Mod(m) => {
+                    let at = format!("{at}::{}", m.ident);
+                    visit(m.content.map(|(_, v)| v).unwrap_or_default(), &at, out)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut messages = String::new();
+    for file in descriptor["file"].as_array().ok_or("missing files")? {
+        let name = file["name"].as_str().ok_or("unnamed descriptor file")?;
+        let name = name.trim_end_matches(".proto").replace('/', ".");
+        // One that is not generated here is a well-known one, which is known.
+        let path = work.join(format!("generated/messages/{name}.rs"));
+        if !path.exists() {
+            continue;
+        }
+        let package = file["package"].as_str().unwrap_or_default();
+        let at = format!("crate::proto::{}", module(package));
+        visit(
+            syn::parse_file(&fs::read_to_string(&path)?)?.items,
+            &at,
+            &mut messages,
+        )?;
+    }
+    Ok(format!(
+        r#"
+/// Tells this process every message of the schema, so that in JSON what an
+/// `Any` holds is written and read as its fields ([paydirt::any]). Once is
+/// enough, and more does nothing.
+#[allow(dead_code)]
+pub fn register_types() {{
+    static ONCE: ::std::sync::Once = ::std::sync::Once::new();
+    ONCE.call_once(|| ::paydirt::any::Types::default(){messages}.register());
+}}
+"#
+    ))
 }
 
 /// What the gate answers a write the schema does not serve to callers.
@@ -808,7 +868,7 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 let ctx = match self.db.authorize(ctx, "payday.Asset", rpc, self.public.contains(&method), false, false).await { Ok(c) => c, Err(e) => return Err(attempt.failed(&self.db, e).await) };
                 let mut c = match self.interceptors.enter(method, ctx) { Ok(c) => c, Err(e) => return Err(attempt.failed(&self.db, e).await) };
                 let bytes = { use ::buffa::Message; message.encode_to_bytes() };
-                if let Err(e) = c.receive(&bytes) { return Err(attempt.failed(&self.db, e).await) }
+                if let Err(e) = c.receive::<crate::proto::payday::Asset>(&bytes) { return Err(attempt.failed(&self.db, e).await) }
                 // The frame as the gate left it: its tenants are the policy's answer for
                 // this method, met with the represented caller's and the grant's, and
                 // the caller's own where none of them was asked.

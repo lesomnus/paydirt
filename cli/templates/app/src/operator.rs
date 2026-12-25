@@ -140,6 +140,13 @@ fn translate(
         }
         return Ok(());
     }
+    // An Any is the fields of the message it names, beside its name.
+    let held = value["@type"].as_str().filter(|_| ty == "google.protobuf.Any");
+    let held = held.map(|t| t.rsplit('/').next().unwrap_or(t).to_owned());
+    let ty = held.as_deref().unwrap_or(ty);
+    if held.is_some() && ty.starts_with("google.protobuf.") {
+        return Ok(());
+    }
     let Some(fields) = schema[ty]["fields"].as_array() else {
         return Ok(());
     };
@@ -147,6 +154,9 @@ fn translate(
         return Ok(());
     };
     for (k, v) in obj {
+        if held.is_some() && k == "@type" {
+            continue;
+        }
         let field = if schema[ty]["map"] == true {
             fields.iter().find(|f| f["number"] == 2)
         } else {

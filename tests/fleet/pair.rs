@@ -558,6 +558,9 @@ mod catalog_sentences {
         assert_eq!(event_types()["robot.move"], "app.RobotMoved");
         let moved=crate::transport::past::payload::<RobotMoved>(&json!({"kind":"robot.move","value":{"@type":"type.googleapis.com/app.RobotMoved","robot":"AQID"}})).unwrap();
         assert_eq!(moved.robot, [1, 2, 3]);
+        // As the store answers one, which keeps its bytes.
+        let moved=crate::transport::past::payload::<RobotMoved>(&json!({"kind":"robot.move","value":{"@type":"type.googleapis.com/app.RobotMoved","value":"CgMBAgM="}})).unwrap();
+        assert_eq!(moved.robot, [1, 2, 3]);
         assert!(
             crate::transport::past::payload::<RobotMoved>(
                 &json!({"kind":"robot.move","value":{"@type":"type.googleapis.com/app.Robot"}})

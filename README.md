@@ -509,6 +509,28 @@ Files have runners of their own beside it:
 | files.test.ts (`scripts/test-asset-client.sh`) | Native Go and Rust servers on SQLite and PostgreSQL, the file route through the gate, sessions, refusals |
 | files.test.ts, files-s3.test.ts, s3-browser.mjs | Rust server with its files in a bucket (versitygw): direct upload, download by `307` and by JSON, a page on another origin |
 
+### Connect's JSON
+
+A page's Connect transport speaks JSON unless `useBinaryFormat` says otherwise. What an
+`Any` holds (an event's `value`, a search hit, a change of a resource, a notification's
+`payload`) is written there as the message's own fields beside its `@type`, and read so.
+The types known are the schema's and `google.protobuf`'s, at `type.googleapis.com/`. A
+call that names another is refused `InvalidArgument`. The store keeps an `Any` as the
+message's bytes, as it did.
+
+One difference from Payday: **a field at its default is left out of an answer**, where
+Payday writes every field. A generated client reads both alike. A reader written by hand
+has to take a missing field for its default: `0`, `""`, `false`, an empty list, or
+`null` for a message.
+
+An app made before this answers as it did, with an `Any` that such a page reads as an
+empty message and with no error. Run `paydirt upgrade` and `paydirt gen`, then take from
+the current templates the calls of `storage::register_types` in `src/main.rs` and
+`src/transport.rs`, and what uses `paydirt::any` in `src/transport.rs`, `src/past.rs`,
+`src/access.rs`, `src/presence.rs` and `src/resource.rs`, and how `src/operator.rs` and
+`src/display.rs` walk an `Any`. Take them together: with the types registered and the
+rest as it was, what is stored would change its form.
+
 ### Write admission
 
 Construct a store with `Store::open(...).with_admission(ADMISSION_SCHEMA,

@@ -6,6 +6,7 @@ import {randomBytes} from "node:crypto";
 import {once} from "node:events";
 import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {createServer} from "node:net";
+import {DatabaseSync} from "node:sqlite";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
@@ -76,7 +77,18 @@ const cases={
     const to=await cells.add({tenant:ref(tenant),alias:"json-dest"},opts);
     const row=await robots.add({tenant:ref(tenant),alias:"moved"},opts);
     await robots.move({ref:ref(row.id),to:ref(to.id)},opts);
-    for(const transport of [binary,json]){
+    // The rows of a store are as they were before a type was registered: the message's bytes.
+    // An expiry's receipt is kept as its fields, and one kept so is read as well.
+    const type="type.googleapis.com/app.RobotMoved",moved=registry.getMessage("app.RobotMoved");
+    const bytes=toBinary(moved,create(moved,{robot:row.id,to:to.id}));
+    const stored=sql=>{const db=new DatabaseSync(env.DATABASE_URL);try{return db.prepare(sql).all(row.id)}finally{db.close()}};
+    const kept=stored(`SELECT f19 AS value FROM "pd_app__Event" WHERE f12=? AND f19 LIKE '%RobotMoved%'`);
+    assert.deepEqual(kept.map(r=>JSON.parse(r.value)),[{"@type":type,value:b64(bytes)}]);
+    for(const transport of [binary,json,"as fields",binary,json]){
+      if(transport==="as fields"){
+        stored(`UPDATE "pd_app__Event" SET f19='${JSON.stringify({"@type":type,robot:b64(row.id),to:b64(to.id)})}' WHERE f12=? AND f19 LIKE '%RobotMoved%'`);
+        continue;
+      }
       const events=on(transport,"app.EventService");
       const event=(await events.list({filters:[{subjectId:row.id}]},opts)).items.find(e=>e.kind==="robot.move");
       assert(event,"no event of the move");
