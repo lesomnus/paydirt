@@ -102,6 +102,20 @@ async fn related(
         })?;
     Ok(allowed[0])
 }
+/// Whether `e` says that a call may not be made, rather than that nobody could
+/// say (payday's `gate.IsRefusal`): a type a caller is refused is left out, and
+/// any other error ends the stream or fails the search.
+fn refusal(e: &ConnectError) -> bool {
+    matches!(
+        e.code,
+        ErrorCode::PermissionDenied
+            | ErrorCode::Unauthenticated
+            | ErrorCode::NotFound
+            | ErrorCode::FailedPrecondition
+            | ErrorCode::InvalidArgument
+            | ErrorCode::Unimplemented
+    )
+}
 struct Resources {
     db: Database,
     public: &'static [&'static str],
@@ -166,8 +180,12 @@ impl ResourceService for Resources {
             .await
             .map_err(ConnectError::unavailable)?;
         let lifetime = ctx.clone();
+        // Each row is read as whom the stream was opened by.
+        let mut ctx = ctx;
+        ctx.extensions_mut().insert(crate::transport::Opened);
         let stream = async_stream::try_stream! {
             while let Some(batch)=events.next().await{
+                if let Err(e)=db.check_credential(&ctx).await && crate::transport::stands_refused(&e){Err(e)?}
                 for change in &batch.map_err(|e| refuse(Refusal::FellBehind, e))?.changes{
                     if change.resource.is_empty(){continue}
                     let bytes=STANDARD.decode(&change.resource).map_err(|_|ConnectError::internal("invalid resource envelope"))?;
@@ -183,7 +201,7 @@ impl ResourceService for Resources {
                         // not sent, rather than the stream: there is no
                         // credential to go bad.
                         let mut read=match db.authorize_cost(ctx.clone(),ty,"Get",public.contains(&get.as_str()),policy.get("direct").is_some(),false,0).await{
-                            Ok(c)=>c,Err(e) if matches!(e.code,ErrorCode::PermissionDenied|ErrorCode::NotFound|ErrorCode::Unimplemented)||nobody&&e.code==ErrorCode::Unauthenticated=>{allowed=false;break},Err(e)=>Err(e)?
+                            Ok(c)=>c,Err(e) if refusal(&e)&&(nobody||e.code!=ErrorCode::Unauthenticated)=>{allowed=false;break},Err(e)=>Err(e)?
                         };
                         let guard=db.begin(&mut read).await?.ok_or_else(||ConnectError::unauthenticated("resource watch requires a caller"))?;
                         let visible:Result<bool,_>=db.rpc(&read,ty,"$resource_visible",image).await;
@@ -429,13 +447,7 @@ impl Resources {
             }
             Err(e)
                 if !named
-                    && matches!(
-                        e.code,
-                        ErrorCode::PermissionDenied
-                            | ErrorCode::Unauthenticated
-                            | ErrorCode::Unimplemented
-                            | ErrorCode::InvalidArgument
-                    ) =>
+                    && refusal(&e) =>
             {
                 Ok(None)
             }

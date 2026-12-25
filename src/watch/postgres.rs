@@ -1,10 +1,7 @@
 //! PostgreSQL adapter for the Go payday_watch channel and wire envelope.
-use super::{Broker, Event, Interest, Result, Subscription, wire};
+use super::{Broker, Event, Interest, Result, Subscription, backlog, wire};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures_util::{
-    StreamExt,
-    future::{BoxFuture, poll_fn},
-};
+use futures_util::future::{BoxFuture, poll_fn};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio_postgres::{AsyncMessage, NoTls};
@@ -25,51 +22,61 @@ impl Postgres {
         Self { url: url.into() }
     }
 }
+/// The event a notification completes, if it does.
+fn read(parts: &mut wire::Receiver, payload: &str) -> Result<Option<Event>> {
+    let packet: serde_json::Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
+    if packet.get("f").is_none() {
+        return wire::decode(payload.as_bytes()).map(Some);
+    }
+    let f: Fragment = serde_json::from_value(packet).map_err(|e| e.to_string())?;
+    let bytes = STANDARD.decode(&f.d).map_err(|e| e.to_string())?;
+    if bytes.len() > CHUNK {
+        return Err("oversized PostgreSQL watch fragment".into());
+    }
+    let id = Uuid::parse_str(&f.f).map_err(|e| e.to_string())?;
+    parts.accept(id, f.i, f.n, &bytes)
+}
 impl Broker for Postgres {
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>> {
         Box::pin(async move {
             let (client, mut connection) = tokio_postgres::connect(&self.url, NoTls)
                 .await
                 .map_err(|e| e.to_string())?;
-            let (tx, mut rx) = tokio::sync::mpsc::channel(super::BACKLOG);
-            // Set when this subscriber is cut off for falling behind, so that
-            // its stream ends with [`super::BEHIND`] and not a lost connection.
-            let behind = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let cut = behind.clone();
+            let (feed, waiting) = backlog();
+            // Read whether or not the subscriber takes: what waits is counted
+            // in changes, which a notification does not say.
             tokio::spawn(async move {
-                while let Some(Ok(message)) = poll_fn(|ctx| connection.poll_message(ctx)).await {
-                    if let AsyncMessage::Notification(n) = message
-                        && let Err(e) = tx.try_send(n.payload().to_owned())
-                    {
-                        if matches!(e, tokio::sync::mpsc::error::TrySendError::Full(_)) {
-                            cut.store(true, std::sync::atomic::Ordering::Release);
+                let mut parts = wire::Receiver::default();
+                let cause = loop {
+                    let message = tokio::select! {
+                        m=poll_fn(|ctx| connection.poll_message(ctx))=>match m {
+                            Some(Ok(m))=>m,
+                            Some(Err(e))=>break e.to_string(),
+                            None=>break "PostgreSQL watch connection interrupted".to_owned(),
+                        },
+                        _=wire::expiration(parts.deadline())=>break "incomplete PostgreSQL watch publication".to_owned(),
+                    };
+                    let AsyncMessage::Notification(n) = message else {
+                        continue;
+                    };
+                    match read(&mut parts, n.payload()) {
+                        Ok(Some(event)) if interest.accepts(&event) => {
+                            if !feed.put(Arc::new(event)) {
+                                return;
+                            }
                         }
-                        break;
+                        Ok(_) => {}
+                        Err(e) => break e,
                     }
-                }
+                };
+                feed.lost("postgres", &cause);
             });
             client
                 .batch_execute("LISTEN payday_watch")
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(async_stream::try_stream! {
-                let _connection=client;
-                let mut parts=wire::Receiver::default();
-                loop{
-                    let payload=tokio::select!{
-                        p=rx.recv()=>p.ok_or(if behind.load(std::sync::atomic::Ordering::Acquire){super::BEHIND}else{"PostgreSQL watch connection interrupted"}),
-                        _=wire::expiration(parts.deadline())=>Err("incomplete PostgreSQL watch publication"),
-                    }?;
-                    let packet:serde_json::Value=serde_json::from_str(&payload).map_err(|e|e.to_string())?;
-                    let event=if packet.get("f").is_some(){
-                        let f:Fragment=serde_json::from_value(packet).map_err(|e|e.to_string())?;
-                        let bytes=STANDARD.decode(&f.d).map_err(|e|e.to_string())?;
-                        if bytes.len()>CHUNK{Err("oversized PostgreSQL watch fragment")?;}
-                        parts.accept(Uuid::parse_str(&f.f).map_err(|e|e.to_string())?,f.i,f.n,&bytes)?
-                    }else{Some(wire::decode(payload.as_bytes())?)};
-                    if let Some(event)=event.filter(|e|interest.accepts(e)){yield Arc::new(event)}
-                }
-            }.boxed())
+            // The connection ends with its client.
+            Ok(waiting.holding(client))
         })
     }
     fn publish(&self, event: Event) -> BoxFuture<'_, Result<()>> {

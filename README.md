@@ -206,17 +206,26 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | `{"broker":"none"}` | Live subscriptions are refused `Unimplemented`. |
 
 Subscriptions are installed before the initial snapshot or notification Ready.
-The server reads current authorized state after a signal. A reader the memory
-broker finds more than 64 events behind (`paydirt::watch::BACKLOG`, payday's
-`watch.Backlog`), or a broken broker stream, tells the consumer to reconnect.
+The server reads current authorized state after a signal. A subscriber may have
+4096 changes waiting (`paydirt::watch::BACKLOG`, payday's `watch.Backlog`), holding
+32 MiB at most, on every broker. At the next one it is cut off and told to ask again,
+as is one whose broker lost its place. Changes are counted, not publications, and a
+subscriber with nothing waiting takes a publication of any size. A broker of your own
+counts the same way with `paydirt::watch::backlog`.
 
-Set `outbox` to record mutations durably. Set `drain_every_ms` to a positive interval
-to publish queued rows, oldest first, in batches of 256 (`paydirt_store::outbox::DRAIN_SIZE`, payday's `DrainSize`). Each pass
+Set `outbox` to record mutations durably. It needs a broker: with `none` the server does
+not start. Queued rows are published every second, or every `drain_every_ms`, oldest
+first, in batches of 256 (`paydirt_store::outbox::DRAIN_SIZE`, payday's `DrainSize`),
+and at most 2000 changes a second (`DRAIN_RATE`), so that a long queue does not cut the
+subscribers it is published to. Each pass
 takes a batch after another for as long as the last one was full. A batch is
 published whole and then deleted at once, in a separate SQL transaction; a pass
 that fails part way deletes nothing of its batch. A restart between publication
-and deletion can repeat an event. Rust applications can call `Store::drain`
-(a pass) or `Store::drain_once` (one batch) with a custom `paydirt::watch::Broker`. Existing outbox rows without route
+and deletion can repeat an event. A queue whose oldest row has waited five minutes past
+that interval is a warning in the log of every process, `outbox: queued changes are not
+being published`. Rust applications can call `Store::drain`
+(a pass) or `Store::drain_once` (one batch) with a custom `paydirt::watch::Broker` and an
+`outbox::Pace` kept from one to the next. Existing outbox rows without route
 metadata are delivered to matching service and key subscriptions.
 
 ### Files

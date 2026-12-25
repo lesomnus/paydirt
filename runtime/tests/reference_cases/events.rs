@@ -136,18 +136,18 @@ fn resource_changes_keep_order_identity_and_replay_the_same_redacted_committed_b
                 refuse: true,
                 ..Default::default()
             };
-            assert!(rt.block_on(db.drain_once(&fail, 3)).is_err());
+            assert!(rt.block_on(db.drain_once(&fail, 3, free())).is_err());
             // A batch is published whole before any of it is deleted: a pass
             // that fails part way deletes nothing (payday's drain).
             let partial = Publisher {
                 refuse_after: Some(1),
                 ..Default::default()
             };
-            assert!(rt.block_on(db.drain_once(&partial, 3)).is_err());
+            assert!(rt.block_on(db.drain_once(&partial, 3, free())).is_err());
             assert_eq!(db.queued_events(80).unwrap().len(), pending.len());
             // One pass takes a batch after another while each is full.
             let retry = Publisher::default();
-            assert_eq!(rt.block_on(db.drain(&retry, 2)).unwrap(), 3);
+            assert_eq!(rt.block_on(db.drain(&retry, 2, free())).unwrap(), 3);
             assert_eq!(
                 fail.attempts.lock().unwrap()[0],
                 retry.attempts.lock().unwrap()[0]
@@ -665,4 +665,9 @@ fn notification_routing_survives_removal_and_publications_share_the_business_tra
         .unwrap();
         assert_eq!(immediate.queued_events(100).unwrap().len(), pending);
     });
+}
+
+/// The pace of a drain that has published nothing yet.
+fn free() -> &'static mut paydirt_store::outbox::Pace {
+    Box::leak(Box::default())
 }
