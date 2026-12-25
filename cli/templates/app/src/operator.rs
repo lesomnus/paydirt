@@ -6,7 +6,7 @@ mod search;
 mod attach;
 use __APP_CRATE__::{proto, transport::POLICIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, MessageDescriptor};
+use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, Kind, MessageDescriptor};
 use connectrpc::client::{ClientConfig, HttpClient};
 use serde_json::{Value, json};
 use std::{
@@ -60,6 +60,25 @@ pub(crate) fn check_output(tree: &crate::tree::Tree, output: &str) -> Result<()>
         return Ok(());
     }
     Err(format!("-o {output}: not a format; one of {}", tree.format_names()).into())
+}
+/// The value of a List request's `order` for the order the schema calls `name`,
+/// by its own name: its number is made of that name and says no position.
+fn order_value(meta: &Value, name: &str) -> Result<String> {
+    let input = meta["input"].as_str().unwrap_or_default().trim_start_matches('.');
+    let pool = DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    let kind = pool
+        .get_message_by_name(input)
+        .and_then(|m| m.get_field_by_name("order"))
+        .map(|f| f.kind());
+    let Some(Kind::Enum(orders)) = kind else {
+        return Err("no named orders".into());
+    };
+    let suffix = format!("_LIST_ORDER_{}", name.to_uppercase());
+    orders
+        .values()
+        .map(|v| v.name().to_owned())
+        .find(|v| v.ends_with(&suffix))
+        .ok_or_else(|| "unknown order".into())
 }
 /// Refuses, before anything is connected, an `--in` that names no input format.
 pub(crate) fn check_input(input: &str) -> Result<()> {
@@ -372,15 +391,12 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
                 let orders = policy.entity["list"]["orders"]
                     .as_array()
                     .ok_or("no named orders")?;
-                let index = orders
+                let name = orders
                     .iter()
-                    .position(|o| {
-                        o["name"]
-                            .as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(name))
-                    })
+                    .filter_map(|o| o["name"].as_str())
+                    .find(|v| v.eq_ignore_ascii_case(name))
                     .ok_or("unknown order")?;
-                body["order"] = json!(index + 1);
+                body["order"] = json!(order_value(meta, name)?);
             }
             v if name.is_none() && (v.starts_with('@') || uuid::Uuid::parse_str(v).is_ok()) => {
                 name = Some(reference(v, entity)?)

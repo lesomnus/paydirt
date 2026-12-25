@@ -248,3 +248,21 @@ async fn an_entitys_items_are_its_own() {
     let (_, out) = get(BARE, "table");
     assert!(!out.contains("(none)"), "{out}");
 }
+
+/// TestListReadsTheOtherWayAndInANamedOrder, of the name alone: `--order` is
+/// the order of that name and not the one at a place in the schema.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_is_read_in_the_order_it_names() {
+    let s = served().await;
+    let list = |args: &[&str]| {
+        let Said(ok, out, err) = run(&s.base, &[], &[&["robot", "list", "-o", "json"], args].concat());
+        assert!(ok, "{args:?}: {err}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let rows = v["items"].as_array().unwrap();
+        rows.iter().map(|r| r["alias"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let up = ["arm-01", "arm-02", "arm-03"];
+    let down = ["arm-03", "arm-02", "arm-01"];
+    assert_eq!(list(&["--order", "alias"]), up);
+    assert_eq!(list(&["--order", "ALIAS", "--reverse"]), down);
+}
