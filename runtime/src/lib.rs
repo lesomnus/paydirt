@@ -53,6 +53,7 @@ use driver::Driver;
 #[cfg(feature = "assets-sql")]
 pub use driver::files_connector;
 pub use notify::TopicGrants;
+use paydirt::refusal::{self, ConnectError, Reason};
 use paydirt_model::Model;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,6 +83,10 @@ pub struct Fault {
     pub field: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<Violation>,
+    /// Why, for a cause a caller has to tell from another of the same code
+    /// ([refusal::Reason]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
     /// The words a caller is answered, when `message` is a cause that is the
     /// log's and not the caller's ([Fault::told]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +101,7 @@ impl std::fmt::Display for Fault {
     }
 }
 impl std::error::Error for Fault {}
-macro_rules! faults {($($f:ident=>$code:literal),*)=>{$(pub fn $f(msg:impl Into<String>)->Self{Self{code:$code.into(),message:msg.into(),field:None,violations:Vec::new(),answer:None,method:None}})*};}
+macro_rules! faults {($($f:ident=>$code:literal),*)=>{$(pub fn $f(msg:impl Into<String>)->Self{Self{code:$code.into(),message:msg.into(),field:None,violations:Vec::new(),reason:None,answer:None,method:None}})*};}
 impl Fault {
     faults!(unavailable=>"unavailable",deadline=>"deadline_exceeded",exhausted=>"resource_exhausted",invalid=>"invalid_argument", conflict=>"already_exists",precondition=>"failed_precondition",aborted=>"aborted",internal=>"internal",unsupported=>"unimplemented",denied=>"permission_denied",unauthenticated=>"unauthenticated");
     pub fn field(name: &str, message: &str) -> Self {
@@ -105,6 +110,7 @@ impl Fault {
             message: message.into(),
             field: Some(name.into()),
             violations: Vec::new(),
+            reason: None,
             answer: None,
             method: None,
         }
@@ -130,6 +136,7 @@ impl Fault {
             message,
             field: None,
             violations,
+            reason: None,
             answer: None,
             method: None,
         }
@@ -153,7 +160,46 @@ impl Fault {
                 };
             }
         }
-        Self::validation(violations)
+        Self {
+            reason: self.reason,
+            ..Self::validation(violations)
+        }
+    }
+    /// A refusal for `reason`, in its code (payday's `pderr.Refusef`).
+    pub fn refused(reason: Reason, message: impl Into<String>) -> Self {
+        Self {
+            code: reason.code().as_str().into(),
+            message: message.into(),
+            reason: Some(reason),
+            field: None,
+            violations: Vec::new(),
+            answer: None,
+            method: None,
+        }
+    }
+    /// A Patch's or an Apply's test of the row that did not hold.
+    pub(crate) fn patch_test() -> Self {
+        Self::refused(Reason::PatchTestFailed, "a test in the patch did not hold")
+    }
+    /// The Connect error a caller is answered with: what it is told of this
+    /// fault ([Fault::told]), and the fields and the reason beside it.
+    pub fn into_connect(self) -> ConnectError {
+        let f = self.told();
+        // A code told is one of Connect's ([Fault::told]).
+        let code = f.code.parse().unwrap_or(refusal::ErrorCode::Internal);
+        let mut err = ConnectError::new(code, f.message.as_str());
+        if code == refusal::ErrorCode::InvalidArgument {
+            if !f.violations.is_empty() {
+                let vs = f.violations.iter();
+                err = refusal::violating(vs.map(|v| (&*v.field, &*v.description)), err);
+            } else if let Some(field) = &f.field {
+                err = refusal::violating([(&**field, &*f.message)], err);
+            }
+        }
+        match f.reason {
+            Some(reason) => refusal::because(reason, err),
+            None => err,
+        }
     }
     /// NotFound for a row of `entity` (`app.Robot`) the call names and the
     /// caller cannot reach: `Robot not found`, whether nobody has it, it is
@@ -171,6 +217,7 @@ impl Fault {
             message: "row not found".into(),
             field: None,
             violations: Vec::new(),
+            reason: None,
             answer: None,
             method: None,
         }
@@ -228,6 +275,7 @@ impl Fault {
             message: words,
             field: None,
             violations: Vec::new(),
+            reason: None,
             answer: None,
             method: self.method,
         }

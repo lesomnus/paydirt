@@ -14,6 +14,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use paydirt::refusal::{Reason, refuse};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -32,7 +33,13 @@ pub(crate) struct Edge {
 const LARGER: &str = "the request is larger than this server takes, ";
 
 fn fail(status: StatusCode, code: &str, message: String) -> Response {
-    let body = serde_json::json!({"code":code,"message":message}).to_string();
+    said(
+        status,
+        serde_json::json!({"code":code,"message":message}).to_string(),
+    )
+}
+
+fn said(status: StatusCode, body: String) -> Response {
     let mut res = Response::new(Body::from(body));
     *res.status_mut() = status;
     res.headers_mut().insert(
@@ -43,10 +50,10 @@ fn fail(status: StatusCode, code: &str, message: String) -> Response {
 }
 
 fn larger(limit: usize) -> Response {
-    fail(
+    let err = refuse(Reason::TooLarge, format!("{LARGER}{limit} bytes"));
+    said(
         StatusCode::PAYLOAD_TOO_LARGE,
-        "resource_exhausted",
-        format!("{LARGER}{limit} bytes"),
+        serde_json::to_string(&err).expect("a refusal is JSON"),
     )
 }
 

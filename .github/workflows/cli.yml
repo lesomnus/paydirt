@@ -62,6 +62,11 @@ jobs:
           echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
           npm ci --prefix web
           (cd web && npx playwright install --with-deps chromium)
+      - name: Hold a new app's sandbox server to what a page is owed
+        run: scripts/test-sandbox.sh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
+          PAYDIRT_BIN: ${{ github.workspace }}/target/debug/paydirt
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday

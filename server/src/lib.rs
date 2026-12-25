@@ -19,7 +19,10 @@ use opentelemetry::{
 };
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::SdkTracerProvider};
-use paydirt::spin::Stop;
+use paydirt::{
+    refusal::{Reason, after, refuse},
+    spin::Stop,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -460,6 +463,8 @@ struct Buckets {
     last_sweep: std::time::Instant,
     tenants: std::collections::HashMap<Vec<u8>, Bucket>,
 }
+/// How many calls a tenant, or an account calling as itself, may make: a
+/// bucket of tokens each.
 pub struct Limiter {
     rate: Rate,
     state: std::sync::Mutex<Buckets>,
@@ -486,8 +491,10 @@ impl Limiter {
         let cap = self.rate.burst as f64;
         let rate = self.rate.per_second;
         if cost > cap {
-            return Err(connectrpc::ConnectError::resource_exhausted(
-                "batch exceeds limit; ask for less",
+            // However long the caller waits: what has to change is the request.
+            return Err(refuse(
+                Reason::CallTooCostly,
+                "this call asks for more than one caller may at once; ask for less in each call",
             ));
         }
         let now = std::time::Instant::now();
@@ -506,8 +513,12 @@ impl Limiter {
             (bucket.tokens + now.duration_since(bucket.updated).as_secs_f64() * rate).min(cap);
         bucket.updated = now;
         if bucket.tokens < cost {
-            return Err(connectrpc::ConnectError::resource_exhausted(
-                "request rate exceeded",
+            // In whole milliseconds, up: a page waits in them. No longer than a
+            // protobuf Duration holds.
+            let wait = ((cost - bucket.tokens) / rate * 1e3).ceil().min(3.15e14);
+            return Err(after(
+                Duration::from_millis(wait as u64),
+                refuse(Reason::RateLimited, "too many calls; wait and ask again"),
             ));
         }
         bucket.tokens -= cost;

@@ -10,7 +10,10 @@ impl Transaction<'_> {
             if field.nullable {
                 return Ok(value::encoded(&[0; 16]));
             }
-            return Err(Fault::invalid(format!("{name} required for tenant path")));
+            return Err(Fault::field(
+                name,
+                &format!("{name} required for tenant path"),
+            ));
         };
         if field.target.is_empty() {
             return Ok(v.clone());
@@ -63,7 +66,10 @@ impl Transaction<'_> {
                     .is_some_and(|v| !v.is_null())
                     && self.at(e, &row, path)? != owner
                 {
-                    return Err(Fault::invalid(format!("{first} belongs to another tenant")));
+                    return Err(Fault::field(
+                        first,
+                        &format!("{first} belongs to another tenant"),
+                    ));
                 }
             }
         }
