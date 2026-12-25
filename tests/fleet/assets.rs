@@ -1103,8 +1103,8 @@ async fn a_file_goes_up_is_told_and_comes_down() {
     assert_eq!(headers["content-length"], content.len().to_string().as_str());
 }
 
-/// TestAFileIsForWhoeverKnowsItsDigest: no credential is nobody, whom the gate
-/// refuses -- before a name in the path is looked up, `_` being the caller's,
+/// TestAFileIsForWhoeverKnowsItsDigest: with `asset::any_tenant`. No credential is
+/// nobody, whom the gate refuses -- before a name in the path is looked up, `_` being the caller's,
 /// whom only the gate knows; anybody it admits downloads a file by its
 /// digest, whichever tenant's namespace the URL names, and puts a file in any
 /// namespace, `@alias` looked up past the caller's wall. What a namespace does
@@ -1112,7 +1112,7 @@ async fn a_file_goes_up_is_told_and_comes_down() {
 #[tokio::test]
 async fn a_file_is_for_whoever_knows_its_digest() {
     let b = build();
-    let h = b.files(None);
+    let h = b.files(None).with_tenant_rule(asset::any_tenant());
     let (status, _, body) =
         send(&h, "POST", &format!("/files/{}", id(b.tenant)), &[MEMBER], sized("acme's")).await;
     assert_eq!(status, 201, "{body}");
@@ -2232,4 +2232,100 @@ async fn erase_now_on_a_bucket() {
         assert_eq!(claim(d).await.unwrap_err(), ErrorCode::FailedPrecondition);
     }
     claim(&held).await.unwrap();
+}
+
+/// TestAFileIsItsOwnTenantsToReach: the app's handler told nothing. A caller of
+/// another tenant is refused acme's file by its URL and an upload to acme's
+/// namespace, as what is not there, though its policy lets it read acme's rows;
+/// acme's own caller reaches both.
+#[tokio::test]
+async fn a_file_is_its_own_tenants_to_reach() {
+    let b = build();
+    let h = b.files(Some(vec![b.tenant, b.other]));
+    let acme = format!("/files/{}", id(b.tenant));
+    let (status, _, body) = send(&h, "POST", &acme, &[MEMBER], sized("acme's")).await;
+    assert_eq!(status, 201, "{body}");
+    let at = b.url(b.tenant, &uploaded(&body));
+
+    let (status, _, body) = send(&h, "GET", &at, &[MEMBER], nothing()).await;
+    assert_eq!((status.as_u16(), body.as_str()), (200, "acme's"));
+    let (status, _, body) = send(&h, "GET", &at, &[OUTSIDER], nothing()).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, _, body) = send(&h, "POST", &acme, &[OUTSIDER], sized("other's")).await;
+    assert_eq!(status, 404, "{body}");
+}
+
+/// TestAFileIsHeldToTheTenantsTheAppSays: an upload to the caller's own tenant,
+/// and a download from any the wall lets it see. A caller of another tenant is
+/// refused acme's file by its URL and by `@acme`, as a file that is not there,
+/// and its upload to acme's namespace as a tenant that is not there; its own
+/// namespace is as before. Given a policy that lets it see acme, it downloads
+/// acme's file, and still does not upload to it. The policy is asked by the
+/// method, so what it lets a download see is not what it lets a List see.
+#[tokio::test]
+async fn a_file_is_held_to_the_tenants_the_app_says() {
+    let b = build();
+    let rule = || asset::by_method(asset::own_tenant(), asset::in_scope());
+    let h = b.files(None).with_tenant_rule(rule());
+    let (status, _, body) = send(&h, "POST", "/files/@acme", &[MEMBER], sized("acme's")).await;
+    assert_eq!(status, 201, "{body}");
+    let kept = uploaded(&body);
+    let (at, digest) = (b.url(b.tenant, &kept), kept["ref"]["digest"].as_str().unwrap());
+
+    let missing = flob::Digest::from_bytes(b"never uploaded").into_string();
+    let own = id(b.other);
+    let (_, _, not_held) = send(&h, "GET", &format!("/files/{own}/{missing}"), &[OUTSIDER], nothing()).await;
+    for p in [at.clone(), format!("/files/@acme/{digest}"), b.assets.url(&b.tenant, &missing)] {
+        let (status, _, body) = send(&h, "GET", &p, &[OUTSIDER], nothing()).await;
+        assert_eq!((status.as_u16(), &body), (404, &not_held), "{p}: as a file that is not there");
+    }
+
+    let acme = format!("/files/{}", id(b.tenant));
+    let (_, _, no_tenant) = send(&h, "POST", "/files/@nobody", &[OUTSIDER], sized("x")).await;
+    let (status, _, body) = send(&h, "POST", &acme, &[OUTSIDER], sized("other's")).await;
+    assert_eq!((status.as_u16(), body), (404, no_tenant));
+    let others = nowhere("other's");
+    assert!(b.download(b.tenant, others["ref"]["digest"].as_str().unwrap()).await.is_none(), "nothing came into acme's namespace");
+
+    for p in ["/files/_".to_owned(), "/files/@other".into(), format!("/files/{own}")] {
+        let (status, _, body) = send(&h, "POST", &p, &[OUTSIDER], sized("other's own")).await;
+        assert!([200, 201].contains(&status.as_u16()), "{p}: {status}: {body}");
+    }
+    let mine = flob::Digest::from_bytes(b"other's own").into_string();
+    let (status, _, body) = send(&h, "GET", &format!("/files/_/{mine}"), &[OUTSIDER], nothing()).await;
+    assert_eq!(status, 200, "{body}");
+
+    let both = vec![b.tenant, b.other];
+    let seeing = |method: &'static str| {
+        let both = both.clone();
+        let db = b.database(None).with_tenant_policy(move |_, m| Ok((m == method).then(|| both.clone())));
+        fleet::serve(db, "assets".into()).1.unwrap().with_tenant_rule(rule())
+    };
+    let h = seeing("/payday.AssetService/Download");
+    let (status, _, body) = send(&h, "GET", &at, &[OUTSIDER], nothing()).await;
+    assert_eq!((status.as_u16(), body.as_str()), (200, "acme's"));
+    let (status, _, body) = send(&h, "POST", &acme, &[OUTSIDER], sized("other's")).await;
+    assert_eq!(status, 404, "an upload is its own tenant's: {body}");
+    let h = seeing("/app.RobotService/List");
+    let (status, _, body) = send(&h, "GET", &at, &[OUTSIDER], nothing()).await;
+    assert_eq!(status, 404, "the scope is the file method's: {body}");
+}
+
+/// Not a port: `asset::in_scope` is asked of the tenants a represented call was
+/// left with, which are both parties', and of a credential's grant.
+#[tokio::test]
+async fn a_represented_call_reaches_the_files_both_parties_see() {
+    let b = build();
+    let (device, person) = (paydirt_test::id(2, 310), paydirt_test::id(2, 311));
+    let pair = |caller_tenant: [u8; 16]| {
+        json!({"tenant":hex::encode(b.tenant),"actor":hex::encode(person),"caller":hex::encode(device),"caller_tenant":hex::encode(caller_tenant)})
+    };
+    let people = json!({"away":pair(b.other),"home":pair(b.tenant)}).to_string();
+    let db = Database::from_store(b.store(), &people).unwrap().with_assets(Some(b.assets.clone()));
+    let h = fleet::serve(db, "assets".into()).1.unwrap().with_tenant_rule(asset::in_scope());
+    let at = b.url(b.tenant, &b.uploaded_for(b.tenant, "acme's").await);
+    for (who, want) in [("Bearer home", 200), ("Bearer away", 404)] {
+        let (status, _, body) = send(&h, "GET", &at, &[("authorization", who)], nothing()).await;
+        assert_eq!(status, want, "{who}: {body}");
+    }
 }

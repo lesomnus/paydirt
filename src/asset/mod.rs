@@ -6,7 +6,8 @@
 //! that digest is claimed by the gate ([gate]) for the tenant of the row, and
 //! what [Store::claim] answers is what the row keeps. The digest is the access
 //! right within a tenant: whoever knows it, and may call the upload and the
-//! download methods, may write it on a row and download it. Files are kept in a
+//! download methods, may write it on a row and download it; which tenants' files
+//! a call may name at all is the handler's to ask ([TenantRule]). Files are kept in a
 //! flob namespace a tenant ([namespace_of]), and a file comes to be in one
 //! because its bytes were sent for that tenant -- an upload, here or straight to
 //! a bucket, or `embedded` in a write -- or because the app copied it there ([Store::copy]). The digest of
@@ -35,6 +36,9 @@ mod nested;
 mod patch;
 mod refs;
 pub mod sandbox;
+mod tenants;
+#[cfg(test)]
+mod tenants_tests;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +52,7 @@ pub use json::{Asset, Body, Ref};
 pub use nested::{Member, Message, Place, Shape};
 pub use patch::{Column, claim_patch, claim_patch_in};
 pub use refs::{Held, held_by, ref_of};
+pub use tenants::{Refused, TenantRule, any_tenant, by_method, in_scope, own_tenant, tenants_by};
 
 use error::{failed, no_tenant, not_found};
 use flob::{AddMeta, BlobReader, Digest, Source, Stores};

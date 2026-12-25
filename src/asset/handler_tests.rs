@@ -24,6 +24,7 @@ use std::time::Duration;
 #[derive(Default)]
 pub(super) struct Chain {
     tenant: Option<Tenant>,
+    scope: Vec<Tenant>,
     said: Said,
     closed: Option<&'static str>,
     deadline: Option<Duration>,
@@ -33,8 +34,16 @@ pub(super) struct Chain {
 
 /// Go's `as(tenant, …)`: a caller of `tenant`.
 pub(super) fn as_(tenant: Tenant) -> Chain {
+    seeing(tenant, &[])
+}
+
+/// A caller of `tenant` whom the wall lets see `others` as well.
+pub(super) fn seeing(tenant: Tenant, others: &[Tenant]) -> Chain {
+    let mut scope = vec![tenant];
+    scope.extend(others);
     Chain {
         tenant: Some(tenant),
+        scope,
         ..Default::default()
     }
 }
@@ -78,6 +87,8 @@ impl Door for Chain {
             }
             let admitted = Admitted {
                 tenant: self.tenant,
+                scope: self.scope.clone(),
+                nobody: false,
             };
             let res = match self.deadline {
                 Some(d) => tokio::time::timeout(d, next(admitted, call.request))
@@ -105,7 +116,7 @@ pub(super) fn serve(s: Store, door: impl Door + 'static) -> Handler {
 
 /// A request of `method` to `path` with `body` and the headers `h`, in
 /// pairs; a POST is of the bytes unless it says otherwise.
-fn request(method: Method, path: &str, body: &[u8], h: &[(&str, &str)]) -> Request {
+pub(super) fn request(method: Method, path: &str, body: &[u8], h: &[(&str, &str)]) -> Request {
     let mut headers = HeaderMap::new();
     if method == Method::POST {
         headers.insert(
@@ -130,7 +141,7 @@ fn request(method: Method, path: &str, body: &[u8], h: &[(&str, &str)]) -> Reque
 }
 
 /// What `h` answers `r`: the status, the headers, and the body read whole.
-async fn send(h: &Handler, r: Request) -> (StatusCode, HeaderMap, Vec<u8>, bool) {
+pub(super) async fn send(h: &Handler, r: Request) -> (StatusCode, HeaderMap, Vec<u8>, bool) {
     let res = h.serve(r).await;
     let close = res.close;
     (
@@ -141,7 +152,7 @@ async fn send(h: &Handler, r: Request) -> (StatusCode, HeaderMap, Vec<u8>, bool)
     )
 }
 
-async fn do_(
+pub(super) async fn do_(
     h: &Handler,
     method: Method,
     path: &str,
@@ -538,8 +549,8 @@ async fn test_handler_moves_the_bytes_after_the_deadline() {
     .await;
 }
 
-/// TestHandlerAsksNothingOfTheNamespace: the namespace in the path says where
-/// a file is and not who may have it.
+/// TestHandlerAsksNothingOfTheNamespace: with [any_tenant], the namespace in
+/// the path says where a file is and not who may have it.
 #[tokio::test]
 async fn test_handler_asks_nothing_of_the_namespace() {
     let s = Arc::new(new_store(Arc::new(MemStores::new()), Options::default()));
@@ -548,7 +559,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     let digest = upload(&s, &other, content).await;
     let missing = digest_of(b"nothing");
 
-    let h = Handler::new(s.clone(), Arc::new(as_(mine)));
+    let h = Handler::new(s.clone(), Arc::new(as_(mine))).with_tenant_rule(any_tenant());
     let (st, _, b) = do_(
         &h,
         Method::GET,
@@ -607,7 +618,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
     );
 
     // A caller of no tenant names the one it means.
-    let h = Handler::new(s.clone(), Arc::new(Chain::default()));
+    let h = Handler::new(s.clone(), Arc::new(Chain::default())).with_tenant_rule(any_tenant());
     let (st, _, b) = do_(&h, Method::POST, "/files/", content, &[]).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert_eq!(refusal(&b).0, "failed_precondition");
@@ -635,7 +646,7 @@ async fn test_handler_asks_nothing_of_the_namespace() {
 /// fail, `unavailable` every upload's unavailable, and `held` has the store
 /// say a file is held that is not.
 #[derive(Default)]
-struct Signing {
+pub(super) struct Signing {
     pool: MemStores,
     fail: std::sync::atomic::AtomicBool,
     unavailable: std::sync::atomic::AtomicBool,
@@ -663,7 +674,7 @@ struct SigningStore {
     id: String,
     store: Arc<dyn flob::Store>,
 }
-struct Shared(Arc<Signing>);
+pub(super) struct Shared(pub(super) Arc<Signing>);
 impl Stores for Shared {
     fn store(&self, id: &str) -> Arc<dyn flob::Store> {
         Arc::new(SigningStore {
@@ -1458,7 +1469,10 @@ impl Stores for MemStoresOf {
 /// A lookup of the tenants `by_alias` names, as an app's ungated read of a
 /// tenant by alias answers: none for an alias of nobody. It keeps what it was
 /// asked.
-fn aliases(by_alias: Vec<(&'static str, Tenant)>, asked: Arc<Mutex<Vec<String>>>) -> Aliases {
+pub(super) fn aliases(
+    by_alias: Vec<(&'static str, Tenant)>,
+    asked: Arc<Mutex<Vec<String>>>,
+) -> Aliases {
     Arc::new(move |alias: String| {
         asked.lock().unwrap().push(alias.clone());
         let found = by_alias.iter().find(|(a, _)| *a == alias).map(|(_, t)| *t);
@@ -1474,7 +1488,8 @@ async fn test_a_name_is_spelled_three_ways() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let chain = Arc::new(as_(mine));
     let h = Handler::new(s.clone(), chain.clone())
-        .with_aliases(aliases(vec![("acme", theirs)], asked.clone()));
+        .with_aliases(aliases(vec![("acme", theirs)], asked.clone()))
+        .with_tenant_rule(any_tenant());
     let content = b"by name";
     let digest = digest_of(content);
 

@@ -41,7 +41,7 @@ asset_image_test.go	148	TestAnEditableImageIsReplacedWhole	verified	connect/sqli
 asset_image_test.go	232	TestEraseNowCountsEachPlaceOfAnEditableImage	verified	connect/sqlite	tests/fleet/nested.rs#L627	-	
 asset_nested_test.go	73	TestAFileInsideAColumnGoesUpIsWrittenOnARowAndComesDown	verified	connect/sqlite	tests/fleet/nested.rs#L210	-	
 asset_nested_test.go	137	TestAFileNobodyUploadedInsideAColumnIsRefusedAtItsPlace	verified	connect/sqlite	tests/fleet/nested.rs#L252	-	
-asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	tracked	connect/sqlite	tests/fleet/nested.rs#L275	204	a file uploaded for the caller's own tenant is refused on the row since b5302d0, inside a column as on it; the fixture holds the rest
+asset_nested_test.go	182	TestAFileInsideAColumnIsTheRowsTenants	verified	connect/sqlite	tests/fleet/nested.rs#L275	-	
 asset_nested_test.go	258	TestAPatchClaimsTheWholeColumnItWrites	verified	connect/sqlite	tests/fleet/nested.rs#L300	-	
 asset_nested_test.go	358	TestAnApplyWritesTheColumnItClaimed	verified	connect/sqlite	tests/fleet/nested.rs#L374	-	
 asset_nested_test.go	424	TestAWriteInsideAColumnThatHoldsFilesIsRefused	verified	connect/sqlite	tests/fleet/nested.rs#L414	-	
@@ -67,7 +67,7 @@ assetclient_test.go	145	TestACommandUploadsAFileItNames	verified	connect/sqlite	
 assetclient_test.go	193	TestACommandWithNoClientSendsTheFileInTheCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L319	-	
 assetclient_test.go	230	TestACommandRefusesAFileItCannotReadBeforeAnyCall	verified	connect/sqlite	tests/fleet/operator-types.rs#L356	-	a command takes one request document; the second of two files is the second item of an AddMany
 assetclient_test.go	268	TestAStrictRequestNamesNoFile	verified	connect/sqlite	tests/fleet/operator-types.rs#L386	-	
-assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	tracked	connect/sqlite	tests/fleet/operator-types.rs#L404	204	the file of another tenant is refused without --files-for and taken with it; the server that takes none for another tenant, and the words of the two refusals, are not there yet
+assetclient_test.go	300	TestACommandUploadsForTheTenantItIsTold	verified	connect/sqlite	tests/fleet/operator-types.rs#L404	-	
 assetkeep_test.go	90	TestAFileARowLetGoOfStays	verified	connect/sqlite	tests/fleet/assets.rs#L820	-	
 assetkeep_test.go	109	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sqlite	tests/fleet/assets.rs#L885	-	
 assetkeep_test.go	130	TestEraseNowOnABucket	verified	connect/sqlite	tests/fleet/assets.rs#L2155	-	
@@ -138,10 +138,10 @@ entitle_test.go	382	TestAReadThatDoesNotLockLetsBothThrough	verified	store/postg
 entitle_test.go	445	TestTheCopyGoesWithItsTenant	verified	connect/sqlite+postgres	web/generated-billing.mjs#L20	-	
 entitle_test.go	478	TestTheServerFollowsTheSourceItIsNamed	verified	connect/grant-source	web/generated-grant-follower.mjs#L74	-	
 files_test.go	139	TestAFileGoesUpIsToldAndComesDown	verified	connect/sqlite	tests/fleet/assets.rs#L1055	-	
-files_test.go	188	TestAFileIsForWhoeverKnowsItsDigest	tracked	connect/sqlite	tests/fleet/assets.rs#L1113	204	since b5302d0 a caller reaches other tenants only where the app gives the rule; the fixture holds the server that has none, open to all
-files_test.go	235	TestAFileIsItsOwnTenantsToReach	tracked			204	
+files_test.go	188	TestAFileIsForWhoeverKnowsItsDigest	verified	connect/sqlite	tests/fleet/assets.rs#L1113	-	
+files_test.go	235	TestAFileIsItsOwnTenantsToReach	verified	connect/sqlite	tests/fleet/assets.rs#L2242	-	
 files_test.go	265	TestARowKeepsThePathItWasWrittenAt	verified	connect/sqlite	tests/fleet/assets.rs#L2041	-	
-files_test.go	329	TestAFileIsHeldToTheTenantsTheAppSays	tracked			204	
+files_test.go	329	TestAFileIsHeldToTheTenantsTheAppSays	verified	connect/sqlite	tests/fleet/assets.rs#L2266	-	
 files_test.go	412	TestAPolicyDecidesTheFileMethods	verified	connect/sqlite	tests/fleet/assets.rs#L1172	-	
 files_test.go	448	TestTheFileMethodsDrawOnTheCallersBucket	verified	connect/sqlite	tests/fleet/assets.rs#L1211	-	
 files_test.go	472	TestAFileTooLargeOrOfAnotherTypeIsNotKept	verified	connect/sqlite	tests/fleet/assets.rs#L1245	-	

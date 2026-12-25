@@ -156,7 +156,7 @@ async fn an_ask_is_answered_with_a_put_the_bucket_signed() {
         return skip("an_ask_is_answered_with_a_put_the_bucket_signed");
     };
     let s = store(c, 0);
-    let h = Handler::new(s.clone(), Arc::new(Open));
+    let h = Handler::new(s.clone(), Arc::new(Open)).with_tenant_rule(paydirt::asset::any_tenant());
     let content = b"straight to the bucket";
     let (status, v) = ask(&h, content).await;
     assert_eq!(status, StatusCode::OK, "{v}");
@@ -202,7 +202,7 @@ async fn a_download_is_sent_to_the_bucket() {
         return skip("a_download_is_sent_to_the_bucket");
     };
     let s = store(c, 0);
-    let h = Handler::new(s.clone(), Arc::new(Open));
+    let h = Handler::new(s.clone(), Arc::new(Open)).with_tenant_rule(paydirt::asset::any_tenant());
     let content = b"from the bucket";
     let res = send(
         &h,
@@ -334,7 +334,8 @@ async fn a_bucket_that_signs_no_upload_is_refused() {
         };
         let s = Store::new(Arc::new(flob::S3Stores::new(c).unwrap()), through).unwrap();
         s.check().await.unwrap();
-        let h = Handler::new(Arc::new(s), Arc::new(Open));
+        let h = Handler::new(Arc::new(s), Arc::new(Open))
+            .with_tenant_rule(paydirt::asset::any_tenant());
         let (status, v) = ask(&h, content).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         assert_eq!(

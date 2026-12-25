@@ -332,7 +332,23 @@ The native server serves the files over HTTP at `path` (payday's
 tenant is named by its identifier, by `@alias`, or by `_` (or nothing) for the
 caller's own. Each request is a call of `/payday.AssetService/Upload` or
 `/payday.AssetService/Download` through the whole gate: the credential, the rate
-limit, the role policy, the tenant policy and the app's interceptors. A refusal is
+limit, the role policy, the tenant policy and the app's interceptors. A caller
+reaches the files of its own tenant and no other: a tenant it names besides is
+`NotFound`, a download as a file that is not there and an upload as a tenant that
+is not. An app whose callers reach another's says so in `serve` of its
+`src/lib.rs`, after `.with_aliases(...)` (payday's `asset.WithTenantRule`):
+
+```rust
+use paydirt::asset::{by_method, in_scope, own_tenant};
+handler.with_tenant_rule(by_method(own_tenant(), in_scope()))
+```
+
+`own_tenant` is what is asked when nothing is said. `in_scope` admits each tenant
+whose rows the caller may read: the tenant policy's answer for the file's method,
+narrowed as a call is. `any_tenant` admits every one, for files that are nobody's
+secret; `tenants_by` asks a function of the app's, and `by_method` one rule of an
+upload and another of a download. `--files-for`, on the command line, uploads for
+another tenant and needs a rule that admits it. A refusal is
 answered as Connect's JSON error. The transfer is outside `deadline_ms` and
 `max_message_bytes`; `max_upload_size` holds an upload. The web listener lets a
 page read `ETag`, `Content-Range` and `Accept-Ranges`, as payday's `web.Cors` does.
@@ -348,6 +364,9 @@ served at `/files/`, as payday serves them; every 0.1 release of the client asks
 `/assets/` when told nothing, so a page on one says `path: "/files/"`. An app whose
 rows were written before keeps `"path": "/assets/"` in `assets`: a row's `ref.url`
 has the path it was written at.
+
+An app whose pages or commands name another tenant's files, which any admitted
+caller could before, now needs such a rule; run `paydirt gen` with the upgrade.
 
 An app made before this with no such field needs nothing: what is generated names
 no file unless the schema has one. Once it adds one, it needs the `assets` field

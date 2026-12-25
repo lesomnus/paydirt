@@ -159,7 +159,7 @@ mod operator_file_tests {
 
     /// The app served with `tenants` as what every caller sees (none: the
     /// caller's own), its files in memory; `acme` with a holder, and `other`.
-    async fn served(tenants: bool) -> Served {
+    async fn served_by(tenants: bool, rule: asset::TenantRule) -> Served {
         let fixture = paydirt_test::Fixture::new().unwrap();
         let (tenant, other) = (paydirt_test::id(1, 400), paydirt_test::id(1, 401));
         let holder = paydirt_test::id(2, 402);
@@ -188,7 +188,7 @@ mod operator_file_tests {
         let (routes, files) = fleet::serve(db, "files".into());
         let uploads = Arc::new(AtomicUsize::new(0));
         let counted = uploads.clone();
-        let files = fleet::storage::asset_routes(files.unwrap()).layer(
+        let files = fleet::storage::asset_routes(files.unwrap().with_tenant_rule(rule)).layer(
             paydirt_server::axum::middleware::from_fn(move |r: paydirt_server::axum::extract::Request, next: paydirt_server::axum::middleware::Next| {
                 counted.fetch_add(1, Ordering::SeqCst);
                 next.run(r)
@@ -402,7 +402,7 @@ mod operator_file_tests {
     /// else is the command line's mistake.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_command_uploads_for_the_tenant_it_is_told() {
-        let s = served(true).await;
+        let s = served_by(true, asset::in_scope()).await;
         let content = b"a manual for the other tenant's arm";
         let p = written("manual.pdf", content);
         let req = format!(r#"{{"manual": "@{p}"}}"#);
@@ -410,7 +410,14 @@ mod operator_file_tests {
 
         let (r, _) = s.run(&["robot", "add", "@other/arm-01", &req], true).await;
         let e = r.unwrap_err().to_string();
-        assert!(e.contains("ref.digest") && e.contains("--files-for <tenant>"), "{e}");
+        assert!(e.contains("manual.ref.digest"), "{e}");
+        assert!(e.contains("was uploaded for the caller's own tenant, and a row takes only a file uploaded for its own: for a row of another tenant, say that tenant with --files-for <tenant>"), "{e}");
+
+        // With the flag naming a tenant the row is not of, which of them it was.
+        let own = paydirt::format_id(&s.tenant).unwrap();
+        let (r, _) = s.run(&["robot", "add", "--files-for", &own, "@other/arm-01", &req], true).await;
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(&format!("was uploaded for tenant {own} (--files-for)")), "{e}");
         for alias in ["arm-01", "arm-03"] {
             let (r, _) = s.run(&["robot", "add", "--files-for", &other, &format!("@other/{alias}"), &req], true).await;
             r.unwrap();
@@ -436,5 +443,18 @@ mod operator_file_tests {
         let e = r.unwrap_err();
         assert!(e.to_string().contains("--files-for"), "{e}");
         assert_eq!(connected, 0);
+
+        // A server told nothing takes files for the caller's own tenant alone.
+        let closed = served(true).await;
+        let other = paydirt::format_id(&closed.other).unwrap();
+        let (r, _) = closed.run(&["robot", "add", "--files-for", &other, "@other/arm-01", &req], true).await;
+        let e = r.unwrap_err();
+        assert_eq!(e.downcast_ref::<connectrpc::ConnectError>().unwrap().code, connectrpc::ErrorCode::NotFound, "{e}");
+        assert!(e.to_string().contains(&format!("the server takes no file from this caller for tenant {other}")), "{e}");
+    }
+
+    /// A server that was told no rule of which tenants' files a caller reaches.
+    async fn served(tenants: bool) -> Served {
+        served_by(tenants, asset::own_tenant()).await
     }
 }

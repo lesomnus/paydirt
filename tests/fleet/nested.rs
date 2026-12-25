@@ -269,29 +269,29 @@ async fn a_file_nobody_uploaded_inside_a_column_is_refused_at_its_place() {
 }
 
 /// TestAFileInsideAColumnIsTheRowsTenants: a caller of two tenants writing a
-/// row of the other has every file in it claimed in the other's namespace, on
-/// an Add and on a Patch, and a caller of one cannot reach a row of another.
+/// row of the other has each file in it claimed in the other's namespace, one
+/// uploaded for its own refused at its place; a caller of one reaches no row.
 #[tokio::test]
 async fn a_file_inside_a_column_is_the_rows_tenants() {
     let b = build();
-    let both = b.robots(vec![b.tenant, b.other]);
-    let one = b.robots(vec![b.tenant]);
-    let theirs = b.uploaded_for(b.other, "for other").await;
-    let again = b.uploaded_for(b.other, "for other, again").await;
-    let add = |alias: &str| {
-        json!({"tenant":key(b.other),"alias":alias,"picture":picture(&theirs, &[&again]),"photos":[theirs]})
-    };
-    let v = call!(both, add, add("arm-01")).unwrap();
-    let (u1, u2) = (b.url(b.other, &theirs), b.url(b.other, &again));
-    assert_eq!(urls(&v), [&u1, &u2, &u1]);
+    let (both, one) = (b.robots(vec![b.tenant, b.other]), b.robots(vec![b.tenant]));
+    let (mine, theirs) = (b.uploaded("for acme").await, b.uploaded_for(b.other, "for other").await);
+    let add = |alias: &str, variant: &Value| json!({"tenant":key(b.other),"alias":alias,"picture":picture(&theirs, &[variant]),"photos":[mine]});
+    refused(call!(both, add, add("arm-01", &theirs)), ErrorCode::FailedPrecondition, "photos[0].ref.digest");
+    b.uploaded_for(b.other, "for acme").await;
+    let v = call!(both, add, add("arm-01", &mine)).unwrap();
+    let url = |a: &Value| b.url(b.other, a);
+    assert_eq!(urls(&v), [url(&theirs), url(&mine), url(&mine)]);
 
+    let again = b.uploaded("for acme, again").await;
     let patch = json!({"ref":{"id":v["id"]},"picture":picture(&again, &[]),"dateUpdatedForce":true});
+    refused(call!(both, patch, patch.clone()), ErrorCode::FailedPrecondition, "picture.original.file.ref.digest");
+    b.uploaded_for(b.other, "for acme, again").await;
     let v = call!(both, patch, patch.clone()).unwrap();
-    assert_eq!(urls(&v), [&u2, &u1]);
-
+    assert_eq!(urls(&v), [url(&again), url(&mine)]);
     // Of one tenant, a row of the other is not there to write.
     assert_eq!(call!(one, patch, patch).unwrap_err().code, ErrorCode::NotFound);
-    assert_eq!(call!(one, add, add("arm-02")).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(call!(one, add, add("arm-02", &mine)).unwrap_err().code, ErrorCode::NotFound);
 }
 
 /// TestAPatchClaimsTheWholeColumnItWrites: a clear, a column not mentioned and

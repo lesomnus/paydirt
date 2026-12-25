@@ -30,12 +30,18 @@
 //! The bytes are moved once the door has answered, outside anything a call
 //! is held to.
 //!
-//! What the door does is admit, and the handler adds nothing to it: the
-//! namespace in the path says where a file is, and the digest is the access
+//! # Which tenants
+//!
+//! The door admits a caller to the method; whether that caller may name the
+//! tenant in the path is asked next, inside the door and before the store: the
+//! caller's own, unless the app gives another rule
+//! ([Handler::with_tenant_rule]). A tenant the rule refuses is `NotFound`, in
+//! the words of one that is not there. Within a tenant the digest is the access
 //! right.
 use super::ask::Ticket;
 use super::claim::parse_media_type;
 use super::error::{log, not_found};
+use super::tenants::{Refused, TenantRule, own_tenant};
 use super::{Asset, Body as AssetBody, Error, Ref, Store, Tenant, check_digest, is_zero};
 use crate::refusal;
 use connectrpc::ConnectError;
@@ -121,11 +127,17 @@ pub struct Call<'a> {
     pub request: Asset,
 }
 
-/// What the door admitted the call as.
+/// What the door admitted the call as: all a [TenantRule] knows of the caller.
+/// A door writes what it knows and leaves the rest as [Default] has it.
 #[derive(Clone, Debug, Default)]
 pub struct Admitted {
     /// The caller's own tenant: none for a caller of none.
     pub tenant: Option<Tenant>,
+    /// The tenants the wall lets the call see, for this method: none for a
+    /// caller of no tenant.
+    pub scope: Vec<Tenant>,
+    /// Nobody vouched for the call: a public method, asked with no credential.
+    pub nobody: bool,
 }
 
 /// What the door said on the answer, admitted or refused: written on the
@@ -157,7 +169,10 @@ pub trait Door: flob::MaybeSend + flob::MaybeSync {
     ) -> BoxFuture<'a, (Result<Asset, ConnectError>, Said)>;
 }
 
-/// No door at all: every request admitted, and none of a tenant.
+/// No door at all: every request admitted, and with nobody on it, so a handler
+/// behind it serves a file only by a rule that asks for nobody ([any_tenant]).
+///
+/// [any_tenant]: super::any_tenant
 pub struct Open;
 
 impl Door for Open {
@@ -167,10 +182,11 @@ impl Door for Open {
         next: Next<'a>,
     ) -> BoxFuture<'a, (Result<Asset, ConnectError>, Said)> {
         Box::pin(async move {
-            (
-                next(Admitted::default(), call.request).await,
-                Said::default(),
-            )
+            let admitted = Admitted {
+                nobody: true,
+                ..Default::default()
+            };
+            (next(admitted, call.request).await, Said::default())
         })
     }
 }
@@ -188,6 +204,7 @@ pub struct Handler {
     store: Arc<Store>,
     door: Arc<dyn Door>,
     aliases: Option<Aliases>,
+    tenants: TenantRule,
 }
 
 /// The tenant a path names, in one of its three spellings.
@@ -205,6 +222,7 @@ impl Handler {
             store,
             door,
             aliases: None,
+            tenants: own_tenant(),
         }
     }
 
@@ -212,6 +230,14 @@ impl Handler {
     /// admitted the call. Without it, `@alias` is no route.
     pub fn with_aliases(mut self, resolve: Aliases) -> Self {
         self.aliases = Some(resolve);
+        self
+    }
+
+    /// Asks `rule` which tenants a call may name, in place of the caller's own
+    /// alone ([own_tenant]). The rule is asked of the tenant itself, whichever
+    /// way the path spelled it.
+    pub fn with_tenant_rule(mut self, rule: TenantRule) -> Self {
+        self.tenants = rule;
         self
     }
 
@@ -348,6 +374,23 @@ impl Handler {
         }
     }
 
+    /// The tenant `n` names, which the call may reach: resolved, and then
+    /// asked of the rule. One it may not is `missing`, as one not there.
+    async fn reach(
+        &self,
+        admitted: &Admitted,
+        n: &Name,
+        method: &'static str,
+        missing: fn() -> ConnectError,
+    ) -> Result<Tenant, ConnectError> {
+        let t = self.resolve(admitted, n, missing).await?;
+        match (self.tenants)(admitted, &t, method).await {
+            Ok(()) => Ok(t),
+            Err(Refused::Tenant) => Err(missing()),
+            Err(Refused::Error(e)) => Err(e),
+        }
+    }
+
     /// A POST: the bytes, or an ask where to send them.
     async fn upload(&self, r: Request, n: Name) -> Response {
         // What the request is before who sent it, as a call's body that does
@@ -385,7 +428,10 @@ impl Handler {
         let n = &n;
         let next: Next<'_> = Box::new(move |admitted, _| {
             Box::pin(async move {
-                *slot = Some(self.resolve(&admitted, n, no_tenant_named).await?);
+                *slot = Some(
+                    self.reach(&admitted, n, METHOD_UPLOAD, no_tenant_named)
+                        .await?,
+                );
                 // The answer the door sees has no file in it: the bytes are
                 // not read until it has answered, so there is no digest yet.
                 Ok(Asset::default())
@@ -487,7 +533,9 @@ impl Handler {
         let size = said.size;
         let next: Next<'_> = Box::new(move |admitted, _| {
             Box::pin(async move {
-                let t = self.resolve(&admitted, n, no_tenant_named).await?;
+                let t = self
+                    .reach(&admitted, n, METHOD_UPLOAD, no_tenant_named)
+                    .await?;
                 let answer = self
                     .store
                     .ask(&t, d, size)
@@ -559,9 +607,12 @@ impl Handler {
         let (n, d) = (&n, digest.as_str());
         let next: Next<'_> = Box::new(move |admitted, _| {
             Box::pin(async move {
-                // An alias that names no tenant is a digest that is not
-                // there, in the same words: neither is a file to download.
-                let t = self.resolve(&admitted, n, not_found_connect).await?;
+                // An alias that names no tenant, and a tenant the call may
+                // not name, are a digest that is not there, in the same words:
+                // none is a file to download.
+                let t = self
+                    .reach(&admitted, n, METHOD_DOWNLOAD, not_found_connect)
+                    .await?;
                 // Whether it is there, as the call's last word; opened again
                 // once the door has answered.
                 let size = self.store.held(&t, d).await.map_err(Error::into_connect)?;
@@ -755,7 +806,8 @@ fn no_own_tenant() -> ConnectError {
     )
 }
 
-/// An upload to an alias that names no tenant.
+/// An upload to an alias that names no tenant, or to a tenant the call may not
+/// name.
 fn no_tenant_named() -> ConnectError {
     ConnectError::not_found("the path names no tenant")
 }

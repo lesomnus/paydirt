@@ -71,17 +71,13 @@ empty() {
   [[ -z "${PAYDIRT_SDK_DSN:-}" ]] && return
   PGOPTIONS='-c client_min_messages=warning' psql -q "$PAYDIRT_SDK_DSN" -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
 }
-held='^(?!.*for another tenant, which the server takes no file for)'
 for binary in "$go_server" "$PAYDIRT_SDK_SERVER"; do
   empty
   echo "files.test.ts against $binary"
-  # Paydirt takes a file for any tenant the path names (paydirt#204).
-  cases=()
-  [[ "$binary" == "$go_server" ]] || cases=(-t "$held")
-  (cd "$work" && PAYDIRT_SDK_S3= PDTEST_TESTSRV="$binary" "$suite/node_modules/.bin/vitest" run src/files.test.ts "${cases[@]}")
+  (cd "$work" && PAYDIRT_SDK_S3= PDTEST_TESTSRV="$binary" "$suite/node_modules/.bin/vitest" run src/files.test.ts)
 done
 if [[ -n "${PAYDIRT_SDK_S3:-}" ]]; then
   echo "files.test.ts and files-s3.test.ts against $PAYDIRT_SDK_SERVER, its files in $PAYDIRT_SDK_S3"
-  (cd "$work" && PDTEST_TESTSRV="$PAYDIRT_SDK_SERVER" "$suite/node_modules/.bin/vitest" run src/files.test.ts src/files-s3.test.ts -t "$held")
+  (cd "$work" && PDTEST_TESTSRV="$PAYDIRT_SDK_SERVER" "$suite/node_modules/.bin/vitest" run src/files.test.ts src/files-s3.test.ts)
   (cd "$repo/web" && PAYDIRT_SDK_SERVER="$PAYDIRT_SDK_SERVER" node s3-browser.mjs)
 fi
