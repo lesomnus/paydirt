@@ -21,7 +21,7 @@ await writeFile(join(root,"harness.js"),`
 import { start } from "./sandbox.js";
 import { fromBinary, createFileRegistry } from "@bufbuild/protobuf";
 import {FileDescriptorSetSchema} from "@bufbuild/protobuf/wkt";
-import { CellService, RobotService } from "./test-client/app/robot_svc_pb.ts";
+import { CellService, RobotService, RobotListOrder } from "./test-client/app/robot_svc_pb.ts";
 import {createClient} from "@connectrpc/connect";
 import {accounts} from "./account.js";
 export async function open(principals,withAccounts=false,restricted=false){
@@ -33,7 +33,7 @@ export async function open(principals,withAccounts=false,restricted=false){
   const sandbox=await start({mode:"shared",env});
   const bytes=new Uint8Array(await (await fetch("./pkg/descriptors.binpb")).arrayBuffer());
   const registry=createFileRegistry(fromBinary(FileDescriptorSetSchema,bytes));const robot=registry.getService("app.RobotService");const holder=registry.getService("app.HolderService");
-  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.transport)};return {registry,resources:createClient(registry.getService("payday.ResourceService"),sandbox.transport),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.transport),typed:robot && createClient(robot,sandbox.transport),robots:createClient(RobotService,sandbox.transport),client:createClient(CellService,sandbox.transport),close:()=>sandbox.close()};
+  const owned=name=>{const svc=registry.getService("app."+name+"Service");return svc && createClient(svc,sandbox.transport)};return {registry,resources:createClient(registry.getService("payday.ResourceService"),sandbox.transport),robotService:robot,readings:owned("ComputedReading"),notification:owned("Notification"),accountNotification:owned("NotificationAccount"),event:owned("Event"),access:owned("Access"),fact:owned("Fact"),holder:holder && createClient(holder,sandbox.transport),typed:robot && createClient(robot,sandbox.transport),robots:createClient(RobotService,sandbox.transport),robotListOrder:RobotListOrder,client:createClient(CellService,sandbox.transport),close:()=>sandbox.close()};
 }
 `);
 // What a page of the sandbox's contract is asked, from Playwright: one sandbox per page.
@@ -190,7 +190,7 @@ try{
         if(!(await app.typed.allowance({key:"fleet.browser",lock:true},opts(a))).allowsTwo || (await app.typed.allowance({key:"fleet.browser",lock:true},opts(b))).enabled)throw Error("entitlement tenant or limit mismatch");
         const {exerciseMove}=await import("/moves.js");
         const {queryScenario}=await import("/query.js");
-        const report=await queryScenario(app.robots,bytes,opts(a));
+        const report=await queryScenario(app.robots,app.robotListOrder,bytes,opts(a));
         const {notificationCases}=await import("/notify.js");const actor=bytes.slice();actor[9]=2;
         await notificationCases(app.notification,app.accountNotification,bytes,actor,opts);
         const {pastScenario}=await import("/past.js"); report.past=await pastScenario({robot:app.robots,cell:app.client,event:app.event,fact:app.fact},bytes,opts(a));

@@ -6,7 +6,7 @@ mod search;
 mod attach;
 use __APP_CRATE__::{proto, transport::POLICIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, MessageDescriptor};
+use buffa_reflect::{DescriptorPool, DynamicMessage, FormatOptions, Kind, MessageDescriptor};
 use connectrpc::client::{ClientConfig, HttpClient};
 use serde_json::{Value, json};
 use std::{
@@ -339,6 +339,24 @@ pub async fn run(args: &[String]) -> Result<()> {
     crate::commands::configure(&mut tree)?;
     run_tree(args,&policies,&tree,||connection().map(|(client,config)|(client,config,())),files).await
 }
+/// The value the request's order enum declares for `name`. It is sent by its name: its
+/// number is made of that name, and is not the order's place in the schema.
+fn order(input: &str, name: &str) -> Result<String> {
+    let pool = DescriptorPool::decode(include_bytes!("../generated/storage/descriptors.binpb"))?;
+    let field = pool
+        .get_message_by_name(input.trim_start_matches('.'))
+        .and_then(|m| m.get_field_by_name("order"))
+        .ok_or("no named orders")?;
+    let Kind::Enum(orders) = field.kind() else {
+        return Err("no named orders".into());
+    };
+    let end = format!("_LIST_ORDER_{}", name.to_ascii_uppercase());
+    orders
+        .values()
+        .map(|v| v.name().to_owned())
+        .find(|v| v.ends_with(&end))
+        .ok_or_else(|| "unknown order".into())
+}
 /// The connector is opened only after command selection. Its guard lives until the command finishes.
 /// `files` is the client a file a request names is uploaded by
 /// (payday's `pdcmd.Options.Files`): where a `payday.Asset` is expected,
@@ -392,18 +410,7 @@ pub async fn run_tree<G>(args:&[String],policies:&paydirt_store::Policies,tree:&
             "--reverse" if rpc == "List" => body["reverse"] = json!(true),
             "--order" if rpc == "List" => {
                 let name = args.next().ok_or("missing order")?;
-                let orders = policy.entity["list"]["orders"]
-                    .as_array()
-                    .ok_or("no named orders")?;
-                let index = orders
-                    .iter()
-                    .position(|o| {
-                        o["name"]
-                            .as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(name))
-                    })
-                    .ok_or("unknown order")?;
-                body["order"] = json!(index + 1);
+                body["order"] = json!(order(meta["input"].as_str().unwrap_or_default(), name)?);
             }
             v if name.is_none() && (v.starts_with('@') || uuid::Uuid::parse_str(v).is_ok()) => {
                 name = Some(reference(v, entity)?)
