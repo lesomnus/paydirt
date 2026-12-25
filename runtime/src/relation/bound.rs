@@ -122,7 +122,7 @@ impl Bound {
     {
         let slot = if wait { self.wait().await } else { self.take() };
         let Some(slot) = slot else {
-            return Err(Fault::exhausted(BUSY));
+            return Err(Fault::unavailable(BUSY));
         };
         let called = AssertUnwindSafe(call).catch_unwind();
         let answer = match select(Box::pin(called), (self.sleep)(self.timeout)).await {

@@ -1,6 +1,7 @@
 //! Application events and the valid-time and recorded-time history of their subjects.
 use crate::{Fault, Result, Transaction, driver::Query, value};
 use chrono::{DateTime, Utc};
+use paydirt::refusal::Reason;
 use paydirt_model::{Entity, quote};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,7 +159,7 @@ impl Transaction<'_> {
             .frame
             .ok_or_else(|| Fault::precondition("events require an application transaction"))?;
         if frame.tenant.is_empty() {
-            return Err(Fault::precondition("events require a tenant"));
+            return Err(Fault::refused(Reason::NoTenant, "events require a tenant"));
         }
         let tenant = value::encoded(&frame.tenant);
         let event = self.owned_entity("OWN_EVENT")?.clone();

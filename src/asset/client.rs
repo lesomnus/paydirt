@@ -43,6 +43,9 @@
 //! of the code its HTTP status means, so that one `match` on the code reads
 //! every failure.
 use super::{Asset, Body, Ref};
+/// The field violations of an error of this client's: each field and what is
+/// wrong with it.
+pub use crate::refusal::violations;
 use connectrpc::{ConnectError, ErrorCode};
 use futures_util::StreamExt;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -674,68 +677,4 @@ pub fn media_type_of(name: &str) -> &'static str {
         "zip" => "application/zip",
         _ => "",
     }
-}
-
-/// The field violations of `e`, from its `google.rpc.BadRequest`: each field
-/// and what is wrong with it.
-pub fn violations(e: &ConnectError) -> Vec<(String, String)> {
-    use base64::Engine;
-    fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
-        let (mut v, mut shift) = (0u64, 0);
-        loop {
-            let byte = *b.get(*i)?;
-            *i += 1;
-            v |= u64::from(byte & 0x7f) << shift;
-            if byte < 0x80 {
-                return Some(v);
-            }
-            shift += 7;
-            if shift > 63 {
-                return None;
-            }
-        }
-    }
-    /// The length-delimited fields of `b`, by number.
-    fn fields(b: &[u8]) -> Vec<(u64, &[u8])> {
-        let (mut i, mut out) = (0, Vec::new());
-        while i < b.len() {
-            let Some(tag) = varint(b, &mut i) else { break };
-            if tag & 7 != 2 {
-                break;
-            }
-            let Some(n) = varint(b, &mut i) else { break };
-            let Some(v) = b.get(i..i + n as usize) else {
-                break;
-            };
-            out.push((tag >> 3, v));
-            i += n as usize;
-        }
-        out
-    }
-    let mut vs = Vec::new();
-    for d in e
-        .details
-        .iter()
-        .filter(|d| d.type_url.ends_with("google.rpc.BadRequest"))
-    {
-        let Ok(b) = base64::engine::general_purpose::STANDARD_NO_PAD
-            .decode(d.value.as_deref().unwrap_or("").trim_end_matches('='))
-        else {
-            continue;
-        };
-        for (n, v) in fields(&b) {
-            if n != 1 {
-                continue;
-            }
-            let fs = fields(v);
-            let text = |k: u64| {
-                fs.iter()
-                    .find(|(t, _)| *t == k)
-                    .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
-                    .unwrap_or_default()
-            };
-            vs.push((text(1), text(2)));
-        }
-    }
-    vs
 }

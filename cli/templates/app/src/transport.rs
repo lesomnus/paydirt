@@ -9,6 +9,7 @@ pub mod presence;
 mod providers;
 use connectrpc::{ConnectError, RequestContext};
 use futures_util::{FutureExt, StreamExt};
+use paydirt::refusal::{Reason, refuse};
 use paydirt::watch::{Broker, Interest, Memory, Subscription};
 use paydirt_store::{Call, Fault, Frame, Packet};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -235,7 +236,7 @@ fn tokens(config: &str) -> Result<HashMap<String, Principal>, String> {
 fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
     let e = e.into();
     if e == paydirt::watch::BEHIND {
-        return ConnectError::resource_exhausted(e);
+        return refuse(Reason::FellBehind, e);
     }
     let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
     error(Fault::internal(e).within(&method))
@@ -244,49 +245,7 @@ fn broken(ctx: &RequestContext, e: impl Into<String>) -> ConnectError {
 /// words of the server's own, its cause said on the log, when its words are
 /// not the caller's (`Fault::told`).
 pub fn error(f: Fault) -> ConnectError {
-    let mut f = f.told();
-    if f.code == "invalid_argument" && (!f.violations.is_empty() || f.field.is_some()) {
-        // google.rpc.BadRequest.field_violations with FieldViolation.field and description.
-        fn entry(tag: u8, data: &[u8], out: &mut Vec<u8>) {
-            out.push(tag);
-            buffa::encoding::encode_varint(data.len() as u64, out);
-            out.extend_from_slice(data);
-        }
-        if f.violations.is_empty() {
-            f.violations.push(paydirt_store::Violation::new(
-                f.field.take().unwrap_or_default(),
-                f.message.clone(),
-            ));
-        }
-        let mut bytes = Vec::new();
-        for violation in f.violations {
-            let mut detail = Vec::new();
-            entry(10, violation.field.as_bytes(), &mut detail);
-            entry(18, violation.description.as_bytes(), &mut detail);
-            entry(10, &detail, &mut bytes);
-        }
-        use base64::Engine;
-        return ConnectError::invalid_argument(f.message).with_detail(connectrpc::ErrorDetail {
-            type_url: "google.rpc.BadRequest".into(),
-            value: Some(base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes)),
-            debug: None,
-        });
-    }
-    match f.code.as_str() {
-        "unavailable" => ConnectError::unavailable(f.message),
-        "deadline_exceeded" => ConnectError::deadline_exceeded(f.message),
-        "resource_exhausted" => ConnectError::resource_exhausted(f.message),
-        "invalid_argument" => ConnectError::invalid_argument(f.message),
-        "already_exists" => ConnectError::already_exists(f.message),
-        "failed_precondition" => ConnectError::failed_precondition(f.message),
-        "aborted" => ConnectError::aborted(f.message),
-        "not_found" => ConnectError::not_found(f.message),
-        "permission_denied" => ConnectError::permission_denied(f.message),
-        "unauthenticated" => ConnectError::unauthenticated(f.message),
-        "unimplemented" => ConnectError::unimplemented(f.message),
-        "canceled" => ConnectError::canceled(f.message),
-        _ => ConnectError::internal(f.message),
-    }
+    f.into_connect()
 }
 
 pub type TenantPolicy=dyn Fn(&Frame,&str)->Result<Option<Vec<[u8;16]>>,ConnectError>+Send+Sync;
@@ -370,6 +329,24 @@ struct Session(String);
 struct PolicyRevision(u64);
 #[derive(Clone)]
 struct ResolvedKey(String);
+/// The call came in by the sandbox's `dev` door (`src/worker.rs`): general
+/// writes are not closed to it, and everything else is as it is on any other.
+/// A native server has no such door, and no such type.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+pub(crate) struct Dev;
+/// Who a sandbox's `authorization: Plain` was read as.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+struct Believed(Principal);
+/// A general write is how the servers write and not how a caller asks, so it is
+/// refused whoever asks (payday's `grpcx.ErrClosed`).
+fn closed(action: &str) -> ConnectError {
+    refuse(
+        Reason::MethodClosed,
+        format!("{action} is not served; it is how the servers write, not how a caller asks"),
+    )
+}
 
 impl Database {
     #[cfg(not(target_arch = "wasm32"))]
@@ -695,7 +672,7 @@ impl Database {
         let broker = self
             .broker
             .as_ref()
-            .ok_or_else(|| ConnectError::unimplemented("nothing to watch: watch.broker is none"))?;
+            .ok_or_else(|| refuse(Reason::NoBroker, "nothing to watch: watch.broker is none"))?;
         let mut changes = broker
             .subscribe(interest)
             .await
@@ -832,9 +809,11 @@ impl Database {
                 "color:#688155",
             );
         }
-        if !self.general_writes && matches!(method, "Patch" | "Apply") {
-            return Err(ConnectError::unimplemented(format!("{action} is closed")));
-        }
+        // Refused below, once the caller and the policy were asked: a call with
+        // no caller is Unauthenticated first, closed or not.
+        let shut = !self.general_writes && matches!(method, "Patch" | "Apply");
+        #[cfg(target_arch = "wasm32")]
+        let shut = shut && ctx.extensions().get::<Dev>().is_none();
         let resolved = self
             .resolve
             .as_ref()
@@ -856,6 +835,7 @@ impl Database {
                 .filter(|(s, _)| s.eq_ignore_ascii_case("Bearer"))
                 .map(|(_, v)| v)
         });
+        let presented = token.is_some();
         let mut principal = token.and_then(|t| self.principals.get(t)).cloned();
         #[cfg(not(target_arch = "wasm32"))]
         if principal.is_none()
@@ -871,6 +851,10 @@ impl Database {
             principal = Some(selected);
             ctx.extensions_mut().insert(providers::Verified(e));
         }
+        #[cfg(target_arch = "wasm32")]
+        if principal.is_none() && resolved.is_none() {
+            principal = self.believed(&mut ctx).await?;
+        }
         let Some(mut principal) = principal else {
             if public
                 && !direct
@@ -879,6 +863,9 @@ impl Database {
                     .iter()
                     .all(|k| ctx.header(*k).is_none())
             {
+                if shut {
+                    return Err(closed(&action));
+                }
                 // Served as nobody: in no tenant, so the store reads it the
                 // rows of a type in none and refuses the rest, and counted
                 // against nobody's bucket, since nobody has one.
@@ -890,6 +877,9 @@ impl Database {
                 access::Attempt::frame(&ctx, &frame, &frame.action);
                 ctx.extensions_mut().insert(frame);
                 return Ok(ctx);
+            }
+            if presented {
+                return Err(refuse(Reason::UnknownToken, "no such token"));
             }
             return Err(ConnectError::unauthenticated(
                 "recognized credential required",
@@ -1027,6 +1017,9 @@ impl Database {
             }
             frame.tenants = Some(tenants);
         }
+        if shut {
+            return Err(closed(&action));
+        }
         frame.action = action;
         if self.sets.is_some() && !frame.tenant.is_empty() {
             let asked = SetsAsked {
@@ -1049,6 +1042,54 @@ impl Database {
         access::Attempt::frame(&ctx,&frame,&frame.action);
         ctx.extensions_mut().insert(frame);
         Ok(ctx)
+    }
+    /// Who `authorization: Plain <who>` says is calling, believed as payday's
+    /// `auth.Plain` believes it: `@<tenant>/<holder>` by alias, or a holder's
+    /// identifier. None where the header says something else. There is nobody
+    /// in a page to lie to its sandbox; a native server never has this.
+    #[cfg(target_arch = "wasm32")]
+    async fn believed(&self, ctx: &mut RequestContext) -> Result<Option<Principal>, ConnectError> {
+        let Some(said) = ctx
+            .headers()
+            .get("authorization")
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+            .filter(|v| v.starts_with("Plain "))
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        // A call made inside a request's transaction is the same caller's, and
+        // the connection is that transaction's.
+        if ctx.extensions().get::<Session>().is_some()
+            && let Some(Believed(p)) = ctx.extensions().get()
+        {
+            return Ok(Some(p.clone()));
+        }
+        #[derive(Deserialize)]
+        struct Holder {
+            tenant: Vec<u8>,
+            actor: Vec<u8>,
+            name: String,
+        }
+        let found = {
+            let _guard = self.lock.lock_arc().await;
+            self.ask(&said).await.map_err(error)?
+        };
+        let found: Holder =
+            serde_json::from_value(found).map_err(|_| ConnectError::internal("invalid holder"))?;
+        let mut frame = Frame::nobody(String::new(), None);
+        frame.nobody = false;
+        frame.tenant = found.tenant;
+        frame.actor = Some(found.actor);
+        let principal = Principal {
+            name: Some(found.name),
+            frame,
+            // Everything, and said so: the header narrows nothing (payday's
+            // `frame.Whole`), and what asks for an explicit grant has one.
+            methods: Some(vec!["/*.*/*".into()]),
+        };
+        ctx.extensions_mut().insert(Believed(principal.clone()));
+        Ok(Some(principal))
     }
     pub async fn begin(&self, ctx: &mut RequestContext) -> Result<Option<Guard>, ConnectError> {
         self.begin_operation(ctx, None, false).await
@@ -1404,8 +1445,15 @@ impl Database {
             &self.providers,
             ctx.extensions().get::<providers::Verified>(),
         ) {
+            if original.0.live().is_err() {
+                return Err(refuse(
+                    Reason::CredentialExpired,
+                    "the credential this stream was opened with has expired",
+                ));
+            }
             if auth.verify(ctx).await?.as_ref() != Some(&original.0) {
-                return Err(ConnectError::unauthenticated(
+                return Err(refuse(
+                    Reason::CredentialChanged,
                     "credential changed; reconnect",
                 ));
             }
@@ -1414,7 +1462,8 @@ impl Database {
             (&self.resolve, ctx.extensions().get::<ResolvedKey>())
             && resolve(ctx)?.as_deref() != Some(&original.0)
         {
-            return Err(ConnectError::unauthenticated(
+            return Err(refuse(
+                Reason::CredentialChanged,
                 "credential changed; reconnect",
             ));
         }
@@ -1422,7 +1471,7 @@ impl Database {
             (&self.policy, ctx.extensions().get::<PolicyRevision>())
         {
             if policy.pin().0 != revision.0 {
-                return Err(ConnectError::unauthenticated("policy changed; reconnect"));
+                return Err(refuse(Reason::CredentialChanged, "policy changed; reconnect"));
             }
         }
         Ok(())
@@ -1448,7 +1497,7 @@ impl Database {
                 })
                 .await?;
             if serde_json::to_value(&frame.actor).ok().as_ref() != member.get("actor") {
-                return Err(ConnectError::unauthenticated("membership changed"));
+                return Err(refuse(Reason::CredentialChanged, "membership changed"));
             }
         }
         let mut ctx = ctx.clone();
@@ -1625,17 +1674,23 @@ impl Database {
     }
     #[cfg(target_arch = "wasm32")]
     fn post(&self, packet: Packet) -> Pending {
+        match serde_json::to_string(&packet) {
+            Ok(p) => self.ask(&p),
+            Err(_) => Box::pin(async { Err(Fault::internal("invalid worker request")) }),
+        }
+    }
+    /// Asks the database worker: a packet, or a `Plain` credential, which it
+    /// answers with the holder it names (`sandbox/database/src/lib.rs`).
+    #[cfg(target_arch = "wasm32")]
+    fn ask(&self, request: &str) -> Pending {
         use wasm_bindgen::prelude::*;
         #[wasm_bindgen]
         extern "C" {
             #[wasm_bindgen(js_name=paydirtQuery,catch)]
             fn query(request: &str) -> Result<js_sys::Promise, JsValue>;
         }
-        let pending = serde_json::to_string(&packet)
-            .map_err(|_| Fault::internal("invalid worker request"))
-            .and_then(|p| {
-                query(&p).map_err(|_| Fault::unavailable("database worker not connected"))
-            })
+        let pending = query(request)
+            .map_err(|_| Fault::unavailable("database worker not connected"))
             .map(|p| send_wrapper::SendWrapper::new(wasm_bindgen_futures::JsFuture::from(p)));
         Box::pin(async move {
             let text = pending?

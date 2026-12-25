@@ -1,6 +1,8 @@
+mod first;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use diesel::{Connection, RunQueryDsl, sql_types::BigInt, sqlite::SqliteConnection};
-use paydirt_store::{Call, Packet, Policies, Scope, Store};
+use paydirt_store::{Call, Fault, Packet, Policies, Scope, Store};
 use serde_json::{Value, json};
 use sqlite_wasm_vfs::sahpool::{OpfsSAHError, OpfsSAHPoolCfgBuilder, install};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -17,12 +19,25 @@ struct Config {
     /// none for a database in memory.
     dir: Option<String>,
     tenants: Vec<String>,
-    seeds: Vec<Seed>,
+    /// `PAYDIRT_SEEDS`: what an empty database starts with in place of the
+    /// app's own first rows (`first.rs`).
+    seeds: Option<Vec<Seed>>,
 }
 #[derive(serde::Deserialize)]
 struct Seed {
     entity: String,
     row: Value,
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// `database.js`'s: this database is gone, and why.
+    #[wasm_bindgen(js_name = paydirtPanicked)]
+    fn panicked(message: &str);
+}
+#[wasm_bindgen(start)]
+fn say_panics() {
+    std::panic::set_hook(Box::new(|p| panicked(&p.to_string())));
 }
 
 #[wasm_bindgen]
@@ -55,7 +70,10 @@ impl AppDatabase {
             .find(|(_, p)| p.entity["own"] == "OWN_TENANT")
             .ok_or_else(|| JsError::new("missing tenant schema"))?
             .0;
-        let seeds = if empty { config.seeds } else { vec![] };
+        if empty && config.seeds.is_none() {
+            db.transaction(&Scope::Internal, first::rows)?;
+        }
+        let seeds = config.seeds.filter(|_| empty).unwrap_or_default();
         let (tenant_rows, rows): (Vec<_>, Vec<_>) = seeds
             .into_iter()
             .map(|s| (s.entity, s.row))
@@ -87,8 +105,67 @@ impl AppDatabase {
         Ok(Self(db))
     }
     pub fn execute(&mut self, request: &str) -> Result<String, JsError> {
+        // Not a packet: no JSON begins so. The server asks who a page's
+        // credential names (`Database::believed` in src/transport.rs).
+        if let Some(who) = request.strip_prefix("Plain ") {
+            return Ok(serde_json::to_string(&self.holder(who))?);
+        }
         let packet: Packet = serde_json::from_str(request)?;
         Ok(serde_json::to_string(&self.0.handle(packet))?)
+    }
+}
+impl AppDatabase {
+    /// The holder `who` names, in the two ways payday's `auth.ParseName` reads:
+    /// `@<tenant>/<holder>` by alias, or an identifier. Anything else, and one
+    /// that names nobody, is no credential.
+    fn holder(&mut self, who: &str) -> Result<Value, Fault> {
+        let nobody = |why: &str| {
+            Fault::unauthenticated(format!(
+                "Plain: {why}; one is written \"@tenant/alias\", or as an identifier"
+            ))
+        };
+        let who = who.trim();
+        let key = match who.strip_prefix('@') {
+            Some(name) => {
+                let (tenant, alias) = name
+                    .split_once('/')
+                    .filter(|_| !name.contains('#'))
+                    .ok_or_else(|| nobody("this is not a name"))?;
+                json!({"slug": {"tenant": {"alias": tenant}, "alias": alias}})
+            }
+            None => {
+                let uuid = who.len() == 36 && [8, 13, 18, 23].iter().all(|&i| who.as_bytes()[i] == b'-');
+                let digits = if uuid { who.replace('-', "") } else { who.to_owned() };
+                let id = hex::decode(digits).ok().filter(|id| id.len() == 16);
+                let id = id.ok_or_else(|| nobody("this is not a name"))?;
+                json!({"id": STANDARD.encode(id)})
+            }
+        };
+        let policies: Policies = serde_json::from_str(POLICIES).map_err(|e| Fault::internal(e.to_string()))?;
+        let entity = |own: &str| {
+            let found = policies.iter().find(|(_, p)| p.entity["own"] == own);
+            found.map(|(name, _)| name.clone()).ok_or_else(|| Fault::internal(format!("no {own} schema")))
+        };
+        let (holders, tenants) = (entity("OWN_HOLDER")?, entity("OWN_TENANT")?);
+        self.0
+            .transaction(&Scope::Internal, |tx| {
+                let mut get = |entity, key| {
+                    tx.call(Call { entity, method: "Get".into(), request: json!({ "ref": key }) })
+                };
+                let holder = get(holders, key)?;
+                let tenant = get(tenants, json!({"id": holder["tenant"]["id"]}))?;
+                let id = |row: &Value| STANDARD.decode(row["id"].as_str().unwrap_or_default());
+                let alias = |row: &Value| row["alias"].as_str().unwrap_or_default().to_owned();
+                Ok(json!({
+                    "tenant": id(&tenant).map_err(|e| Fault::internal(e.to_string()))?,
+                    "actor": id(&holder).map_err(|e| Fault::internal(e.to_string()))?,
+                    "name": format!("@{}/{}", alias(&tenant), alias(&holder)),
+                }))
+            })
+            .map_err(|f| match f.code.as_str() {
+                "not_found" | "invalid_argument" => nobody("this names nobody here"),
+                _ => f,
+            })
     }
 }
 

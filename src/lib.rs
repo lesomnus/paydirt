@@ -4,6 +4,7 @@ pub mod environment;
 pub mod log;
 pub mod page;
 pub mod rbac;
+pub mod refusal;
 pub mod search;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod slow;
