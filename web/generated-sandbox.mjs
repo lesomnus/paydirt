@@ -7,8 +7,8 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createFileRegistry, fromBinary } from "@bufbuild/protobuf";
-import { FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
+import { create, createFileRegistry, fromBinary, fromJson } from "@bufbuild/protobuf";
+import { BytesValueSchema, FileDescriptorProtoSchema, FileDescriptorSetSchema, file_google_protobuf_wrappers } from "@bufbuild/protobuf/wkt";
 import { Code, createClient } from "@connectrpc/connect";
 import { Conn } from "@lesomnus/grpc-dgram";
 import { createDrpcTransport } from "@lesomnus/grpc-dgram/transport/connect";
@@ -41,7 +41,7 @@ function run(script = pathToFileURL(join(files, "server.js"))) {
       port1.addEventListener("message", ({ data }) => { if (data?.byteLength === 0) goodbye(); });
       const transport = createDrpcTransport(new Conn(new PortTransport(port1)));
       worker.postMessage({ drpc: "serve", ...fields }, [port2]);
-      return { ended, port: port1, of: name => createClient(registry.getService(name), transport) };
+      return { ended, transport, port: port1, of: name => createClient(registry.getService(name), transport) };
     },
     async next(count = 1) {
       while (said.length < count) await within(new Promise(resolve => { heard = resolve; }), `message ${count} of the worker`, 90_000);
@@ -59,6 +59,24 @@ const refused = (call, code, what, reason) => assert.rejects(within(call, what),
 });
 const alias = value => ({ key: { case: "alias", value } });
 const id = value => ({ key: { case: "id", value } });
+// The alias of each hit, and its type.
+const found = res => res.hits.map(({ value }) => {
+  const type = value.typeUrl.split("/").at(-1);
+  return `${type} ${fromBinary(registry.getMessage(type), value.value).alias}`;
+});
+// The bytes at a file's own address, as a page reads them: over the bridge its calls travel
+// (the page package's `sandbox/assets.ts`), which no `.proto` describes.
+const bridge = createFileRegistry(create(FileDescriptorProtoSchema, {
+  name: "payday/asset_bridge.proto", package: "payday", syntax: "proto3", dependency: ["google/protobuf/wrappers.proto"],
+  service: [{ name: "AssetBridge", method: [{ name: "Fetch", inputType: ".google.protobuf.BytesValue", outputType: ".google.protobuf.BytesValue", clientStreaming: true, serverStreaming: true }] }],
+}), name => (name === "google/protobuf/wrappers.proto" ? file_google_protobuf_wrappers : undefined)).getService("payday.AssetBridge");
+async function read(conn, file, { headers }) {
+  const head = { method: "GET", path: file.body.value.url, headers: { authorization: [headers.authorization] }, length: 0 };
+  const ask = (async function* () { yield create(BytesValueSchema, { value: Buffer.from(JSON.stringify(head)) }); })();
+  const parts = [];
+  for await (const { value } of createClient(bridge, conn.transport).fetch(ask)) parts.push(Buffer.from(value));
+  return { status: JSON.parse(parts[0]).status, body: Buffer.concat(parts.slice(1)).toString() };
+}
 
 // A descriptor is what `start({ server })` takes, and says where the files are.
 {
@@ -119,10 +137,11 @@ for (const [door, conn] of [["none", early], ["dev", dev]]) {
   await refused(conn.of("app.GaugeService").erase(id(gauge.id), admin), "Unimplemented", `a closed Erase by door ${door}`, "METHOD_CLOSED");
 }
 await refused(dev.of("app.GaugeService").erase(id(gauge.id)), "Unauthenticated", "a closed Erase, with no caller");
-assert.equal((await dev.of("app.GaugeService").patch({ ref: id(gauge.id), alias: "second" }, admin)).alias, "second");
+assert.equal((await dev.of("app.GaugeService").patch({ ref: id(gauge.id), alias: "second", dateUpdatedForce: true }, admin)).alias, "second");
 console.log("doors: general writes are closed on app and open on dev, over one server's data; another door is refused");
 
 // A policy-free server gives its holders what it has, the trail and the stream included.
+assert.deepEqual(found(await early.of("payday.ResourceService").search({ query: "sec" }, admin)), ["app.Gauge second"]);
 const audits = await early.of("app.AuditService").list({}, admin);
 assert(audits.items.some(v => Buffer.from(v.object ?? []).equals(Buffer.from(holder.id)) || v.action), "the trail is empty");
 const events = early.of("payday.ResourceService").watch({}, admin)[Symbol.asyncIterator]();
@@ -134,6 +153,67 @@ const added = events.next();
 await early.of("app.GaugeService").add({ tenant: id(acme.id), alias: "third" }, admin);
 assert.equal((await within(added, "an added entity on the stream")).value.method, "/app.GaugeService/Add");
 console.log("the trail and the resource stream are served to whom Plain names");
+
+// The public set is one value for the calls and the stream (payday's
+// TestThePageServesNobodyWhatItsPublicSetNames): nobody opens the stream, and is sent a
+// note, whose Get the set names, and not the gauge written before it.
+{
+  const watched = early.of("payday.ResourceService").watch({}, { timeoutMs: 30_000 })[Symbol.asyncIterator]();
+  const sent = watched.next();
+  await delay(200);
+  await early.of("app.GaugeService").add({ tenant: id(acme.id), alias: "unsent" }, admin);
+  const note = await early.of("app.NoteService").add({ alias: "for-anybody" }, admin);
+  const { value } = await within(sent, "a note for nobody");
+  assert.equal(value.method, "/app.NoteService/Add");
+  assert.deepEqual(fromBinary(registry.getMessage("app.Note"), value.value.value).id, note.id);
+  assert.equal((await early.of("app.NoteService").get({ ref: id(note.id) })).alias, "for-anybody");
+  await refused(early.of("app.NoteService").add({ alias: "by-nobody" }), "Unauthenticated", "a write of nobody's");
+  await refused(early.of("app.GaugeService").get({ ref: id(gauge.id) }), "Unauthenticated", "a Get the set does not name");
+  await watched.return?.();
+  // Whom a call says it represents is nothing without a credential to say it with.
+  const claimed = { headers: { "payday-presence": "a-reference" } };
+  assert.equal((await early.of("app.NoteService").get({ ref: id(note.id) }, claimed)).alias, "for-anybody");
+  await refused(early.of("app.GaugeService").get({ ref: id(gauge.id) }, claimed), "Unauthenticated", "a presence of nobody's");
+}
+console.log("nobody is served what the public set names, by a call and on the stream");
+
+// A file written in the call (payday's TestThePageKeepsAFileWrittenInTheCall and
+// TestThePageClaimsAFileInsideAColumn): kept by the page's store, wherever the row has it.
+{
+  const gauges = dev.of("app.GaugeService");
+  const embedded = (text, name = "") => ({ body: { case: "embedded", value: Buffer.from(text) }, name });
+  const added = await gauges.add({
+    tenant: id(acme.id), alias: "with-files", manual: embedded("a manual, embedded", "manual.txt"), photos: [embedded("a photo, embedded")],
+    picture: { original: { file: embedded("an original, embedded") }, variants: [{ file: embedded("a variant, embedded") }] },
+  }, admin);
+  const row = await gauges.get({ ref: id(added.id) }, admin);
+  assert.equal(row.manual.name, "manual.txt");
+  for (const [file, text] of [
+    [row.manual, "a manual, embedded"], [row.photos[0], "a photo, embedded"],
+    [row.picture.original.file, "an original, embedded"], [row.picture.variants[0].file, "a variant, embedded"],
+  ]) {
+    assert.equal(file.body.case, "ref", text);
+    assert.equal(file.body.value.size, BigInt(text.length), text);
+    assert.deepEqual(await within(read(dev, file, admin), text), { status: 200, body: text });
+  }
+  // A write inside such a column is refused by the gate, and not for being closed.
+  const inside = fromJson(registry.getMessage("app.GaugeApplyRequest"), {
+    ref: { id: Buffer.from(added.id).toString("base64") },
+    patch: { delta: { entries: [{ path: { segments: [{ field: { name: "photos" } }] }, targets: { selectors: [{ key: { index: 0 } }] }, remove: {} }] } },
+  }, { registry });
+  await assert.rejects(within(gauges.apply(inside, admin), "a write inside a column"), e => {
+    assert.equal(Code[e.code], "Unimplemented", String(e));
+    assert.match(e.rawMessage, /set the whole field/);
+    return !e.details.some(d => Buffer.from(d.value).includes("METHOD_CLOSED"));
+  });
+  // One nobody uploaded is refused at its place.
+  const none = { body: { case: "ref", value: { digest: "sha256:" + "0".repeat(64) } } };
+  await assert.rejects(within(gauges.add({ tenant: id(acme.id), alias: "without", picture: { variants: [{ file: none }] } }, admin), "a file nobody uploaded"), e => {
+    assert.equal(Code[e.code], "FailedPrecondition", String(e));
+    return e.details.some(d => Buffer.from(d.value).includes("picture.variants[0].file.ref.digest"));
+  });
+}
+console.log("files written in a call are kept in the page, and read back from there");
 
 // It goes: a panic in one call ends every connection, and then the page is told, once.
 const idle = box.connect();
@@ -168,7 +248,8 @@ console.log("a panic says goodbye on every port and is told as exited");
 // is refused before anything is said to be closed, by the transport or by the schema.
 {
   const narrowed = run();
-  const methods = ["/app.TenantService/Get", "/app.GaugeService/Add", "/app.GaugeService/Patch"];
+  const methods = ["/app.TenantService/Get", "/app.GaugeService/Add", "/app.GaugeService/Patch",
+    "/app.NoteService/Add", "/app.NoteService/List", "/payday.ResourceService/Search"];
   narrowed.start({ app, env: { PAYDIRT_POLICY: JSON.stringify({
     roles: { "@acme/keeper": { methods } }, bindings: [{ role: "@acme/keeper", holder: "@acme/admin" }],
   }) } });
@@ -183,12 +264,18 @@ console.log("a panic says goodbye on every port and is told as exited");
     await refused(conn.of("app.GaugeService").erase(id(gauge.id), admin), "PermissionDenied", `a closed Erase the policy refuses by door ${door}`);
     await refused(conn.of("app.TenantService").patch(rename), "Unauthenticated", `a Patch with no caller by door ${door}`);
   }
-  const patch = { ref: id(gauge.id), alias: "second" };
+  const patch = { ref: id(gauge.id), alias: "second", dateUpdatedForce: true };
   await refused(doors.app.of("app.GaugeService").patch(patch, admin), "Unimplemented", "a Patch the policy lets through", "METHOD_CLOSED");
   assert.equal((await doors.dev.of("app.GaugeService").patch(patch, admin)).alias, "second");
+  // And it is what a search reads each type by (payday's TestThePageSearchesAsItsPolicySays).
+  await doors.app.of("app.NoteService").add({ alias: "second-of-notes" }, admin);
+  await refused(doors.app.of("app.GaugeService").list({}, admin), "PermissionDenied", "the List itself");
+  const search = (more, conn = doors.app) => conn.of("payday.ResourceService").search({ query: "second", ...more }, admin);
+  assert.deepEqual(found(await search({})), ["app.Note second-of-notes"]);
+  await refused(search({ types: ["app.Gauge"] }), "PermissionDenied", "a search that names the type");
   await narrowed.stop();
 }
-console.log("a role policy is asked on both doors, and before a method is said to be closed");
+console.log("a role policy is asked on both doors, before a method is said to be closed, and of each type a search reads");
 
 // It does not come up: one error, in time, and nobody left waiting.
 for (const [what, start, message] of [
