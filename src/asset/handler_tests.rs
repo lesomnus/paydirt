@@ -1154,7 +1154,6 @@ async fn test_an_ask_is_held_to_the_limit() {
         r#"{"ref": {"digest": "sha256:00", "size": "1"}}"#.into(),
         format!(r#"{{"ref": {{"digest": "{x}", "size": "-1"}}}}"#),
         format!(r#"{{"ref": {{"digest": "{x}", "size": "1", "url": "/elsewhere"}}}}"#),
-        format!(r#"{{"ref": {{"digest": "{x}", "size": "1"}}, "mystery": 1}}"#),
         format!(r#"{{"ref": {}{{}}}}"#, " ".repeat(MAX_ASK)),
     ] {
         let (st, _, _, b) = ask(&h, "/files/", &body).await;
@@ -1172,6 +1171,39 @@ async fn test_an_ask_is_held_to_the_limit() {
         "none of them reached the door"
     );
     assert!(namespaces(&signing.pool).await.is_empty(), "nor was kept");
+}
+
+/// TestAnAskWithAFieldThisServerDoesNotKnow.
+#[tokio::test]
+async fn test_an_ask_with_a_field_this_server_does_not_know() {
+    let tenant = new_tenant();
+    let s = new_store(Arc::new(MemStores::new()), Options::default());
+    let h = Handler::new(Arc::new(s), Arc::new(as_(tenant)));
+    let x = digest_of(b"x");
+    let (st, _, want, _) = ask(&h, "/files/", &ask_of(&x, 1)).await;
+    assert_eq!(st, StatusCode::OK);
+    for body in [
+        format!(r#"{{"ref": {{"digest": "{x}", "size": "1"}}, "mystery": 1}}"#),
+        format!(r#"{{"ref": {{"digest": "{x}", "size": "1", "mystery": {{"of": ["it"]}}}}}}"#),
+    ] {
+        let (st, _, got, b) = ask(&h, "/files/", &body).await;
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "{body}: {}",
+            String::from_utf8_lossy(&b)
+        );
+        assert_eq!(got, want, "{body}");
+    }
+    // What is known is held to what it was.
+    for known in [
+        r#"{"ref": {"digest": "sha256:00", "size": "1"}, "mystery": 1}"#.to_owned(),
+        format!(r#"{{"ref": {{"digest": "{x}", "size": "one"}}, "mystery": 1}}"#),
+        format!(r#"{{"ref": {{"digest": "{x}", "size": "1"}}, "embedded": "eA=="}}"#),
+    ] {
+        let (st, ..) = ask(&h, "/files/", &known).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{known}");
+    }
 }
 
 /// TestAnAskOfAStoreThatSignsUploads.

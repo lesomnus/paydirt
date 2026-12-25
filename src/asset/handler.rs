@@ -738,8 +738,9 @@ impl Said {
     }
 }
 
-/// An ask's body: a `payday.Asset` as JSON, strictly, whose `ref` says a
-/// digest and a size and nothing else.
+/// An ask's body: a `payday.Asset` as JSON whose `ref` says a digest and a
+/// size. A field this server does not know is dropped, as every call's is: a
+/// page built against a newer schema asks an older server.
 fn parse_ask(b: &[u8]) -> Result<Asset, Error> {
     let invalid =
         |why: String| Error::invalid_field("", &format!("an ask is a payday.Asset as JSON: {why}"));
@@ -747,21 +748,9 @@ fn parse_ask(b: &[u8]) -> Result<Asset, Error> {
     let o = v
         .as_object()
         .ok_or_else(|| invalid("not an object".into()))?;
-    for (k, v) in o {
-        match k.as_str() {
-            "ref" => {
-                if let Some(r) = v.as_object() {
-                    if let Some(k) = r
-                        .keys()
-                        .find(|k| !matches!(k.as_str(), "digest" | "size" | "url"))
-                    {
-                        return Err(invalid(format!("unknown field {k:?}")));
-                    }
-                }
-            }
-            "embedded" | "name" | "mediaType" | "media_type" => {}
-            _ => return Err(invalid(format!("unknown field {k:?}"))),
-        }
+    let said = |k: &str| o.get(k).is_some_and(|v| !v.is_null());
+    if said("ref") && said("embedded") {
+        return Err(invalid("both `ref` and `embedded`".into()));
     }
     let a = Asset::from_json(&v).map_err(|e| invalid(e.message))?;
     let Some(AssetBody::Ref(r)) = &a.body else {
