@@ -32,10 +32,27 @@ pub struct Tree {
     entities: BTreeMap<String, String>,
     /// The entities of the app that declare a search (`(payday.entity).search`).
     searched: BTreeSet<String>,
+    /// The format when no `-o` is given: a built-in one, a name of `formats` or
+    /// a `template=...`. `pretty` unless the app says another.
+    pub default: String,
+    /// The formats the app adds to `-o`, or puts in the place of one a person
+    /// reads: `pretty`, `table` or `wide`. The ones a script reads are not the
+    /// app's to replace; see [`Tree::check`].
     pub formats: BTreeMap<String, fn(&Value) -> Result<String>>,
+    /// How one message type is shown when no `-o` is given, and only then.
     pub renderers: BTreeMap<String, fn(&Value) -> Result<String>>,
     pub columns: BTreeMap<String, Vec<(&'static str, &'static str)>>,
 }
+/// The formats every app's `-o` takes, beside `template=...`.
+pub const BUILTIN_FORMATS: [&str; 7] = [
+    "pretty",
+    "json",
+    "prototext",
+    "protojson",
+    "name",
+    "table",
+    "wide",
+];
 fn below(path: &str, group: &str) -> bool {
     path == group
         || path
@@ -73,6 +90,7 @@ impl Tree {
                 .iter()
                 .filter_map(|n| n["entity"].as_str().map(str::to_owned))
                 .collect(),
+            default: "pretty".into(),
             formats: Default::default(),
             renderers: Default::default(),
             columns: Default::default(),
@@ -128,6 +146,36 @@ impl Tree {
             tree.add("search", Command::Search)?;
         }
         Ok(tree)
+    }
+    /// Refuses a tree that names a format wrongly: one whose `formats` replaces
+    /// a format a script reads, which is the same document in every app, or
+    /// whose `default` is no format. `operator::run_tree` asks it first, so an
+    /// app that got one wrong is refused whatever command was typed.
+    pub fn check(&self) -> Result<()> {
+        for name in ["json", "protojson", "prototext", "name"] {
+            if self.formats.contains_key(name) {
+                return Err(format!(
+                    "Tree::formats replaces {name:?}, which means the same in every app, \
+                     since a script reads it: give the format a name of its own"
+                )
+                .into());
+            }
+        }
+        crate::operator::check_output(self, &self.default)
+            .map_err(|e| format!("Tree::default: {e}").into())
+    }
+    /// The names `-o` takes, as its help and its refusal list them: the
+    /// built-in ones, what the app added, and the one that is a prefix.
+    pub fn format_names(&self) -> String {
+        let mut names = BUILTIN_FORMATS.to_vec();
+        names.extend(
+            self.formats
+                .keys()
+                .map(String::as_str)
+                .filter(|n| !BUILTIN_FORMATS.contains(n)),
+        );
+        names.push("template=...");
+        names.join(", ")
     }
     /// The entity the group `word` -- or an alias of it -- is the commands of.
     pub fn entity(&self, word: &str) -> Option<&str> {
@@ -360,13 +408,20 @@ impl Tree {
                     return Ok(Some((cmd, &args[i..])));
                 }
                 // The help of --tz names the variable this app reads the zone
-                // from when no --tz is given (`operator::zone_variable`).
+                // from when no --tz is given (`operator::zone_variable`), and
+                // that of -o what it takes in this app.
                 let flags: Vec<String> = self
                     .complete(&path)
                     .into_iter()
                     .map(|f| {
                         if f == "--tz" {
                             format!("--tz [${}]", crate::operator::zone_variable())
+                        } else if f == "-o" {
+                            format!(
+                                "-o [one of: {} (default {})]",
+                                self.format_names(),
+                                self.default
+                            )
                         } else {
                             f
                         }

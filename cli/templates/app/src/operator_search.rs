@@ -204,7 +204,7 @@ fn print(
     output: Option<&str>,
     zone: chrono_tz::Tz,
 ) -> Result<()> {
-    let format = output.unwrap_or("pretty");
+    let format = output.unwrap_or(&tree.default);
     let custom = match output {
         None => tree.renderers.get("payday.SearchResponse").or_else(|| tree.formats.get(format)),
         Some(o) => tree.formats.get(o),
