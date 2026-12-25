@@ -72,5 +72,7 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          # Not --with-deps: the runner image has every library Chromium needs, and
+          # apt would add only fonts, from a mirror that has stalled for 10 minutes.
+          npx playwright install chromium
           npm test

@@ -10,10 +10,55 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # What a new app is made of and builds, with no service, Go reference or browser.
+  new-app:
+    runs-on: ubuntu-latest
+    # About 10 minutes on 2026-12-25.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          version: '1.72.0'
+          github_token: ${{ github.token }}
+      - name: Install code generators
+        run: |
+          scripts/install-codegen-linux.sh "$RUNNER_TEMP/paydirt-tools"
+          echo "$RUNNER_TEMP/paydirt-tools" >> "$GITHUB_PATH"
+      - run: cargo build --locked -p paydirt-cli
+      - run: scripts/test-gen.sh && scripts/test-new.sh && scripts/test-project-cli.sh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
+      - run: scripts/test-composition.sh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
+      - name: Install Worker build tools
+        run: |
+          rustup target add wasm32-unknown-unknown
+          archive=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl -fsSLo "$RUNNER_TEMP/$archive.tgz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive.tar.gz"
+          echo "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  $RUNNER_TEMP/$archive.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
+          npm ci --prefix web
+      - name: Hold a new app's sandbox server to what a page is owed
+        run: scripts/test-sandbox.sh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
+          PAYDIRT_BIN: ${{ github.workspace }}/target/debug/paydirt
   external-app:
     runs-on: ubuntu-latest
-    # About 36 minutes on 2026-12-25; a slow package mirror has added 10 to that.
-    timeout-minutes: 75
+    # About 21 minutes on 2026-12-25.
+    timeout-minutes: 55
     services:
       nats:
         image: nats:2
@@ -51,12 +96,6 @@ jobs:
       - run: scripts/upstream.sh && python3 scripts/test-payday-contracts.py
         env:
           DATABASE_URL: postgres://postgres:paydirt@127.0.0.1:5432/paydirt
-      - run: scripts/test-gen.sh && scripts/test-new.sh && scripts/test-project-cli.sh
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
-      - run: scripts/test-composition.sh
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
       - name: Install browser and Worker build tools
         run: |
           rustup target add wasm32-unknown-unknown
@@ -66,12 +105,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive.tgz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
           npm ci --prefix web
-          (cd web && npx playwright install --with-deps chromium)
-      - name: Hold a new app's sandbox server to what a page is owed
-        run: scripts/test-sandbox.sh
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/app-target
-          PAYDIRT_BIN: ${{ github.workspace }}/target/debug/paydirt
+          # Not --with-deps: the runner image has every library Chromium needs, and
+          # apt would add only fonts, from a mirror that has stalled for 10 minutes.
+          (cd web && npx playwright install chromium)
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
