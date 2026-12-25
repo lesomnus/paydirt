@@ -341,11 +341,11 @@ pdcmd_test.go	262	TestTheFormats	verified	connect/sqlite+postgres	web/generated-
 pdcmd_test.go	337	TestAnEmptyListIsAList	verified	connect/sqlite+postgres	web/generated-operator.mjs#L151	-	
 pdcmd_test.go	397	TestAFormatThatIsNoneIsRefusedBeforeTheCall	verified	connect/sqlite+postgres	web/generated-operator.mjs#L110	-	
 pdcmd_test.go	462	TestListPagesWithNext	verified	connect/sqlite+postgres	web/generated-operator.mjs#L82	-	
-pdcmd_test.go	517	TestAPageWithMoreSaysSoBesideTheRows	tracked			207	
+pdcmd_test.go	517	TestAPageWithMoreSaysSoBesideTheRows	verified	connect/sqlite	tests/fleet/operator_output.rs#L107	-	
 pdcmd_test.go	569	TestAnAppCanAddAFormat	verified	connect/sqlite+postgres	web/generated-operator.mjs#L58	-	
-pdcmd_test.go	594	TestAFormatAnAppAddedIsInTheHelp	tracked			207	
-pdcmd_test.go	621	TestWhatAScriptReadsIsNotReplaced	tracked			207	
-pdcmd_test.go	673	TestAnEntitysItemsAreItsOwn	tracked			207	
+pdcmd_test.go	594	TestAFormatAnAppAddedIsInTheHelp	verified	cli/native	tests/fleet/operator_output.rs#L145	-	
+pdcmd_test.go	621	TestWhatAScriptReadsIsNotReplaced	verified	connect/sqlite	tests/fleet/operator_output.rs#L175	-	
+pdcmd_test.go	673	TestAnEntitysItemsAreItsOwn	verified	connect/sqlite	tests/fleet/operator_output.rs#L223	-	
 pdcmd_test.go	753	TestOneCommandCanBeReplaced	verified	connect/sqlite+postgres	web/generated-operator.mjs#L59	-	
 pdcmd_test.go	781	TestReplacingWhatIsNotThereIsRefused	verified	cli/native	tests/fleet/operator-types.rs#L82	-	
 pdcmd_test.go	793	TestATreeCanBeNarrowed	verified	cli/native	tests/fleet/operator-types.rs#L87	-	
