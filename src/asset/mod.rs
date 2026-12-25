@@ -5,12 +5,15 @@
 //! A client uploads a file and has its digest; a write whose request carries
 //! that digest is claimed by the gate ([gate]) for the tenant of the row, and
 //! what [Store::claim] answers is what the row keeps. The digest is the access
-//! right: whoever knows it, and may call the upload and the download methods,
-//! may write it on a row and download it. Files are kept in a flob namespace a
-//! tenant ([namespace_of]), and one the namespace does not hold and the
-//! store's pool does is taken into it by a claim. A file nothing refers to is
-//! kept: nothing here removes one, but [Store::erase], [Store::erase_unheld]
-//! and [Store::empty], which an app calls.
+//! right within a tenant: whoever knows it, and may call the upload and the
+//! download methods, may write it on a row and download it. Files are kept in a
+//! flob namespace a tenant ([namespace_of]), and a file comes to be in one
+//! because its bytes were sent for that tenant -- an upload, here or straight to
+//! a bucket, or `embedded` in a write -- or because the app copied it there ([Store::copy]). The digest of
+//! a file of another tenant's alone puts nothing there and tells nothing: a
+//! claim and an ask answer it as one nobody holds. A file nothing refers to
+//! is kept: nothing here removes one, but [Store::erase],
+//! [Store::erase_unheld] and [Store::empty], which an app calls.
 mod ask;
 pub mod bridge;
 #[cfg(test)]
@@ -20,6 +23,8 @@ mod claim;
 #[cfg(all(feature = "asset-client", not(target_arch = "wasm32")))]
 pub mod client;
 mod config;
+mod copy;
+mod direct;
 mod error;
 pub mod gate;
 pub mod handler;
@@ -73,6 +78,11 @@ pub struct Options {
     pub embedded_limit: u64,
     pub redirect_ttl: Option<Duration>,
     pub upload_ttl: Option<Duration>,
+    /// An upload goes through this server where the store can sign one and does
+    /// not. False refuses it, and [Store::check] refuses the store: what a
+    /// bucket is for is that the bytes do not pass through here. It says
+    /// nothing to a store that cannot sign, whose uploads are the server's.
+    pub upload_through_server: bool,
 }
 
 /// The flob stores a [Store] holds. flob drops `Send` and `Sync` on wasm32,
@@ -92,6 +102,8 @@ pub struct Store {
     embedded: u64,
     redirect: Duration,
     sign_up: Duration,
+    through: bool,
+    unsigned: direct::Unsigned,
 }
 
 impl std::fmt::Debug for Store {
@@ -141,6 +153,8 @@ impl Store {
             embedded: or(o.embedded_limit, DEFAULT_EMBEDDED_LIMIT),
             redirect: ttl(o.redirect_ttl, DEFAULT_REDIRECT_TTL),
             sign_up: ttl(o.upload_ttl, DEFAULT_UPLOAD_TTL),
+            through: o.upload_through_server,
+            unsigned: Default::default(),
         })
     }
 
@@ -285,7 +299,8 @@ impl Store {
     }
 
     /// Erases every file in the namespace of `tenant`, and answers how many it
-    /// erased: what an app calls as a tenant leaves.
+    /// erased: what an app calls as a tenant leaves. What was uploaded straight
+    /// to a bucket and claimed by no row goes too, and is not in the count.
     pub async fn empty(&self, tenant: &Tenant) -> Result<usize, String> {
         use futures_util::StreamExt;
         if is_zero(tenant) {
@@ -298,6 +313,14 @@ impl Store {
                 "asset: empty {ns}: the flob store cannot walk a namespace, so what it holds cannot be found to erase"
             ));
         };
+        // First what no walk lists, the uploads straight to a bucket that no
+        // row claimed: before the walk, so that it finds what a claim took in
+        // until now.
+        if let Some(u) = flob::as_namespace_uploader(&*held) {
+            u.drop_uploads()
+                .await
+                .map_err(|e| format!("asset: empty {ns}: {e}"))?;
+        }
         // Walked whole before anything is erased.
         let mut ds = Vec::new();
         let mut walk = w.walk();

@@ -27,6 +27,9 @@ execFileSync(resolve("../scripts/versitygw.sh"), ["cors", process.env.PAYDIRT_S3
 
 // The server, as payday's testsrv.ts starts one: it says where it listens.
 const server = spawn(process.env.PAYDIRT_SDK_SERVER, [], { env: { ...process.env, PAYDIRT_SDK_WEB: page }, stdio: ["ignore", "pipe", "inherit"] });
+// Also when the browser does not start: a server left behind keeps the caller's
+// output open.
+process.on("exit", () => server.kill());
 const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
 const said = [];
 for (let i = 0; i < 3; i++) { const { value, done } = await lines.next(); assert.ok(!done, "the server said no address"); said.push(value); }

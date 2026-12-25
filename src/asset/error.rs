@@ -116,7 +116,7 @@ impl Error {
         self.reason == Some(Reason::TooLarge)
     }
 
-    /// A digest neither the namespace nor the store's pool holds (payday's
+    /// A digest neither the namespace nor an upload of its own holds (payday's
     /// `errUnclaimable`): what an ask is answered with an upload for.
     pub(crate) fn is_unclaimable(&self) -> bool {
         self.reason == Some(Reason::FileNotUploaded)
@@ -168,7 +168,18 @@ pub(crate) fn failed(err: flob::Error) -> Error {
     }
 }
 
-/// A `ref` whose digest neither the tenant's namespace nor the store's pool
+/// A file larger than the store takes in one request, whoever would carry it.
+pub(crate) fn too_large_for_the_store() -> Error {
+    Error {
+        reason: Some(Reason::TooLarge),
+        ..Error::new(
+            ErrorCode::ResourceExhausted,
+            "the file is larger than the file store takes in one upload",
+        )
+    }
+}
+
+/// A `ref` whose digest neither the tenant's namespace nor an upload of its own
 /// holds: FailedPrecondition, the request well written and naming nothing.
 pub(crate) fn unclaimable() -> Error {
     Error {
