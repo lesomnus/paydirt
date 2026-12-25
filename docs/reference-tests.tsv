@@ -215,8 +215,8 @@ listorder_test.go	137	TestAnOrderNoSchemaNamedIsRefused	verified	store/sqlite+po
 meter_test.go	136	TestEveryDeclaredMeterCountsWhatItSays	verified	connect/sqlite+postgres	web/generated-billing.mjs#L13	-	
 meter_test.go	261	TestMeterTenantsIsEveryTenant	verified	store/sqlite	runtime/tests/meter.rs#L145	-	
 meter_test.go	306	TestTheAppReadsItsMetersOnASchedule	verified	unit	runtime/tests/meter.rs#L34	-	
-migrate_test.go	24	TestMigrateNeedsTheDatabaseAndNothingElse	tracked			206	
-migrate_test.go	47	TestTwoServersThatStartTogetherBothMigrate	tracked			206	
+migrate_test.go	24	TestMigrateNeedsTheDatabaseAndNothingElse	verified	connect/sqlite	tests/fleet/process.rs#L182	-	the command and all it needs; a server migrates as it opens its store, so none refuses one that is not migrated
+migrate_test.go	47	TestTwoServersThatStartTogetherBothMigrate	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L151	-	
 move_test.go	22	TestMove	verified	connect/sqlite+postgres;drpc/opfs	web/generated-move.js#L21	-	
 move_test.go	104	TestMoveIsOnTheTrail	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L901	-	
 named_test.go	104	TestANameThroughARowTheCallerCannotSeeIsANameOfNoRow	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L113	-	
@@ -396,7 +396,7 @@ ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlit
 ref_test.go	86	TestTheKindIsCheckedOnEveryVerbThatTakesOne	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	112	TestTheKindReachesACommandTheAppWiredItself	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	134	TestUniqueKeysAndNestedReferencesTravelTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
-reflection_test.go	25	TestReflectionIsServedWhenItIsTurnedOn	tracked			206	
+reflection_test.go	25	TestReflectionIsServedWhenItIsTurnedOn	verified	connect/sqlite	tests/fleet/process.rs#L240	-	
 rekor_test.go	29	TestTheHeadOfTheChainIsLoggedToRekor	verified	native/rekor-v1+v2	runtime/tests/rekor.rs#L62	-	
 relation_coverage_test.go	36	TestNoGeneratedPathGetsRoundTheRelations	verified	connect/sqlite	tests/fleet/coverage.rs#L179	-	the walk is paydirt_test::covered; an Apply is walked with a document of one test, since an empty one is refused as invalid first, and a Watch's snapshot asks its key by the List, as a List bounded by keys does
 relation_coverage_test.go	108	TestEveryResourceKindIsAskedAbout	verified	connect/sqlite	tests/fleet/relation.rs#L4946	-	the stream sends what was written, so each entity it carries is written with a fixture of its own
@@ -591,7 +591,7 @@ seen_test.go	189	TestARowWrittenInTheTransactionIsAskedAboutAgain	verified	store
 select_depth_test.go	29	TestASelectGoesEightLevelsDeepAtMost	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L206	-	
 serve_test.go	27	TestTheAppIsWhatTheAppWrote	verified	connect/sqlite+postgres	web/generated-cell.mjs#L119	-	
 serve_test.go	61	TestServes	verified	connect/sqlite+postgres	web/generated-cell.mjs#L77	-	
-serve_test.go	97	TestAnAppThatNamesNoAuthenticatorIsNotServed	tracked			206	
+serve_test.go	97	TestAnAppThatNamesNoAuthenticatorIsNotServed	verified	connect/sqlite	tests/fleet/process.rs#L215	-	
 session_test.go	112	TestAPageSignsInAndIsServedAsSomebody	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L72	-	
 session_test.go	138	TestSigningOutStopsTheNextCall	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L82	-	
 session_test.go	165	TestACookieForSomebodyWhoIsNotThereIsRefused	verified	connect/cookies-sqlite	web/generated-authentication.mjs#L127	-	
@@ -628,10 +628,10 @@ statusless_test.go	157	TestAContextsOwnErrorIsItsCode	verified	connect/sqlite	te
 statusless_test.go	188	TestACallerWhoLeftMidReadIsCanceled	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	contract part: a caller who leaves mid-call leaves nothing at ERROR; SQLite interrupt wording and the Go call-log line are Go details
 statusless_test.go	250	TestAStreamThatFailsAfterItsFirstMessage	verified	connect/sqlite	tests/fleet/failures.rs#L39	-	
 statusless_test.go	280	TestAStoreThatCannotBeReachedIsUnavailable	verified	store/postgres	runtime/tests/reference_cases/failures.rs#L142	-	a lost connection (backend ended) stands for a refused one; the next call opens the store again
-stop_test.go	260	TestACallBeingAnsweredWhenTheServerStopsIsAnsweredAndRecorded	tracked			206	
-stop_test.go	298	TestAStopEndsAWatch	tracked			206	
-storemark_test.go	31	TestAStoreSaysWhichPaydayMigratedIt	tracked			206	
-storemark_test.go	90	TestAnAppThatMigratesWithFilesMarksItsStore	tracked			206	
+stop_test.go	260	TestACallBeingAnsweredWhenTheServerStopsIsAnsweredAndRecorded	verified	connect/sqlite	tests/fleet/process.rs#L281	-	Connect on both listeners; gRPC over HTTP/2 in server/tests/stop.rs, with no record
+stop_test.go	298	TestAStopEndsAWatch	verified	connect/sqlite	tests/fleet/process.rs#L320	-	Connect on both listeners; gRPC over HTTP/2 in server/tests/stop.rs
+storemark_test.go	31	TestAStoreSaysWhichPaydayMigratedIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L41	-	the row is written when an open changed the schema or found none, not on every migrate
+storemark_test.go	90	TestAnAppThatMigratesWithFilesMarksItsStore	not-applicable			-	pins that payday's versioned migration files, which are ent's, write the row; Paydirt has no migration files, and every way it has to migrate is the one that writes it
 tables_test.go	19	TestEveryTableIsListedOnce	verified	store/sqlite+postgres	runtime/tests/reference_cases/trail.rs#L142	-	
 tenantlist_test.go	23	TestATenantListIsNarrowedLikeAnyOtherRead	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
 tenantlist_test.go	49	TestHoldersCanBeListedByTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L242	-	
@@ -663,7 +663,7 @@ uuid_contract_test.go	23	TestUUIDTypesReachGeneratedRequestsAndCLI	verified	conn
 uuid_contract_test.go	72	TestUUIDFilterMetadataTravelsTheStack	verified	connect/sqlite+postgres	web/generated-operator.mjs#L100	-	
 valid_test.go	35	TestAnIndexWhoseBuildDidNotFinishIsRefused	verified	store/postgres	runtime/tests/upgrade.rs#L203	-	
 valid_test.go	145	TestAColumnAnEarlierBuildDeclaredThatTakesNoRowWithoutOneIsRefused	verified	store/sqlite+postgres	runtime/tests/reference_cases/queries.rs#L313	-	
-valid_test.go	187	TestAnIndexTheSchemaDoesNotDeclareStays	tracked			206	
+valid_test.go	187	TestAnIndexTheSchemaDoesNotDeclareStays	verified	store/sqlite+postgres	runtime/tests/reference_cases/process.rs#L122	-	
 verbs_test.go	34	TestAVerbIsThereWhenItIsAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L368	-	
 verbs_test.go	164	TestAVerbAnOverlaySwitchedIsWhatEveryoneSees	verified	connect/sqlite+postgres	web/generated-contract.mjs#L48	-	
 verbs_test.go	221	TestAnAliasADocumentWritesIsKeptAsAPatchKeepsIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/contract.rs#L476	-	
