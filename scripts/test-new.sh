@@ -85,7 +85,7 @@ cargo test --quiet --test core --test extension
 cargo build --quiet
 target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-export PAYDIRT_PRINCIPALS='{"reader":{"tenant":"0199c3f42a1080008001000000000001","methods":["/*.*/*"]}}'
+export PAYDIRT_PRINCIPALS='{"reader":{"tenant":"0199c3f42a1080008001000000000001"}}'
 PAYDIRT_LISTEN="127.0.0.1:$port" "$target/debug/sample-app" &
 server=$!
 export PAYDIRT_URL="http://127.0.0.1:$port"
@@ -113,7 +113,7 @@ assert.equal(missing.code, "not_found");
 const [error, pending] = await call("Pending");
 assert.equal(error, 501);
 assert.equal(pending.code, "unimplemented");
-// A new app serves its trail, its access record and the resource stream.
+// A new app serves its trail, its access record and the resource stream to any holder.
 const authorization = "Bearer reader";
 for (const service of ["Audit", "Access"]) {
   const listed = await fetch(`${process.env.PAYDIRT_URL}/app.${service}Service/List`, {
@@ -137,6 +137,13 @@ unset PAYDIRT_PRINCIPALS
 "$bin" entity add --watch Gauge .
 "$bin" entity add --global --file gauge.proto Station .
 if "$bin" entity add Gauge .; then exit 1; fi
+# The stream carries an added entity too, and an app that streams nothing still does not.
+test "$(cat resources.json)" = '{"entities":["app.Holder","app.Tenant","app.Gauge","app.Station"],"previous":false}'
+cp -r . ../silent
+echo '{"entities":[],"previous":false}' >../silent/resources.json
+"$bin" entity add Quiet ../silent
+test "$(cat ../silent/resources.json)" = '{"entities":[],"previous":false}'
+rm -r ../silent
 if "$bin" doctor .; then exit 1; fi
 "$bin" gen .
 "$bin" doctor .

@@ -20,6 +20,9 @@ source, found = sink.read_text(), 'Some(setting_ref::Key::Alias(alias)) => alias
 assert found in source
 sink.write_text(source.replace(found, 'Some(setting_ref::Key::Alias(alias)) if alias == "panic" => panic!("asked to panic"),\n            ' + found))
 PY
+# An entity of the app's own, with a verb its schema closes.
+"$bin" entity add Gauge
+sed -i 's/option (payday.entity)={/option (payday.entity)={closed:{erase:{why:"a gauge is retired"}} /' proto/app/gauge.proto
 "$bin" gen
 "$bin" sandbox init
 (cd sandbox && bash build.sh)

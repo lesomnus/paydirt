@@ -898,7 +898,7 @@ impl Database {
         if let Some(remote)=ctx.extensions().get::<std::net::SocketAddr>(){principal.frame.address=Some(remote.ip().to_string());}
         access::Attempt::frame(&ctx,&principal.frame,&action);
         let private = ["OWN_AUDIT","OWN_ACCESS"].contains(&TRAIL_POLICIES.get(entity).and_then(|p|p.entity["own"].as_str()).unwrap_or(""));
-        if private && (self.policy.is_none() && principal.methods.is_none() || !access::OPTIONS.reads) {
+        if private && (!access::OPTIONS.reads || !access::OPTIONS.holders && self.policy.is_none() && principal.methods.is_none()) {
             return Err(ConnectError::permission_denied("explicit trail read grant required"));
         }
         if principal.methods.as_ref().is_some_and(|allowed| {

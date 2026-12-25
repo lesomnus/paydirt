@@ -113,6 +113,13 @@ for (const door of ["admin", "app", "Dev", 7]) {
   const call = refused(none.of("app.SettingService").get({ ref: alias("service") }), "Unavailable", `door ${door}`);
   await within(Promise.all([none.ended, call]), `the goodbye of door ${door}`, 5_000);
 }
+// A verb the schema closes stays closed on `dev`, which opens Patch and Apply.
+const gauge = await dev.of("app.GaugeService").add({ alias: "first" }, admin);
+for (const [door, conn] of [["none", early], ["dev", dev]]) {
+  await refused(conn.of("app.GaugeService").erase(id(gauge.id), admin), "Unimplemented", `a closed Erase by door ${door}`, "METHOD_CLOSED");
+}
+await refused(dev.of("app.GaugeService").erase(id(gauge.id)), "Unauthenticated", "a closed Erase, with no caller");
+assert.equal((await dev.of("app.GaugeService").patch({ ref: id(gauge.id), alias: "second" }, admin)).alias, "second");
 console.log("doors: general writes are closed on app and open on dev, over one server's data; another door is refused");
 
 // A policy-free server gives its holders what it has, the trail and the stream included.
@@ -123,6 +130,9 @@ const first = events.next();
 await delay(200);
 await dev.of("app.TenantService").patch(rename("Seen"), admin);
 assert.equal((await within(first, "the resource stream")).value.method, "/app.TenantService/Patch");
+const added = events.next();
+await early.of("app.GaugeService").add({ alias: "third" }, admin);
+assert.equal((await within(added, "an added entity on the stream")).value.method, "/app.GaugeService/Add");
 console.log("the trail and the resource stream are served to whom Plain names");
 
 // It goes: a panic in one call ends every connection, and then the page is told, once.
