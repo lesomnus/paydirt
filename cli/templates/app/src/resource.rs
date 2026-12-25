@@ -185,7 +185,7 @@ impl ResourceService for Resources {
         ctx.extensions_mut().insert(crate::transport::Opened);
         let stream = async_stream::try_stream! {
             while let Some(batch)=events.next().await{
-                if let Err(e)=db.check_credential(&ctx,false).await && crate::transport::stands_refused(&e){Err(e)?}
+                if let Err(e)=db.check_credential(&ctx).await && crate::transport::stands_refused(&e){Err(e)?}
                 for change in &batch.map_err(|e| refuse(Refusal::FellBehind, e))?.changes{
                     if change.resource.is_empty(){continue}
                     let bytes=STANDARD.decode(&change.resource).map_err(|_|ConnectError::internal("invalid resource envelope"))?;

@@ -21,7 +21,7 @@ use paydirt::refusal::{Reason, reason_of, retry_after};
 use paydirt::watch::{Broker, Event, Memory, nats::Nats, postgres::Postgres};
 use paydirt_store::{Call, Frame, MOST_ITEMS, Packet, Store, outbox};
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
 
 const EVERY: Duration = Duration::from_millis(10);
 
@@ -382,6 +382,8 @@ enum Says {
 struct Identities {
     url: String,
     now: Arc<std::sync::Mutex<Says>>,
+    /// How many times it was asked.
+    asked: Arc<AtomicUsize>,
 }
 impl Identities {
     async fn new() -> Self {
@@ -390,9 +392,11 @@ impl Identities {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let now = Arc::new(std::sync::Mutex::new(Says::Knows));
         let store = now.clone();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
         tokio::spawn(async move {
             while let Ok((mut c, _)) = listener.accept().await {
-                let store = store.clone();
+                let (store, count) = (store.clone(), count.clone());
                 tokio::spawn(async move {
                     // One request, whose body is a JSON object of one line.
                     let mut asked = Vec::new();
@@ -401,6 +405,7 @@ impl Identities {
                             return;
                         }
                     }
+                    count.fetch_add(1, Ordering::SeqCst);
                     let (status, body) = match *store.lock().unwrap() {
                         Says::Knows => (
                             "200 OK",
@@ -415,13 +420,14 @@ impl Identities {
                 });
             }
         });
-        Self { url, now }
+        Self { url, now, asked }
     }
     fn are(&self, v: Says) {
         *self.now.lock().unwrap() = v;
     }
-    /// A server whose callers this store knows, and that signs them in.
-    async fn serving(&self, public: &'static [&'static str]) -> Case {
+    /// A server whose callers this store knows, and that signs them in, asking
+    /// about an open stream's `recheck` often where it is said.
+    async fn serving(&self, public: &'static [&'static str], recheck: Option<Duration>) -> Case {
         let device = paydirt_test::id(2, 701);
         let config: paydirt_server::authentication::Config = serde_json::from_value(json!({
             // Any variable that is set: the store here asks for none.
@@ -430,7 +436,13 @@ impl Identities {
             "sessions":true,
         }))
         .unwrap();
-        let mut case = Case::serving(Arc::new(Memory::default()), public, |db| db.with_authentication(config).unwrap()).await;
+        let mut case = Case::serving(Arc::new(Memory::default()), public, |db| {
+            let db = db.with_authentication(config).unwrap();
+            match recheck {
+                Some(every) => db.with_recheck(every).unwrap(),
+                None => db,
+            }
+        }).await;
         let tenant = json!({"id":STANDARD.encode(case.tenant)});
         case.write_of("app.Holder", "Add", json!({"id":STANDARD.encode(device),"tenant":tenant,"alias":"device"}));
         // What is on the queue from here on is what a case writes.
@@ -446,23 +458,44 @@ fn hex(id: &[u8]) -> String {
 /// Longer than a few of the times an open stream's caller is asked about.
 const A_WHILE: Duration = Duration::from_millis(600);
 
+fn badge(case: &Case) -> ClientConfig {
+    ClientConfig::new(case.endpoint.parse().unwrap())
+        .with_default_header("authorization", http::HeaderValue::from_static("Bearer badge"))
+}
+/// The badge's holder, by the cookie of a session of its own.
+async fn signed_in(case: &Case) -> ClientConfig {
+    let robots = RobotServiceClient::new(HttpClient::plaintext_http2_only(), badge(case));
+    let login = robots.login(StreamNumber { value: 60, ..Default::default() }).await.unwrap();
+    let cookie = login.headers().get("set-cookie").unwrap().to_str().unwrap().split(';').next().unwrap().to_owned();
+    ClientConfig::new(case.endpoint.parse().unwrap())
+        .with_default_header("cookie", http::HeaderValue::from_str(&cookie).unwrap())
+}
+macro_rules! goes_on {
+    ($stream:expr) => {
+        if let Ok(v) = tokio::time::timeout(A_WHILE, $stream.message()).await {
+            panic!("a stream whose caller may have it said something: {:?}", v.map(|_| ()));
+        }
+    };
+}
+macro_rules! ends {
+    ($stream:expr) => {
+        let e = due("the end", $stream.message()).await.err().expect("the stream outlived its session");
+        assert_eq!(e.code, ErrorCode::Unauthenticated, "{e:?}");
+    };
+}
+
 /// payday's `TestAWatchEndsWithTheSessionItWasOpenedWith` (`recheck_test.go`),
 /// on an entity's own Watch and on the resource stream, on each of which nothing
 /// is said meanwhile: one that is open goes on being served, and ends once its
-/// session is revoked. One of a method anybody may call goes on.
+/// session is revoked, however long the interval is: the sessions are this
+/// server's own. One of a method anybody may call goes on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watch_ends_with_the_session_it_was_opened_with() {
     const PUBLIC: &[&str] = &["/payday.ResourceService/Watch", "/shared.ThingService/Get"];
     let store = Identities::new().await;
     for public in [fleet::PUBLIC, PUBLIC] {
-        let mut case = store.serving(public).await;
-        let badge = ClientConfig::new(case.endpoint.parse().unwrap())
-            .with_default_header("authorization", http::HeaderValue::from_static("Bearer badge"));
-        let robots = RobotServiceClient::new(HttpClient::plaintext_http2_only(), badge);
-        let login = robots.login(StreamNumber { value: 60, ..Default::default() }).await.unwrap();
-        let cookie = login.headers().get("set-cookie").unwrap().to_str().unwrap().split(';').next().unwrap().to_owned();
-        let session = ClientConfig::new(case.endpoint.parse().unwrap())
-            .with_default_header("cookie", http::HeaderValue::from_str(&cookie).unwrap());
+        let mut case = store.serving(public, None).await;
+        let session = signed_in(&case).await;
         let robots = RobotServiceClient::new(HttpClient::plaintext_http2_only(), session.clone());
         let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), session);
 
@@ -473,19 +506,6 @@ async fn a_watch_ends_with_the_session_it_was_opened_with() {
         assert!(due("the snapshot", rows.message()).await.unwrap().is_some());
         let mut events = resources.watch(WatchRequest::default()).await.unwrap();
 
-        macro_rules! goes_on {
-            ($stream:expr) => {
-                if let Ok(v) = tokio::time::timeout(A_WHILE, $stream.message()).await {
-                    panic!("a stream whose caller may have it said something: {:?}", v.map(|_| ()));
-                }
-            };
-        }
-        macro_rules! ends {
-            ($stream:expr) => {
-                let e = due("the end", $stream.message()).await.err().expect("the stream outlived its session");
-                assert_eq!(e.code, ErrorCode::Unauthenticated, "{e:?}");
-            };
-        }
         goes_on!(rows);
         goes_on!(events);
         robots.logout(StreamNumber::default()).await.unwrap();
@@ -499,20 +519,51 @@ async fn a_watch_ends_with_the_session_it_was_opened_with() {
     }
 }
 
+/// The same of whoever the session is of: a new call would be refused once its
+/// holder is erased, and a stream with nothing to say ends the next time it is
+/// asked about.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_ends_with_the_holder_it_was_opened_by() {
+    let store = Identities::new().await;
+    let mut case = store.serving(fleet::PUBLIC, Some(EVERY)).await;
+    let session = signed_in(&case).await;
+    let robots = RobotServiceClient::new(HttpClient::plaintext_http2_only(), session.clone());
+    let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), session);
+    let robot = case.write("Add", json!({"tenant":{"id":STANDARD.encode(case.tenant)},"alias":"arm-01"}));
+    let watch: RobotWatchRequest = serde_json::from_value(json!({"filters":[{"ref":{"id":robot["id"]}}]})).unwrap();
+    let mut rows = robots.watch(watch).await.unwrap();
+    assert!(due("the snapshot", rows.message()).await.unwrap().is_some());
+    let mut events = resources.watch(WatchRequest::default()).await.unwrap();
+    goes_on!(rows);
+    goes_on!(events);
+    // Past the server, whose broker hears nothing of it.
+    case.write_of("app.Holder", "Erase", json!({"id":STANDARD.encode(paydirt_test::id(2, 701))}));
+    ends!(rows);
+    ends!(events);
+    case.close().await;
+}
+
 /// The same of a credential another server knows (payday's `gate.Recheck`):
 /// that server being away ends no stream, and what happens meanwhile is still
-/// sent; its saying that there is no such token does.
+/// sent; its saying that there is no such token does. It is asked at the
+/// interval and no oftener.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_that_could_not_be_asked_ends_no_stream() {
     let store = Identities::new().await;
-    let mut case = store.serving(fleet::PUBLIC).await;
-    let badge = ClientConfig::new(case.endpoint.parse().unwrap())
-        .with_default_header("authorization", http::HeaderValue::from_static("Bearer badge"));
-    let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), badge);
+    let case = store.serving(fleet::PUBLIC, None).await;
+    let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), badge(&case));
     let mut stream = resources.watch(WatchRequest::default()).await.unwrap();
+    goes_on!(stream);
+    assert_eq!(store.asked.load(Ordering::SeqCst), 1, "asked as the stream opened, and not within the minute");
+    case.close().await;
 
+    let mut case = store.serving(fleet::PUBLIC, Some(EVERY)).await;
+    let resources = ResourceServiceClient::new(HttpClient::plaintext_http2_only(), badge(&case));
+    let mut stream = resources.watch(WatchRequest::default()).await.unwrap();
     store.are(Says::Away);
+    let asked = store.asked.load(Ordering::SeqCst);
     tokio::time::sleep(A_WHILE).await;
+    assert!(store.asked.load(Ordering::SeqCst) > asked, "nobody was asked");
     let robot = case.many("meanwhile", 1);
     case.write("AddMany", robot);
     case.drains();

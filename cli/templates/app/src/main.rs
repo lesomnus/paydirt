@@ -117,6 +117,7 @@ struct Config {
     #[serde(default)]
     serving: paydirt_server::Serving,
     rate: Option<paydirt_server::Rate>,
+    recheck_every_ms: Option<u64>,
     meter: Option<Meter>,
     notification_expiry_ms: Option<u64>,
     past_expiry: Option<PastExpiry>,
@@ -324,6 +325,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .allow_general_writes(config.allow_general_writes);
     if let Some(rate) = config.rate {
         db = db.with_rate(paydirt_server::Limiter::new(rate).map_err(|e| e as Box<dyn Error>)?);
+    }
+    if let Some(every) = config.recheck_every_ms {
+        db = db.with_recheck(Duration::from_millis(every)).map_err(|e| format!("recheck_every_ms: {e}"))?;
     }
     if let Some(auth) = config.authentication {
         db = db.with_authentication(auth)?;

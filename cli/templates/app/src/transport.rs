@@ -268,6 +268,8 @@ pub struct Database {
     tenant_policy: Option<Arc<TenantPolicy>>,
     account_header: String,
     resolve: Option<Arc<Resolver>>,
+    /// How often an open stream's caller is asked about (`with_recheck`).
+    recheck: std::time::Duration,
     /// The store the gate claims the files a write sets in (`with_assets`).
     assets: Option<Arc<paydirt::asset::Store>>,
     /// What every call to the store is asked about first (`with_relations`).
@@ -336,7 +338,14 @@ struct ResolvedKey(String);
 struct Standing {
     db: Database,
     public: bool,
+    entity: String,
+    method: String,
+    direct: bool,
+    account_method: bool,
 }
+/// The gate is asked again about a stream that is open, and nobody is calling.
+#[derive(Clone)]
+struct Again;
 /// The call is made inside a stream that is open, as whom it was opened by:
 /// its credential is not asked about again here, but beside the stream, where
 /// a store that cannot answer ends nothing.
@@ -409,6 +418,7 @@ impl Database {
             account_header: "paydirt-tenant".into(),
             presence: None,
             resolve: None,
+            recheck: std::time::Duration::from_secs(60),
             assets: None,
             relations: None,
             sets: None,
@@ -428,6 +438,7 @@ impl Database {
             account_header: "paydirt-tenant".into(),
             presence: None,
             resolve: None,
+            recheck: std::time::Duration::from_secs(60),
             // The page's files, claimed in its memory as payday's sandbox does.
             assets: Some(paydirt::asset::Store::in_memory()),
             relations: None,
@@ -760,6 +771,15 @@ impl Database {
         self.resolve = Some(Arc::new(resolve));
         self
     }
+    /// How often everything a new call would be asked is asked of an open
+    /// stream's caller. A minute where nothing is said, as payday's.
+    pub fn with_recheck(mut self, every: std::time::Duration) -> Result<Self, String> {
+        if every.is_zero() {
+            return Err("asking about an open stream again takes a positive interval".into());
+        }
+        self.recheck = every;
+        Ok(self)
+    }
     pub fn allow_general_writes(mut self, allow: bool) -> Self {
         self.general_writes = allow;
         self
@@ -821,11 +841,13 @@ impl Database {
                 #[wasm_bindgen(js_namespace=console,js_name=debug)]
                 fn debug(format: &str, service: &str, method: &str);
             }
-            debug(
-                &format!("%c{entity}Service/%c{method}"),
-                "color:#5985a8",
-                "color:#688155",
-            );
+            if ctx.extensions().get::<Again>().is_none() {
+                debug(
+                    &format!("%c{entity}Service/%c{method}"),
+                    "color:#5985a8",
+                    "color:#688155",
+                );
+            }
         }
         // Refused below, once the caller and the policy were asked: a call with
         // no caller is Unauthenticated first, closed or not.
@@ -922,7 +944,14 @@ impl Database {
             ctx.extensions_mut().insert(ResolvedKey(key));
         }
         if !opened {
-            ctx.extensions_mut().insert(Standing { db: self.clone(), public });
+            ctx.extensions_mut().insert(Standing {
+                db: self.clone(),
+                public,
+                entity: entity.into(),
+                method: method.into(),
+                direct,
+                account_method,
+            });
         }
         if let Some(remote)=ctx.extensions().get::<std::net::SocketAddr>(){principal.frame.address=Some(remote.ip().to_string());}
         access::Attempt::frame(&ctx,&principal.frame,&action);
@@ -1468,14 +1497,12 @@ impl Database {
         )
         .await
     }
-    /// Whether the caller of `ctx`, which was let in, may still have it: what
-    /// it was let in with is what it is now. Whoever is not in this process
-    /// (an introspection endpoint) is asked only with `remote`. A session is
-    /// looked up and nothing more: being asked is not use of it.
-    pub(crate) async fn check_credential(&self, ctx: &RequestContext, remote: bool) -> Result<(), ConnectError> {
+    /// Whether what the caller of `ctx` was let in with still stands, as far
+    /// as this process knows by itself: its expiry, its session, the app's
+    /// resolver and the roles. A session is looked up and nothing more: being
+    /// asked is not use of it. Everything else is [Database::ask_again]'s.
+    pub(crate) async fn check_credential(&self, ctx: &RequestContext) -> Result<(), ConnectError> {
         let public = ctx.extensions().get::<Standing>().is_some_and(|s| s.public);
-        #[cfg(target_arch = "wasm32")]
-        let _ = remote;
         #[cfg(not(target_arch = "wasm32"))]
         if let (Some(auth), Some(original)) = (
             &self.providers,
@@ -1488,7 +1515,7 @@ impl Database {
                 ));
             }
             if !public
-                && (remote || auth.uses_session(ctx)?)
+                && auth.uses_session(ctx)?
                 && auth.verify(ctx).await?.as_ref() != Some(&original.0)
             {
                 return Err(refuse(
@@ -1518,6 +1545,58 @@ impl Database {
         }
         Ok(())
     }
+    /// Asks of the caller of an open stream what a call it made now would be
+    /// asked, by the gate itself: the credential, wherever it is known, the
+    /// holder's row, the roles and the tenants. It costs nothing of the rate
+    /// limit and is not recorded, and a verifier of the app's is not asked
+    /// again: a presence is its lease's to withdraw.
+    async fn ask_again(&self, ctx: &RequestContext, s: &Standing) -> Result<(), ConnectError> {
+        let (db, asked) = (self.clone(), s.clone());
+        let mut again = ctx.clone();
+        again.extensions_mut().remove::<access::Attempt>();
+        again.extensions_mut().insert(Again);
+        let (tell, told) = futures_channel::oneshot::channel();
+        // A task of its own, since the gate holds the store's lock as it reads
+        // the holder: a stream nobody is reading from is not polled, and would
+        // keep it.
+        let job = async move {
+            let _ = tell.send(
+                db.authorize_cost(
+                    again,
+                    &asked.entity,
+                    &asked.method,
+                    false,
+                    asked.direct,
+                    asked.account_method,
+                    0,
+                )
+                .await,
+            );
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::spawn(job);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(job);
+        let now = told
+            .await
+            .map_err(|_| ConnectError::unavailable("could not ask who is calling"))??;
+        #[cfg(not(target_arch = "wasm32"))]
+        let same = self.evidence(&now) == self.evidence(ctx);
+        #[cfg(target_arch = "wasm32")]
+        let same = true;
+        let who = |c: &RequestContext| {
+            c.extensions()
+                .get::<Frame>()
+                .map(|f| (f.actor.clone(), f.tenant.clone()))
+        };
+        if !same || who(&now) != who(ctx) {
+            return Err(refuse(
+                Reason::CredentialChanged,
+                "credential changed; reconnect",
+            ));
+        }
+        Ok(())
+    }
     async fn read(
         &self,
         ctx: &RequestContext,
@@ -1525,7 +1604,7 @@ impl Database {
         op: &str,
         request: &Value,
     ) -> Result<Value, ConnectError> {
-        if let Err(e) = self.check_credential(ctx, false).await
+        if let Err(e) = self.check_credential(ctx).await
             && stands_refused(&e)
         {
             return Err(e);

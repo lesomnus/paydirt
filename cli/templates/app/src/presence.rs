@@ -12,7 +12,7 @@ pub struct Authentication {
     pub method: String,
     pub at: Option<DateTime<Utc>>,
 }
-/// How often an open stream's caller is asked about.
+/// How often what this process knows of an open stream's caller is looked at.
 const EVERY: Duration = Duration::from_millis(100);
 impl Authentication {
     pub fn fresh(&self, now: DateTime<Utc>, window: Duration) -> bool {
@@ -306,26 +306,31 @@ impl Database {
         credential.tenants.clone()
     }
     /// Ends an open stream whose caller may not have it any more: whose
-    /// presence was withdrawn, or whose credential is refused when it is asked
-    /// about again, with what a call made now would be answered (payday's
-    /// `gate.Recheck`). A store that could not be asked ends nothing.
+    /// presence was withdrawn, or who is refused when asked about again, with
+    /// what a call made now would be answered (payday's `gate.Recheck`). A
+    /// store that could not be asked ends nothing.
     pub fn enforce_presence<T: Send + 'static>(
         ctx: &RequestContext,
         mut upstream: ServiceStream<T>,
     ) -> ServiceStream<T> {
         let lease = ctx.extensions().get::<Lease>().cloned();
-        let standing = ctx.extensions().get::<super::Standing>().cloned();
-        if lease.is_none() && !standing.as_ref().is_some_and(|s| s.db.asks_again(ctx)) {
+        let standing = ctx
+            .extensions()
+            .get::<super::Standing>()
+            .filter(|s| !s.public || s.db.looks(ctx))
+            .cloned();
+        if lease.is_none() && standing.is_none() {
             return upstream;
         }
         let ctx = ctx.clone();
+        let leased = lease.is_some();
         let present = move || lease.as_ref().map_or(Ok(()), Lease::check);
         Box::pin(async_stream::try_stream! {
             // Asked beside the stream, so that an answer that is long in coming
             // holds nothing up.
             let refused = async {
                 match standing {
-                    Some(s) => s.db.refused(&ctx).await,
+                    Some(s) => s.db.refused(&ctx, &s).await,
                     None => std::future::pending().await,
                 }
             }.fuse();
@@ -333,7 +338,7 @@ impl Database {
             loop{
                 present()?;
                 let next=upstream.next().fuse();
-                let tick=futures_timer::Delay::new(EVERY).fuse();
+                let tick=every(leased).fuse();
                 futures_util::pin_mut!(next,tick);
                 let message=futures_util::select_biased! {
                     e=refused=>Some(Err(e)),
@@ -344,9 +349,9 @@ impl Database {
             }
         })
     }
-    /// Whether anything about the caller of `ctx` can change while a stream
-    /// is open.
-    fn asks_again(&self, ctx: &RequestContext) -> bool {
+    /// Whether this process knows by itself anything of the caller of `ctx`
+    /// that can change while a stream is open.
+    fn looks(&self, ctx: &RequestContext) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         let verified = self.evidence(ctx).is_some();
         #[cfg(target_arch = "wasm32")]
@@ -355,15 +360,42 @@ impl Database {
             || self.policy.is_some()
             || ctx.extensions().get::<super::ResolvedKey>().is_some()
     }
-    /// Asks about the caller of `ctx` again and again, and answers with the
-    /// first refusal. That nobody could say is said on the log once, and once
-    /// more when somebody could.
-    async fn refused(&self, ctx: &RequestContext) -> ConnectError {
-        let method = ctx.extensions().get::<Frame>().map(|f| f.action.clone()).unwrap_or_default();
+    /// Asks about the caller of `ctx` for as long as nobody refuses it, and
+    /// answers with the refusal: what this process knows each [EVERY], and
+    /// everything a new call would be asked each `with_recheck`. That nobody
+    /// could say is said on the log once, and once more when somebody could.
+    async fn refused(&self, ctx: &RequestContext, standing: &super::Standing) -> ConnectError {
+        let looks = self.looks(ctx);
+        let ask = || {
+            async {
+                if standing.public {
+                    return std::future::pending().await;
+                }
+                futures_timer::Delay::new(self.recheck).await;
+                self.ask_again(ctx, standing).await
+            }
+            .fuse()
+        };
+        let asked = ask();
+        futures_util::pin_mut!(asked);
         let mut unanswered = false;
         loop {
-            futures_timer::Delay::new(EVERY).await;
-            match self.check_credential(ctx, true).await {
+            let tick = every(looks).fuse();
+            futures_util::pin_mut!(tick);
+            let answer = futures_util::select_biased! {
+                v = asked => v,
+                _ = tick => {
+                    if let Err(e) = self.check_credential(ctx).await
+                        && super::stands_refused(&e)
+                    {
+                        return e;
+                    }
+                    continue;
+                }
+            };
+            asked.set(ask());
+            let method = format!("/{}Service/{}", standing.entity, standing.method);
+            match answer {
                 Err(e) if super::stands_refused(&e) => return e,
                 Err(e) if !unanswered => {
                     unanswered = true;
@@ -382,5 +414,13 @@ impl Database {
                 Ok(()) => {}
             }
         }
+    }
+}
+/// The next [EVERY], and never where nothing is looked at.
+async fn every(looks: bool) {
+    if looks {
+        futures_timer::Delay::new(EVERY).await
+    } else {
+        std::future::pending().await
     }
 }

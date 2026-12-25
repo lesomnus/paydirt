@@ -389,7 +389,7 @@ reason_test.go	182	TestALayerSaysWhyOverTheCaller	verified	connect/sqlite+postgr
 reason_test.go	218	TestBothOfTheRecordersPathsSayWhy	verified	connect/sqlite+postgres	web/generated-reason.mjs#L26	-	
 reason_test.go	263	TestWhatIsRecordedBeneathTheServersSaysWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L252	-	
 reason_test.go	289	TestForgettingTakesWhatALineSaidWhy	verified	store/sqlite+postgres	runtime/tests/reference_cases/reason.rs#L313	-	
-recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	verified	connect/sqlite	tests/fleet/streams.rs#L454	-	an entity's Watch and the resource stream, neither with anything to say; a method anybody may call goes on
+recheck_test.go	28	TestAWatchEndsWithTheSessionItWasOpenedWith	verified	connect/sqlite	tests/fleet/streams.rs#L493	-	an entity's Watch and the resource stream, neither with anything to say; a session of this server's own is looked at every 100 ms, and an erased holder and a token introspected elsewhere are asked about at recheck_every_ms, in the two cases after it
 recordcause_test.go	141	TestARecordersFailureKeepsItsCause	verified	store/sqlite+postgres	runtime/tests/reference_cases/failures.rs#L93	-	ported as the rule is now: a recorder failure answers fixed words, record the write by <method>, the cause on the log (owner 2026-12-13; reaching the driver error by errors.As is a Go detail; its caller-left half is held as statusless 188)
 ref_test.go	22	TestAReferenceSaysWhatKindOfThingItNames	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
 ref_test.go	71	TestAReferenceFoldsTheWayTheDatabaseFolded	verified	connect/sqlite+postgres	web/generated-operator.mjs#L16	-	
