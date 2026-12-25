@@ -194,28 +194,52 @@ async fn a_guarded_watch_takes_a_ref_and_nothing_beside() {
     let d = Engine::new();
     let (transport, config) = b.serve(Some(&d));
     let c = RobotServiceClient::new(transport, config);
-    for (filters, at, says) in [
-        (
-            json!([{"ref":one,"tenant":key(b.tenant)}]),
-            "filters[0]",
-            "also sets tenant,",
-        ),
-        (
-            json!([{"ref":one,"runsUntil":"0"}]),
-            "filters[0]",
-            "also sets runs_until,",
-        ),
-        // By a name, and after a filter that is taken.
-        (
-            json!([{"ref":{"slug":{"tenant":{"alias":"acme"},"alias":"a"}}},{"ref":two,"runsFrom":"0"}]),
-            "filters[1]",
-            "also sets runs_from,",
-        ),
+    for (more, name) in [
+        (json!({"tenant":key(b.tenant)}), "tenant"),
+        (json!({"runsUntil":"0"}), "runs_until"),
     ] {
-        let message = placed(first(&c, filters).await.unwrap_err(), at);
-        assert!(message.contains(says), "{message}");
+        let mut bad = json!({"ref":two});
+        bad.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let says = format!("also sets {name},");
+        let err = first(&c, json!([bad])).await.unwrap_err();
+        assert!(placed(err, "filters[0]").contains(&says));
         assert!(d.take().is_empty(), "a Check for a filter refused");
+
+        // Filter by filter: the row of one before it is asked about and read
+        // first, whichever way it is named, and no other is.
+        for r in [
+            one.clone(),
+            json!({"slug":{"tenant":{"alias":"acme"},"alias":"a"}}),
+        ] {
+            let err = first(&c, json!([{"ref":r},bad])).await.unwrap_err();
+            assert!(placed(err, "filters[1]").contains(&says));
+            let asked = d.take();
+            let asked: Vec<_> = asked.iter().flat_map(|q| &q.items).collect();
+            assert!(!asked.is_empty());
+            assert!(asked.iter().all(|v| v.object == b.robots[0]), "{asked:?}");
+        }
+        let gone = key(paydirt_test::id(7, 999));
+        let err = first(&c, json!([{"ref":gone},bad])).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+        d.refuse(&[b.robots[0]]);
+        let err = first(&c, json!([{"ref":one},bad])).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::PermissionDenied, "{err:?}");
+        d.allow();
+        d.take();
     }
+    // A reference that could name no row is refused in the store's words too.
+    let short = json!({"ref":{"id":STANDARD.encode([1, 2, 3])}});
+    placed(
+        first(&c, json!([short])).await.unwrap_err(),
+        "filters[0].ref",
+    );
+    assert!(d.take().is_empty());
+    let err = first(&c, json!([{"ref":one},short])).await.unwrap_err();
+    placed(err, "filters[1].ref");
+    d.take();
+
     let res = first(&c, json!([{"ref":one}])).await.unwrap();
     assert_eq!(res["items"].as_array().unwrap().len(), 1);
     assert!(!d.take().is_empty(), "the ref was checked");

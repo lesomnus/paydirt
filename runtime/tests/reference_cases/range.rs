@@ -238,6 +238,21 @@ fn a_watch_takes_a_ref_and_nothing_beside_it() {
             );
         }
 
+        // Filter by filter, each for what it says and then for its row.
+        let (gone, short) = (owner(paydirt::mint(7)), json!({"id":"AQID"}));
+        let bad = [
+            beside(&a, json!({"runsFrom":"0"})),
+            json!({}),
+            json!({"ref":short}),
+        ];
+        for (bad, at) in bad.iter().zip(["", "", ".ref"]) {
+            let ask = call("Robot", WATCH, json!({"filters":[{"ref":gone},bad]}));
+            let err = invoke(&mut db, &who, ask).unwrap_err();
+            assert_eq!(err.code, "not_found", "{bad}: {err:?}");
+            let ask = call("Robot", WATCH, json!({"filters":[bad,{"ref":gone}]}));
+            refused(&mut db, &who, ask, &format!("filters[0]{at}"));
+        }
+
         let ask = json!({"filters":[{"ref":a},{"ref":key(&vs[2])}]});
         let opened = invoke(&mut db, &who, call("Robot", WATCH, ask)).unwrap();
         let mut got: Vec<_> = opened["pages"][0]["items"]

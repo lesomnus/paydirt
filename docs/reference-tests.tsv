@@ -73,13 +73,13 @@ assetkeep_test.go	109	TestEraseNowPassesOverWhatARowRefersTo	verified	connect/sq
 assetkeep_test.go	130	TestEraseNowOnABucket	tracked			204	
 assetkeep_test.go	187	TestATenantEmptiedIsNotListed	verified	connect/sqlite	tests/fleet/assets.rs#L857	-	
 assetkeep_test.go	209	TestTheReadOfTheRowsIsEveryRowInPages	verified	connect/sqlite	tests/fleet/assets.rs#L929	-	
-audit_filter_test.go	135	TestTheTrailIsListedByWhatALineSays	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
-audit_filter_test.go	159	TestTheTrailIsListedByAZeroItWasAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
-audit_filter_test.go	184	TestTheTrailIsListedByWhatALineSaysAndWhoseItIs	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
-audit_filter_test.go	206	TestTheTrailListedByACallerHasNoDirectCall	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
-audit_filter_test.go	218	TestTheTrailListedByWhatALineSaysIsStillWalled	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
-audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	verified	connect/sqlite	tests/fleet/range.rs#L307	-	
-audit_range_test.go	29	TestTheTrailIsListedByPeriod	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L288	-	
+audit_filter_test.go	135	TestTheTrailIsListedByWhatALineSays	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
+audit_filter_test.go	159	TestTheTrailIsListedByAZeroItWasAskedFor	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
+audit_filter_test.go	184	TestTheTrailIsListedByWhatALineSaysAndWhoseItIs	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
+audit_filter_test.go	206	TestTheTrailListedByACallerHasNoDirectCall	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
+audit_filter_test.go	218	TestTheTrailListedByWhatALineSaysIsStillWalled	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
+audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	verified	connect/sqlite	tests/fleet/range.rs#L331	-	
+audit_range_test.go	29	TestTheTrailIsListedByPeriod	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
 audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	verified	unit	scripts/test-payday-contracts.py#L54	-	
 broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
 broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
@@ -152,7 +152,7 @@ files_test.go	584	TestNoDirectoryIsNoStart	verified	cli/native	scripts/test-new.
 files_test.go	606	TestTheFilesAreKeptInOnePlace	verified	connect/sqlite	tests/fleet/assets.rs#L1990	-	
 files_test.go	619	TestAFileInTheDatabaseIsInItsTablesForTheNextProcess	verified	connect/sqlite	tests/fleet/assets.rs#L2008	-	
 files_test.go	661	TestAFileIsNamedByAliasOrAsTheCallersOwn	verified	connect/sqlite	tests/fleet/assets.rs#L1330	-	
-filter_refused_test.go	19	TestARefusedListOrWatchSaysWhichField	verified	connect/sqlite	tests/fleet/range.rs#L227	-	
+filter_refused_test.go	19	TestARefusedListOrWatchSaysWhichField	verified	connect/sqlite	tests/fleet/range.rs#L251	-	
 foreign_test.go	27	TestAnRpcOfProtobufsOwnMessagesIsServed	verified	connect/sqlite	tests/fleet/contract.rs#L209	-	over the wire through the served router; from a command is web/generated-operator.mjs
 forgetturn_test.go	39	TestTwoErasuresInATransactionBesideAPassFinish	verified	store/postgres	runtime/tests/reference_cases.rs#L522	-	
 formerly_earlier_test.go	308	TestAStoreOfARenamedEntityIsMovedWhole	verified	store/sqlite+postgres	runtime/tests/upgrade.rs#L162	-	
@@ -381,7 +381,7 @@ range_test.go	147	TestARangeIsAndedWithinAFilterAndOredBetween	verified	store/sq
 range_test.go	182	TestARowWithNoValueIsInNoRange	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L87	-	
 range_test.go	202	TestAPageOfARangeStaysInIt	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L87	-	
 range_test.go	224	TestARangeIsBehindTheWall	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L87	-	
-range_test.go	244	TestARangeNotDeclaredIsNotAsked	verified	connect/sqlite	tests/fleet/range.rs#L287	-	
+range_test.go	244	TestARangeNotDeclaredIsNotAsked	verified	connect/sqlite	tests/fleet/range.rs#L311	-	
 range_test.go	266	TestAWatchRefusesARange	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L191	-	
 range_test.go	293	TestARangeIsANarrowingTheRelationsDoNotWiden	verified	connect/sqlite	tests/fleet/range.rs#L141	-	
 reason_test.go	83	TestAWriteThatSaysWhyKeepsItOnTheTrail	verified	connect/sqlite+postgres	web/generated-reason.mjs#L9	-	

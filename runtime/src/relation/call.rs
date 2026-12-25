@@ -408,13 +408,14 @@ impl Guard {
                     .as_object_mut()
                     .and_then(|o| o.remove(OPENED))
                     .is_some_and(|v| v == true);
+                let mut taken = true;
                 if !opened {
                     // Opened: the rows it names, as its Get would.
                     d.by = format!("/{}Service/Get", e.name);
-                    d.watch_open(e, &mut call.request).await?;
+                    taken = d.watch_open(e, &mut call.request).await?;
                 }
                 let mut hidden = BTreeSet::new();
-                if !d.nothing && call.request["skipSnapshot"] != true {
+                if taken && call.request["skipSnapshot"] != true {
                     // Its snapshot, as its List would: a row refused is left
                     // out of it. The rows it names were found when it was
                     // opened, as its Get finds them; the snapshot is held to
@@ -1282,27 +1283,27 @@ impl Deciding<'_> {
     }
 
     /// A Watch opened: each row its filters name decided as its Get decides
-    /// one, a refused read PermissionDenied.
-    async fn watch_open(&mut self, e: &Entity, req: &mut Value) -> Result<()> {
+    /// one, a refused read PermissionDenied. False when the store refuses the
+    /// call by validation, at a filter nothing is asked of from there on: the
+    /// refusal is the filter's and not the caller's. The rows of the filters
+    /// before it are decided and read first, as payday goes through them.
+    async fn watch_open(&mut self, e: &Entity, req: &mut Value) -> Result<bool> {
         let Some(fs) = req["filters"].as_array_mut() else {
-            return Ok(());
+            return Ok(true);
         };
         if fs.len() > crate::MOST_FILTERS {
             // Refused by the store, before any row is read.
             self.nothing = true;
-            return Ok(());
-        }
-        if !fs.iter().all(|f| crate::watch::takes(e, f)) {
-            // Refused by the store for a filter it does not take: the refusal is
-            // the filter's and not the caller's, so nothing is asked.
-            self.nothing = true;
-            return Ok(());
+            return Ok(false);
         }
         for (i, f) in fs.iter_mut().enumerate() {
-            let Some(r) = f.get_mut("ref") else { continue };
-            if self.names_nothing(e, r) {
-                return Ok(());
+            if !crate::watch::takes(e, f)
+                || crate::crud::check_reference(self.model, e, &f["ref"], "").is_err()
+            {
+                self.nothing = i == 0;
+                return Ok(false);
             }
+            let r = &mut f["ref"];
             let at = format!("filters[{i}].ref");
             self.named_within(e, r, &at).await?;
             let mut v = [std::mem::take(r)];
@@ -1311,6 +1312,6 @@ impl Deciding<'_> {
             let [v] = v;
             *r = v;
         }
-        Ok(())
+        Ok(true)
     }
 }

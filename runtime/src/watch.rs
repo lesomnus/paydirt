@@ -106,25 +106,23 @@ impl Transaction<'_> {
                 ))
                 .at("filters")
             })?;
-        // Every filter, before a row is read for any.
+        let key = e.key().map_err(Fault::internal)?;
+        let mut rev = 0;
+        let mut ids = Vec::new();
+        // Filter by filter, each for what it says and then for its row: one
+        // whose row is missing is answered before a later one is looked at.
         for (i, f) in fs.iter().enumerate() {
             if let Some(err) = self.untaken(e, f) {
                 return Err(err.at(&format!("filters[{i}]")));
             }
-        }
-        let rev = self.watch_clock()?;
-        let key = e.key().map_err(Fault::internal)?;
-        let mut ids = Vec::new();
-        for (i, f) in fs.iter().enumerate() {
-            let row = self
-                .lookup(e, &f["ref"], false)
-                // At the reference, whatever of it is wrong, as payday's.
-                .map_err(|err| match err.code.as_str() {
-                    "invalid_argument" => {
-                        Fault::invalid(err.message).at(&format!("filters[{i}].ref"))
-                    }
-                    _ => err,
-                })?;
+            // At the reference, whatever of it is wrong, as payday's.
+            self.check_reference(e, &f["ref"], "")
+                .map_err(|err| Fault::invalid(err.message).at(&format!("filters[{i}].ref")))?;
+            if i == 0 {
+                // Before the first row, and not before a request that reads none.
+                rev = self.watch_clock()?;
+            }
+            let row = self.lookup(e, &f["ref"], false)?;
             let id = &row[&key.json];
             if !ids.contains(id) {
                 ids.push(id.clone());
