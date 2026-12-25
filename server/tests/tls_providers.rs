@@ -100,7 +100,9 @@ async fn the_servers_tls_and_an_s3_stores_are_one_process() {
         },
         "tls-test",
         connectrpc::Router::new(),
-        paydirt_server::assets::router(Handler::new(files, Arc::new(Open))),
+        paydirt_server::assets::router(
+            Handler::new(files, Arc::new(Open)).with_tenant_rule(paydirt::asset::any_tenant()),
+        ),
     )
     .await
     .unwrap();

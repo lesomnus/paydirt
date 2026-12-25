@@ -4755,18 +4755,22 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 if let Err(e) = c.receive(&bytes) {
                     return Err(attempt.failed(&self.db, e).await);
                 }
-                let tenant = c
-                    .ctx
-                    .extensions()
-                    .get::<::paydirt_store::Frame>()
-                    .and_then(|f| <[u8; 16]>::try_from(f.tenant.as_slice()).ok());
-                let answer = next(
-                        ::paydirt::asset::handler::Admitted {
-                            tenant,
-                        },
-                        call.request,
-                    )
-                    .await;
+                let admitted = {
+                    let frame = c.ctx.extensions().get::<::paydirt_store::Frame>();
+                    let id = |v: &Vec<u8>| <[u8; 16]>::try_from(v.as_slice()).ok();
+                    let tenant = frame.and_then(|f| id(&f.tenant));
+                    let scope = match (tenant, frame.and_then(|f| f.tenants.as_ref())) {
+                        (None, _) => ::std::vec::Vec::new(),
+                        (Some(own), None) => ::std::vec![own],
+                        (Some(_), Some(seen)) => seen.iter().filter_map(id).collect(),
+                    };
+                    ::paydirt::asset::handler::Admitted {
+                        tenant,
+                        scope,
+                        nobody: frame.is_none_or(|f| f.is_nobody()),
+                    }
+                };
+                let answer = next(admitted, call.request).await;
                 let reply = answer
                     .clone()
                     .map(|a| Response::new(

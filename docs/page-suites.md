@@ -34,7 +34,7 @@ Nothing of payday's is patched, replaced or skipped, and the sandbox is started 
 | `authorization: Plain @<tenant>/<holder>`, believed | fixture, for those two of `acme`: a native server never believes it. Anybody else is `Unauthenticated` |
 | The cookie before the header; `payday-identity` held to its session | holds |
 | `/session` | fixture: paydirt has the sessions (`paydirt_store::auth::Sessions`) and no route. `POST` with an unknown id is 401, where payday's test server believes it |
-| `/files/`, 1 MiB, 413 | holds, but for another tenant's namespace (the list, #204) |
+| `/files/`, 1 MiB, 413 | holds |
 | `Watch` sends changes | holds |
 | `Search` with no engine names the types that have no List | holds |
 | The trail's reason, read back by `Audit.List` | holds. The fixture's callers are granted every method by name, which reading the trail asks |

@@ -17,6 +17,7 @@ use super::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use connectrpc::{ConnectError, ErrorCode};
 use paydirt::asset::client::{Client, Upload, media_type_of, violations};
+use paydirt::refusal::{Reason, reason_of};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -135,14 +136,22 @@ impl Named {
     }
 
     /// The refusal of the upload of `path`, with `--files-for` named where
-    /// the caller is of no tenant and named none.
+    /// the caller is of no tenant and named none, and what to change where the
+    /// server takes no file for the tenant it named.
     fn unsent(&self, path: &str, e: ConnectError) -> Box<dyn std::error::Error> {
-        let code = e.code;
-        let msg = format!("upload {path}: {}", e.message.as_deref().unwrap_or_default());
-        if self.tenant.is_none() && code == ErrorCode::FailedPrecondition {
-            return format!("{msg}\nthis caller is of no tenant of its own: say the tenant of the row the file is for with --files-for <tenant>").into();
+        let mut out = ConnectError::new(e.code, format!("upload {path}: {}", e.message.as_deref().unwrap_or_default()));
+        out.details = e.details.clone();
+        match self.tenant {
+            None if reason_of(&e) == Some(Reason::NoTenant) => with_hint(
+                &out,
+                "this caller is of no tenant of its own: say the tenant of the row the file is for with --files-for <tenant>".into(),
+            ),
+            Some(t) if e.code == ErrorCode::NotFound => with_hint(&out, format!(
+                "the server takes no file from this caller for tenant {} (--files-for): it takes them for the caller's own tenant, and for another only where the app says so (Handler::with_tenant_rule)",
+                paydirt::format_id(&t).unwrap_or_default(),
+            )),
+            _ => Box::new(out),
         }
-        Box::new(ConnectError::new(code, msg))
     }
 
     /// `err`, a refusal of a call that carried files, with what to do about
@@ -163,12 +172,15 @@ impl Named {
             }
             let files = self.uploaded.join(", ");
             let hint = match self.tenant {
-                None => format!("{files} went to the caller's own tenant, and the row's did not take it from there: for a row of another, say its tenant with --files-for <tenant>"),
-                Some(t) => format!("{files} went to tenant {} (--files-for), and the row's did not take it from there: is the row of that one?", paydirt::format_id(&t).unwrap_or_default()),
+                None => format!("{files} was uploaded for the caller's own tenant, and a row takes only a file uploaded for its own: for a row of another tenant, say that tenant with --files-for <tenant>"),
+                Some(t) => format!("{files} was uploaded for tenant {} (--files-for), and a row takes only a file uploaded for its own: is the row of that one?", paydirt::format_id(&t).unwrap_or_default()),
             };
             return with_hint(e, hint);
         }
-        if self.embedded.is_empty() || !(e.code == ErrorCode::ResourceExhausted || on("embedded")) {
+        // Too large for a message says no reason, being refused before any of
+        // the server's code ran; a rate limit says one, and is not this.
+        let large = e.code == ErrorCode::ResourceExhausted && matches!(reason_of(e), None | Some(Reason::TooLarge));
+        if self.embedded.is_empty() || !(large || on("embedded")) {
             return err;
         }
         with_hint(e, format!(

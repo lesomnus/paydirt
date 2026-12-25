@@ -1,2 +1,1 @@
 server	suite	case	owner	why
-native	files.test.ts	a refusal of a file is a ConnectError > for another tenant, which the server takes no file for from this caller	#204	a file is taken for any tenant the path names

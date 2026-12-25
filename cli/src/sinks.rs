@@ -809,8 +809,21 @@ impl ::paydirt::asset::handler::Door for AssetDoor {
                 let mut c = match self.interceptors.enter(method, ctx) { Ok(c) => c, Err(e) => return Err(attempt.failed(&self.db, e).await) };
                 let bytes = { use ::buffa::Message; message.encode_to_bytes() };
                 if let Err(e) = c.receive(&bytes) { return Err(attempt.failed(&self.db, e).await) }
-                let tenant = c.ctx.extensions().get::<::paydirt_store::Frame>().and_then(|f| <[u8; 16]>::try_from(f.tenant.as_slice()).ok());
-                let answer = next(::paydirt::asset::handler::Admitted { tenant }, call.request).await;
+                // The frame as the gate left it: its tenants are the policy's answer for
+                // this method, met with the represented caller's and the grant's, and
+                // the caller's own where none of them was asked.
+                let admitted = {
+                    let frame = c.ctx.extensions().get::<::paydirt_store::Frame>();
+                    let id = |v: &Vec<u8>| <[u8; 16]>::try_from(v.as_slice()).ok();
+                    let tenant = frame.and_then(|f| id(&f.tenant));
+                    let scope = match (tenant, frame.and_then(|f| f.tenants.as_ref())) {
+                        (None, _) => ::std::vec::Vec::new(),
+                        (Some(own), None) => ::std::vec![own],
+                        (Some(_), Some(seen)) => seen.iter().filter_map(id).collect(),
+                    };
+                    ::paydirt::asset::handler::Admitted { tenant, scope, nobody: frame.is_none_or(|f| f.is_nobody()) }
+                };
+                let answer = next(admitted, call.request).await;
                 let reply = answer.clone().map(|a| Response::new(::serde_json::from_value::<crate::proto::payday::Asset>(a.to_json()).unwrap_or_default()));
                 match c.unary::<crate::proto::payday::Asset, _>(reply) {
                     Ok(res) => {
