@@ -1,23 +1,48 @@
 //! The browser sandbox's server: what `sandbox/public/server.js` runs once the
 //! page has started it (`@lesomnus/payday/sandbox`).
 //!
-//! The page hands over its start values as environment variables, and they are
-//! read here rather than in JavaScript, by the names `paydirt::environment`
-//! gives them: `PAYDIRT_PRINCIPALS` and `PAYDIRT_ACCOUNT_HEADER` as the native
-//! server reads them, and `SANDBOX_NAMES` for what a native server takes from
-//! `app.json` or a file.
+//! A page calls as `authorization: Plain @<tenant>/<holder>`, and what it finds at
+//! first is this app's own to say, in `sandbox/database/src/first.rs`: a page
+//! passes nothing for either. What `app.json` says of the served app is said
+//! here by `sandbox/build.sh` as it compiles this. A test may start the server
+//! otherwise by its environment, by the names in `paydirt::environment`:
+//! `PAYDIRT_PRINCIPALS` and `PAYDIRT_ACCOUNT_HEADER` as the native server reads
+//! them, and `SANDBOX_NAMES`.
+//!
+//! A connection comes in by a door: the one with no name serves what the native
+//! server serves, and `dev` the same with general writes open.
 //!
 //! The page's files travel the same connections as its calls: the bridge
 //! (`paydirt::asset::bridge`) serves `box.assets` with the handler the native
 //! server serves over HTTP. They are kept where the database is
 //! (`paydirt::asset::sandbox`): in memory, or under the generation's directory
 //! in the origin's private file system.
-use crate::{serve as app, transport::Database};
+use crate::{
+    serve as app,
+    transport::{Database, Dev},
+};
 use paydirt::asset::{bridge::Bridged, sandbox::Files};
 use paydirt::environment as env;
 use serde_json::{Value, json};
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
 use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `server.js`'s: this server is gone, and why. A panic leaves nothing of it
+    /// to go on with, and a start it was met in would never settle.
+    #[wasm_bindgen(js_name = paydirtPanicked)]
+    fn panicked(message: &str);
+}
+#[wasm_bindgen(start)]
+fn say_panics() {
+    std::panic::set_hook(Box::new(|p| panicked(&p.to_string())));
+}
+
+/// What `build.sh` read in app.json, if it said it.
+fn built(value: Option<&'static str>) -> Option<&'static str> {
+    value.filter(|v| !v.is_empty())
+}
 
 /// One server, which serves every connection it is handed: a page in `shared`
 /// mode hands it one per tab, and they all reach the same handlers, the same
@@ -42,7 +67,9 @@ impl AppServer {
             .map_err(|e| JsError::new(&format!("sandbox environment: {e}")))?;
         let var = |name: &str| vars.get(name).map(String::as_str).filter(|v| !v.is_empty());
         let principals = var(env::PAYDIRT_PRINCIPALS).unwrap_or("{}");
-        let general_writes = match var(env::PAYDIRT_ALLOW_GENERAL_WRITES) {
+        let general_writes = var(env::PAYDIRT_ALLOW_GENERAL_WRITES)
+            .or(built(option_env!("PAYDIRT_SANDBOX_GENERAL_WRITES")));
+        let general_writes = match general_writes {
             None | Some("0" | "false") => false,
             Some("1" | "true") => true,
             Some(v) => {
@@ -66,14 +93,19 @@ impl AppServer {
                 .with_account_header(header.to_owned())
                 .map_err(|e| JsError::new(&e))?;
         }
-        let name = var(env::PAYDIRT_SERVICE_NAME).unwrap_or(env!("CARGO_PKG_NAME"));
+        let name = var(env::PAYDIRT_SERVICE_NAME)
+            .or(built(option_env!("PAYDIRT_SANDBOX_SERVICE_NAME")))
+            .unwrap_or(env!("CARGO_PKG_NAME"));
         let storage = storage(&vars, principals).map_err(|e| JsError::new(&e))?;
         let files = Files::open(var(env::PAYDAY_SANDBOX_DIR).unwrap_or(""))
             .await
             .map_err(|e| JsError::new(&e))?;
         let (router, handler) = app(db.with_assets(Some(files.store())), name.to_owned());
         Ok(Self {
-            routes: Shared(Arc::new(Bridged::new(router, handler))),
+            routes: Shared {
+                router: Arc::new(Bridged::new(router, handler)),
+                dev: false,
+            },
             files,
             epoch,
             storage,
@@ -82,17 +114,29 @@ impl AppServer {
         })
     }
     /// What the database worker opens with: where the database is kept, the
-    /// callers' tenants, and the rows an empty database starts with.
+    /// tenants of `PAYDIRT_PRINCIPALS`, and the rows of `PAYDIRT_SEEDS`, which an
+    /// empty database starts with in place of the app's own first rows.
     pub fn storage(&self) -> String {
         self.storage.clone()
     }
     /// Serves one more connection, for as long as this server lives or until
-    /// [`AppServer::forget`] is told its peer said goodbye.
-    pub fn serve(&mut self, port: web_sys::MessagePort) -> u32 {
+    /// [`AppServer::forget`] is told its peer said goodbye. `door` is the way in
+    /// it was asked for; every one leads to this server and its data. One there
+    /// is not is refused, and never served as another.
+    pub fn serve(&mut self, port: web_sys::MessagePort, door: &str) -> Result<u32, JsError> {
+        let dev = match door {
+            "" => false,
+            "dev" => true,
+            _ => return Err(JsError::new(&format!("this server has no door {door:?}"))),
+        };
         self.next += 1;
-        let server = drpc_rs::PortServer::bind(port, self.epoch, self.routes.clone());
+        let routes = Shared {
+            dev,
+            ..self.routes.clone()
+        };
+        let server = drpc_rs::PortServer::bind(port, self.epoch, routes);
         self.ports.insert(self.next, server);
-        self.next
+        Ok(self.next)
     }
     pub fn forget(&mut self, id: u32) {
         self.ports.remove(&id);
@@ -120,21 +164,32 @@ fn storage(vars: &HashMap<String, String>, principals: &str) -> Result<String, S
     tenants.dedup();
     let seeds: Value = match var(env::PAYDIRT_SEEDS) {
         Some(doc) => serde_json::from_str(doc).map_err(|e| named(env::PAYDIRT_SEEDS, e))?,
-        None => json!([]),
+        None => Value::Null,
     };
-    if !seeds.is_array() {
+    if !seeds.is_array() && !seeds.is_null() {
         return Err(format!("{}: expected an array of {{entity, row}}", env::PAYDIRT_SEEDS));
     }
     Ok(json!({"dir": var(env::PAYDAY_SANDBOX_DIR), "tenants": tenants, "seeds": seeds}).to_string())
 }
 
 /// The router, built once and shared by every connection, with the bridge in
-/// front of it.
+/// front of it, behind one door of the server.
 #[derive(Clone)]
-struct Shared(Arc<Bridged<connectrpc::Router>>);
+struct Shared {
+    router: Arc<Bridged<connectrpc::Router>>,
+    dev: bool,
+}
+impl Shared {
+    fn enter(&self, mut ctx: connectrpc::RequestContext) -> connectrpc::RequestContext {
+        if self.dev {
+            ctx.extensions_mut().insert(Dev);
+        }
+        ctx
+    }
+}
 impl connectrpc::Dispatcher for Shared {
     fn lookup(&self, path: &str) -> Option<connectrpc::MethodDescriptor> {
-        self.0.lookup(path)
+        self.router.lookup(path)
     }
     fn call_unary(
         &self,
@@ -143,7 +198,7 @@ impl connectrpc::Dispatcher for Shared {
         request: connectrpc::Payload,
         format: connectrpc::CodecFormat,
     ) -> connectrpc::dispatcher::UnaryResult {
-        self.0.call_unary(path, ctx, request, format)
+        self.router.call_unary(path, self.enter(ctx), request, format)
     }
     fn call_server_streaming(
         &self,
@@ -152,7 +207,7 @@ impl connectrpc::Dispatcher for Shared {
         request: bytes::Bytes,
         format: connectrpc::CodecFormat,
     ) -> connectrpc::dispatcher::StreamingResult {
-        self.0.call_server_streaming(path, ctx, request, format)
+        self.router.call_server_streaming(path, self.enter(ctx), request, format)
     }
     fn call_client_streaming(
         &self,
@@ -161,7 +216,7 @@ impl connectrpc::Dispatcher for Shared {
         requests: connectrpc::dispatcher::RequestStream,
         format: connectrpc::CodecFormat,
     ) -> connectrpc::dispatcher::UnaryResult {
-        self.0.call_client_streaming(path, ctx, requests, format)
+        self.router.call_client_streaming(path, self.enter(ctx), requests, format)
     }
     fn call_bidi_streaming(
         &self,
@@ -170,6 +225,6 @@ impl connectrpc::Dispatcher for Shared {
         requests: connectrpc::dispatcher::RequestStream,
         format: connectrpc::CodecFormat,
     ) -> connectrpc::dispatcher::StreamingResult {
-        self.0.call_bidi_streaming(path, ctx, requests, format)
+        self.router.call_bidi_streaming(path, self.enter(ctx), requests, format)
     }
 }

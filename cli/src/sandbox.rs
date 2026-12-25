@@ -40,8 +40,27 @@ pub fn init(project: &Path) -> Result<()> {
         }
         return Ok(());
     }
+    let manifest: toml_edit::DocumentMut =
+        fs::read_to_string(project.join("Cargo.toml"))?.parse()?;
+    let name = manifest["package"]["name"]
+        .as_str()
+        .ok_or("Cargo.toml names no package")?;
+    let schema = crate::payday::Schema::read(project)?.ok_or("missing paydirt.schema.json")?;
     let stage = tempfile::tempdir_in(project)?;
     FILES.extract(stage.path())?;
+    // What the app says of itself: who its server is on a page, and the package
+    // its first rows are of.
+    for (file, mark, own) in [
+        ("descriptor.js", "__APP_NAME__", name),
+        (
+            "database/src/first.rs",
+            "__APP_PACKAGE__",
+            schema.package.as_str(),
+        ),
+    ] {
+        let path = stage.path().join(file);
+        fs::write(&path, fs::read_to_string(&path)?.replace(mark, own))?;
+    }
     fs::write(
         stage.path().join(".paydirt-sandbox"),
         "Paydirt application sandbox\n",
@@ -59,7 +78,16 @@ mod tests {
     fn init_names_an_old_sandbox_and_leaves_it() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path();
-        fs::write(project.join("buf.yaml"), "version: v2\n").unwrap();
+        for (file, text) in [
+            ("buf.yaml", "version: v2\n"),
+            ("Cargo.toml", "[package]\nname = \"clinic-app\"\n"),
+            (
+                "paydirt.schema.json",
+                r#"{"package":"clinic","go_package":"example.org/clinic"}"#,
+            ),
+        ] {
+            fs::write(project.join(file), text).unwrap();
+        }
         let dir = project.join("sandbox");
         fs::create_dir(&dir).unwrap();
         for file in [".paydirt-sandbox", "client.js", "modules.js", "demo.js"] {
@@ -80,6 +108,18 @@ mod tests {
         assert!(super::legacy(project).is_none());
         assert!(dir.join("sandbox.js").is_file());
         super::init(project).unwrap();
+
+        // The server on the page is this app's by name, and its first rows are
+        // of this app's package.
+        let server = fs::read_to_string(dir.join("descriptor.js")).unwrap();
+        assert!(server.contains("name: \"clinic-app\""), "{server}");
+        let first = fs::read_to_string(dir.join("database/src/first.rs")).unwrap();
+        for entity in ["\"clinic.Tenant\"", "\"clinic.Holder\""] {
+            assert!(first.contains(entity), "{first}");
+        }
+        for text in [server, first] {
+            assert!(!text.contains("__APP_"), "{text}");
+        }
     }
 
     // The page side of the sandbox is Payday's (`@lesomnus/payday/sandbox`): no page
