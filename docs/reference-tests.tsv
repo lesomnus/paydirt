@@ -671,7 +671,7 @@ version_test.go	96	TestAVersionNeverGoesBackByAWriteThatChecksNothing	verified	s
 version_test.go	140	TestACheckedWriteFromAClockBehindStepsPastTheVersion	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L132	-	
 version_test.go	179	TestAVersionNeverComesBackToOneAReaderHolds	verified	store/sqlite+postgres	runtime/tests/reference_cases/times.rs#L225	-	
 version_test.go	206	TestIndexFollowsAWriteFromAClockBehind	verified	connect/sqlite	tests/fleet/search.rs#L801	-	the replica is a store of the same database with its clock a second behind the row's version
-version_test.go	252	TestTwoTransactionsAddingToATenantBothWriteIt	tracked			208	
+version_test.go	252	TestTwoTransactionsAddingToATenantBothWriteIt	verified	store/postgres	runtime/tests/reference_cases/times.rs#L416	-	
 via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
