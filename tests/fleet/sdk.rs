@@ -14,28 +14,18 @@
 //! reads them straight from the bucket. `PAYDIRT_SDK_WEB` names a page origin:
 //! the server is then one listener for Connect and HTTP, printed twice, and a
 //! web listener for that origin, printed third.
-use axum::{
-    Json, Router,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
-    routing::get,
-};
+use axum::{Router, http::HeaderMap};
+use connectrpc::ConnectError;
 use fleet::{
     serve,
     storage::asset_routes,
     transport::{Database, MODEL, POLICIES, error},
 };
 use paydirt::asset::{Options, flob};
-use paydirt_store::{Store, auth::Sessions};
+use paydirt_server::sign_in::session::{self, Cookies, Who};
+use paydirt_store::Store;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
-
-#[derive(Clone)]
-struct Issuer {
-    sessions: Sessions,
-    holders: Arc<HashMap<String, String>>,
-}
+use std::{collections::HashMap, sync::Arc};
 
 /// The holders of `acme` this server knows a caller by. payday's believes any
 /// row of a holder; here the callers are fixed when the server starts, so `bob`,
@@ -47,50 +37,6 @@ fn believed(h: &HeaderMap) -> Option<String> {
     let who = h.get("authorization")?.to_str().ok()?;
     let who = who.strip_prefix("Plain @acme/")?;
     HOLDERS.contains(&who).then(|| who.to_owned())
-}
-fn cookie(h: &HeaderMap) -> Option<&str> {
-    h.get("cookie")?
-        .to_str()
-        .ok()?
-        .split(';')
-        .map(str::trim)
-        .find_map(|s| s.strip_prefix("paydirt-session="))
-}
-async fn signin(State(s): State<Issuer>, Json(body): Json<Value>) -> impl IntoResponse {
-    let Some(id) = body["Id"]
-        .as_str()
-        .and_then(|id| s.holders.get_key_value(id))
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let key = s
-        .sessions
-        .issue(id.1.clone(), id.0.clone(), Duration::from_secs(3600))
-        .unwrap();
-    (
-        StatusCode::NO_CONTENT,
-        [(
-            "set-cookie",
-            format!("paydirt-session={key}; HttpOnly; Path=/; SameSite=Lax"),
-        )],
-    )
-        .into_response()
-}
-async fn which(State(s): State<Issuer>, h: HeaderMap) -> impl IntoResponse {
-    let session = cookie(&h).and_then(|k| s.sessions.read(k, []).ok());
-    match session {
-        Some(v) => Json(json!({"identity":v.identity})).into_response(),
-        None => StatusCode::UNAUTHORIZED.into_response(),
-    }
-}
-async fn end(State(s): State<Issuer>, h: HeaderMap) -> impl IntoResponse {
-    if let Some(k) = cookie(&h) {
-        s.sessions.revoke(k);
-    }
-    (
-        StatusCode::NO_CONTENT,
-        [("set-cookie", "paydirt-session=; Max-Age=0; Path=/")],
-    )
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -116,11 +62,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ));
     }
     Store::open(url, MODEL, POLICIES)?.seed(rows)?;
-    let issuer = Issuer {
-        sessions: Default::default(),
-        holders: Arc::new(holders),
-    };
-    let sessions = issuer.sessions.clone();
+    let web = std::env::var("PAYDIRT_SDK_WEB").ok();
+    // The holder's identifier in the form, believed, from a page of the web
+    // listener's origin too.
+    let cookies = Cookies::new(Default::default())
+        .insecure()
+        .origins(web.as_slice());
+    let sign_in = session::routes(cookies.clone(), move |_, form| {
+        let form: Value = serde_json::from_slice(&form).unwrap_or_default();
+        let id = form["Id"].as_str().unwrap_or_default().to_owned();
+        let who = holders.get(&id).map(|principal| Who {
+            principal: principal.clone(),
+            identity: session::identity(&id, "", None, None, None),
+            id,
+            ..Default::default()
+        });
+        async move { who.ok_or_else(|| ConnectError::unauthenticated("no such holder")) }
+    });
     let stores: Arc<dyn flob::Stores> = match std::env::var("PAYDIRT_SDK_S3") {
         Ok(raw) if !raw.is_empty() => Arc::new(flob::S3Stores::new(s3(&raw)?)?),
         _ => Arc::new(flob::MemStores::new()),
@@ -137,12 +95,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with_assets(Some(Arc::new(files)))
         .with_resolver(move |ctx| {
             let h = ctx.headers();
-            if let Some(key) = cookie(h) {
+            if let Some(key) = cookies.key(h) {
                 let expected = h
                     .get_all("payday-identity")
                     .iter()
                     .map(|v| v.to_str().unwrap_or(""));
-                return sessions
+                return cookies
+                    .sessions()
                     .read(key, expected)
                     .map(|s| Some(s.principal))
                     .map_err(error);
@@ -150,13 +109,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(believed(h))
         });
     let (routes, files) = serve(db, "sdk".into());
-    let mut app = Router::new()
-        .route("/session", get(which).post(signin).delete(end))
-        .with_state(issuer);
+    let mut app: Router = sign_in;
     if let Some(files) = files {
         app = app.merge(asset_routes(files));
     }
-    if let Ok(origin) = std::env::var("PAYDIRT_SDK_WEB") {
+    if let Some(origin) = web {
         let host = paydirt_server::Host::bind_with_routes(
             "127.0.0.1:0".parse()?,
             paydirt_server::Serving {

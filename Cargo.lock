@@ -2372,6 +2372,7 @@ dependencies = [
 name = "paydirt-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "buffa 0.8.1",
@@ -2390,6 +2391,7 @@ dependencies = [
  "opentelemetry_sdk",
  "paydirt",
  "paydirt-store",
+ "paydirt-test",
  "reqwest",
  "rustls-pemfile",
  "serde",
@@ -2457,6 +2459,8 @@ dependencies = [
 name = "paydirt-test"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "axum",
  "base64 0.22.1",
  "buffa-reflect",
  "bytes",
@@ -2467,6 +2471,7 @@ dependencies = [
  "http",
  "http-body-util",
  "paydirt-store",
+ "reqwest",
  "serde_json",
  "tempfile",
  "tokio",

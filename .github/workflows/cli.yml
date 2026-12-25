@@ -12,7 +12,8 @@ permissions:
 jobs:
   external-app:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # About 36 minutes on 2026-12-25; a slow package mirror has added 10 to that.
+    timeout-minutes: 75
     services:
       nats:
         image: nats:2

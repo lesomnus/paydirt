@@ -76,6 +76,10 @@ pub const UNGUARDED_PACKETS: &[(&str, &str)] = &[
         "the file route's `@alias`, read as payday's file handler reads it, with the app's ungated read: a file is not asked about",
     ),
     (
+        "TenantOfHolder",
+        "the tenant of whom an issuer signed in, read to know who calls before any call",
+    ),
+    (
         "AssetRefs",
         "the deployment's own read of the files rows hold, below every wall, for no caller",
     ),

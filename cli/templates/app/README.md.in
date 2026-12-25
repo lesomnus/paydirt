@@ -59,7 +59,33 @@ Select externally readable entities in `resources.json`, for example `{"entities
 
 Native servers can configure `authentication` in app.json. An `oidc` entry takes an issuer URL and audience. It accepts signed RFC 9068 access tokens with RS256 or ES256 and follows provider discovery and key rotation. `introspection` takes a TokenService URL and the name of the environment variable holding this application's service credential. Map verified principals under `bindings`, using `oidc:SUBJECT`, `mtls:SHA256HEX`, or `remote:TENANT/ACTOR` with verified names or lowercase hexadecimal IDs. The usual local tenant, set, and method rules apply to these bindings. A client certificate requires a listener configured with a trusted client CA.
 
-With `sessions:true`, an application-owned login RPC calls `Database::login_cookie` with the verified request context, the SDK store identity and a lifetime. Return the result in a Set-Cookie response header. Logout returns `Database::logout_cookie` the same way. The in-memory session store is process-local and revocable. The browser stores a Secure, HttpOnly, host-only cookie. Each SDK call's payday-identity header must agree with the session, including after another user signs in. A call or file request whose cookie names a session the server no longer has (signed out, expired, or signed in with a credential that has expired) is refused `unauthenticated`, and the answer clears the cookie. A live session refused for anything else keeps its cookie.
+With `sessions:true`, `Database::sign_in_routes`, which `src/routes.rs` mounts, serves `/session`, where a page signs in and out (`@lesomnus/payday/session` is the page's side of it). `POST` signs in whoever the request's access token says and answers 204 with the cookie. `GET` answers `{"identity","id","tenantId"}`: the page names its store by `identity` and sends it in `payday-identity`. `DELETE` ends the session, 204. A sign-in that is refused is 401 and says no more, one that could not be checked is 503, and a `POST` from a page of another origin is 403 unless `serving.web.origins` names it. An app with a form of its own mounts `paydirt_server::sign_in::session::routes` with a function that reads the form. A session lasts twelve hours, or until the access token it was made with expires where that is sooner, and ends after half an hour in which no call used it. `authentication.session_idle_ms` changes the half hour, and `0` leaves only the twelve hours. A stream left open does not count as use and ends with the session.
+
+What a session was made with is not asked about again while it lasts. So `POST /session` refuses, 401, an introspected token and a client certificate, which can be revoked before they expire. `"sessions_outlive_credentials": true` under `authentication` accepts both. A session then goes on after the token is revoked or the certificate has expired, for up to twelve hours, and whoever holds the cookie needs neither. A credential that names a tenant and no holder signs nobody in.
+
+To sign a page in through an OpenID Connect issuer, add `sign_in` to `app.json`:
+
+```json
+"authentication": {"sessions": true},
+"sign_in": {"issuer": "https://sso.example.com", "client_id": "widget", "client_secret_env": "WIDGET_OIDC_SECRET", "origin": "https://widget.example.com"}
+```
+
+`GET /oidc/login?next=/somewhere` sends the browser to the issuer with a state, a nonce and PKCE (S256). `GET /oidc/callback` redeems the code, checks the ID token and ends in the session above. A form that posts to `/oidc/logout` ends the session here and then at the issuer. Register a confidential client with `client_secret_basic`, `<origin>/oidc/callback` as its redirect and `<origin>/` as where a sign-out returns. The issuer's subject is served as the principal `bindings` has for `oidc:SUBJECT`, and anybody else is refused, 403. `"subject_is_holder": true` under `sign_in` also serves a subject that is a holder's identifier, spelled as the app spells it, as that holder with the whole of what they may do. Set it only for an issuer that takes its subjects from this app's holders and lets nobody choose one: whoever can choose a `sub` there can be any holder here. An app that finds its people by another column changes `signed_in` in `src/providers.rs`.
+
+What this sign-in does not do:
+
+- It knows one issuer, the same one as `authentication.oidc` where both are set.
+- It asks for the scope `openid` and nothing else, drops the access token and refreshes nothing.
+- It takes no `max_age`, `prompt` or `login_hint`, and has no hook for the page a refused sign-in is shown.
+- It takes ID tokens signed RS256 or ES256 under a key with a `kid`, from an issuer whose certificate the system trusts.
+- Its paths are fixed at `/oidc/`, and a sign-out lands on `/`.
+- `/oidc/logout` and `/session` take a post from the app's own pages and from every origin in `serving.web.origins`: a page you let call with credentials can also sign its visitor out.
+- One browser has one sign-in under way: a second begun in another tab replaces the first.
+- Sessions are in the memory of the process. Replicas need a balancer that keeps a browser on one of them, and a restart signs everybody out.
+- The cookies are `Secure`. On `http://localhost`, use a browser that keeps such cookies there, as Chromium does, or serve a test with `Database::with_session_cookies(Cookies::insecure)`, which nothing a person signs in to should use.
+- A holder served by `subject_is_holder` has no role name. Under `PAYDIRT_POLICY_FILE`, bind the subject to a principal with a `name`.
+
+The same sessions can be made by an RPC of the app's own. An application-owned login RPC calls `Database::login_cookie` with the verified request context, the SDK store identity and a lifetime. Return the result in a Set-Cookie response header. Logout returns `Database::logout_cookie` the same way. The browser stores a Secure, HttpOnly, host-only cookie. Each SDK call's payday-identity header must agree with the session, including after another user signs in. A call or file request whose cookie names a session the server no longer has (signed out, expired, or signed in with a credential that has expired) is refused `unauthenticated`, and the answer clears the cookie. A live session refused for anything else keeps its cookie.
 
 Over HTTP, and over the sandbox's dRPC Connect transport with `@lesomnus/grpc-dgram` 0.1.2 or later, a call's `onHeader` sees a resource Watch's response headers before its first event. With grpc-dgram 0.1.1, the sandbox's `onHeader` runs only when the first event arrives. A refusal's field violations and reason (`@lesomnus/payday/pderr`) reach a page of the sandbox with grpc-dgram 0.1.4 or later.
 

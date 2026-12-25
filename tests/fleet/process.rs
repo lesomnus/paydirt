@@ -6,6 +6,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fleet::transport::{MODEL, POLICIES};
 use paydirt_store::{Call, Scope, Store};
+use paydirt_test::oidc::{Browser, Client, Issuer};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -73,14 +74,22 @@ impl Drop for Served {
 }
 /// The app, serving on both of its listeners, with a tenant in it.
 fn served(serving: Value) -> Served {
+    served_as(serving, |_| json!({}), |c| {
+        c.env("PAYDIRT_PRINCIPALS", json!({"mine": TENANT}).to_string());
+    })
+}
+/// [served], with what `more` adds to `app.json`, told where it listens, and the
+/// environment `callers` gives it.
+fn served_as(serving: Value, more: impl FnOnce(&str) -> Value, callers: impl FnOnce(&mut Command)) -> Served {
     let dir = Dir::new();
     let (main, web) = (format!("127.0.0.1:{}", port()), format!("127.0.0.1:{}", port()));
     let mut serving = serving;
     serving["web"] = json!({"listen": web, "origins": ["https://portal.test"]});
-    let config = json!({
+    let mut config = json!({
         "listen": main, "service_name": "process", "watch": {"broker": "memory"},
         "allow_general_writes": true, "assets": {"database": true}, "serving": serving,
     });
+    config.as_object_mut().unwrap().extend(more(&main).as_object().unwrap().clone());
     std::fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
     let id = STANDARD.encode(paydirt::parse_id(TENANT).unwrap());
     done(
@@ -89,10 +98,9 @@ fn served(serving: Value) -> Served {
             .output()
             .unwrap(),
     );
-    let child = app(dir.path())
-        .env("PAYDIRT_PRINCIPALS", json!({"mine": TENANT}).to_string())
-        .spawn()
-        .unwrap();
+    let mut child = app(dir.path());
+    callers(&mut child);
+    let child = child.spawn().unwrap();
     let mut v = Served { dir, child, main, web };
     let began = Instant::now();
     while TcpStream::connect(&v.main).is_err() {
@@ -315,36 +323,93 @@ fn a_call_being_answered_at_the_stop_is_answered_and_recorded() {
     }
 }
 
+/// Opens a Watch of the robot `id` at `at`, stops the server once the row it
+/// begins with has come, and sees both end in the time the server says.
+/// `token` or `more`, headers of their own lines, say whose it is.
+fn stopped_while_watched(v: &mut Served, at: &str, token: Option<&str>, more: &str, id: &Value) {
+    let request = json!({"filters": [{"ref": {"id": id}}]}).to_string();
+    let mut body = vec![0];
+    body.extend((request.len() as u32).to_be_bytes());
+    body.extend(request.as_bytes());
+    let mut c = open(at);
+    let head = head("POST", "/app.RobotService/Watch", token, "application/connect+json", body.len());
+    let head = head.strip_suffix("\r\n").expect("a head and its empty line");
+    c.write_all(format!("{head}{more}\r\n").as_bytes()).unwrap();
+    c.write_all(&body).unwrap();
+    // Until the row it began with has come.
+    let (mut seen, mut some) = (Vec::new(), [0; 1024]);
+    while !String::from_utf8_lossy(&seen).contains("scout") {
+        let n = c.read(&mut some).unwrap();
+        assert!(n > 0, "the watch never started: {}", String::from_utf8_lossy(&seen));
+        seen.extend(&some[..n]);
+    }
+    v.stop();
+    v.ended();
+    // The end of it, or the connection's.
+    while let Ok(n) = c.read(&mut some) {
+        if n == 0 {
+            break;
+        }
+    }
+}
+
 /// payday's `TestAStopEndsAWatch`.
 #[test]
 fn a_stop_ends_a_watch() {
     for web in [false, true] {
         let mut v = served(json!({}));
         let id = robot(&v);
-        let request = json!({"filters": [{"ref": {"id": id}}]}).to_string();
-        let mut body = vec![0];
-        body.extend((request.len() as u32).to_be_bytes());
-        body.extend(request.as_bytes());
-        let mut c = open(if web { &v.web } else { &v.main });
-        c.write_all(
-            head("POST", "/app.RobotService/Watch", Some("mine"), "application/connect+json", body.len()).as_bytes(),
-        )
-        .unwrap();
-        c.write_all(&body).unwrap();
-        // Until the row it began with has come.
-        let (mut seen, mut some) = (Vec::new(), [0; 1024]);
-        while !String::from_utf8_lossy(&seen).contains("scout") {
-            let n = c.read(&mut some).unwrap();
-            assert!(n > 0, "the watch never started: {}", String::from_utf8_lossy(&seen));
-            seen.extend(&some[..n]);
-        }
-        v.stop();
-        v.ended();
-        // The end of it, or the connection's.
-        while let Ok(n) = c.read(&mut some) {
-            if n == 0 {
-                break;
-            }
-        }
+        let at = if web { v.web.clone() } else { v.main.clone() };
+        stopped_while_watched(&mut v, &at, Some("mine"), "", &id);
     }
+}
+
+/// An app told of its callers by a page's sign-in and nothing else is served,
+/// and a Watch a session's cookie opened ends with the stop as any does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_a_watch_of_a_session() {
+    const SECRET: &str = "FLEET_PROCESS_SECRET";
+    let issuer = Issuer::start().await;
+    let holder = paydirt_test::id(2, 351);
+    let ann = json!({"tenant": TENANT, "actor": hex::encode(holder)});
+    let mut v = served_as(
+        json!({}),
+        |main| {
+            json!({
+                "authentication": {"sessions": true, "bindings": {"oidc:ann@sso": ann}},
+                "sign_in": {
+                    "issuer": issuer.url, "client_id": "fleet",
+                    "client_secret_env": SECRET, "origin": format!("http://{main}"),
+                },
+            })
+        },
+        |c| {
+            c.env(SECRET, "the app's secret");
+        },
+    );
+    // A session stands while its holder does.
+    let tenant = json!({"id": STANDARD.encode(paydirt::parse_id(TENANT).unwrap())});
+    let row = json!({"id": STANDARD.encode(holder), "alias": "ann", "tenant": tenant});
+    done(app(v.dir.path()).args(["app.Holder", "Add", &row.to_string()]).output().unwrap());
+    let url = format!("http://{}", v.main);
+    issuer.register(Client {
+        id: "fleet".into(),
+        secret: "the app's secret".into(),
+        redirect: format!("{url}/oidc/callback"),
+        post_logout: format!("{url}/"),
+    });
+    issuer.sign_in_as("ann@sso");
+    let mut b = Browser::default();
+    b.visit(&format!("{url}/oidc/login")).await;
+    assert!(!b.cookies.is_empty(), "nobody was signed in");
+    let json = [("content-type", "application/json")];
+    let add = json!({"tenant": tenant, "alias": "scout"});
+    let r = b.send("POST", &format!("{url}/app.RobotService/Add"), &json, &add.to_string()).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let row: Value = serde_json::from_str(&r.body).unwrap();
+
+    let cookies: Vec<_> = b.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let cookies = format!("cookie: {}\r\n", cookies.join("; "));
+    let at = v.main.clone();
+    tokio::task::block_in_place(|| stopped_while_watched(&mut v, &at, None, &cookies, &row["id"]));
 }

@@ -22,6 +22,7 @@ opentelemetry = {version="0.32",default-features=false,features=["trace"]}
 opentelemetry_sdk = {version="0.32",default-features=false,features=["trace"]}
 opentelemetry-otlp = {version="0.32",default-features=false,features=["http-proto","trace","reqwest-blocking-client","reqwest-rustls"]}
 jsonwebtoken={version="12",default-features=false,features=["aws_lc_rs"]}
+aws-lc-rs={version="1",default-features=false,features=["alloc","aws-lc-sys"]}
 reqwest={version="0.13",default-features=false,features=["rustls","json"]}
 chrono={version="0.4",features=["serde"]}
 serde_json="1"
@@ -40,3 +41,5 @@ connectrpc = {version="=0.8.2",default-features=false,features=["server","json",
 # The TLS test links flob's S3 store, which is rustls on ring, beside the
 # server's aws-lc-rs, as a generated app does.
 paydirt = {path="..",features=["watch-postgres","assets-s3"]}
+# The issuer the sign-in tests go to, and the browser that goes there.
+paydirt-test = {path="../pdtest"}

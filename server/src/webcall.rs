@@ -108,6 +108,7 @@ use crate::Serving;
 pub struct Door {
     service: axum::Router,
     limit: usize,
+    origins: Arc<[String]>,
 }
 
 /// A call the chain admitted and the RPC answered.
@@ -141,7 +142,15 @@ impl Door {
         Ok(Self {
             service: crate::connect_service(router, spec)?,
             limit: crate::message_bytes(spec),
+            origins: spec.web.iter().flat_map(|w| w.origins.clone()).collect(),
         })
+    }
+
+    /// The origins whose pages the deployment lets call this server with
+    /// credentials (`serving.web.origins`): the one list, for a route that
+    /// asks where a request came from.
+    pub fn origins(&self) -> &[String] {
+        &self.origins
     }
 
     /// Runs `message`, a request of the RPC `method` (`/app.HolderService/Get`)
