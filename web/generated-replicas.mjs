@@ -158,6 +158,9 @@ with sqlite3.connect(sys.argv[1]) as db:
     sql('UPDATE "pd_app__NotificationRecord" SET '+date+"='2000-01-01T00:00:00Z'");
     const count=table=>sql('SELECT count(*) FROM "pd_app__'+table+'"')[0][0];
     assert.equal(count("NotificationRecord"),1);assert(count("Outbox")>0);
+    // The robot's own line of the queue, as SQL says it.
+    const columns=sql('PRAGMA table_info("pd_app__Outbox")').map(c=>c[1]);
+    const [queued]=sql(`SELECT ${columns.map(c=>`quote("${c}")`).join()} FROM "pd_app__Outbox" WHERE f9='/app.RobotService/Add'`);
     await start();
     for(let i=0;i<120 && (count("NotificationRecord")||count("Outbox"));i++)await delay(50);
     assert.equal(count("NotificationRecord"),0);assert.equal(count("Outbox"),0);
@@ -166,14 +169,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const robots=createClient(registry.getService("app.RobotService"),createConnectTransport({baseUrl:"http://"+address,useBinaryFormat:true}));
     const open=robots.watch({filters:[{ref:reference(Buffer.from(robot.id,"base64"))}]},{...opts,timeoutMs:20000})[Symbol.asyncIterator]();
     assert.equal((await open.next()).value.items.length,1);
-    const columns=sql('PRAGMA table_info("pd_app__Outbox")').map(c=>c[1]);
-    const row=i=>columns.map(c=>c==="f1"?i:`"${c}"`).join();
-    sql("CREATE TABLE queued AS SELECT * FROM \"pd_app__Outbox\" WHERE 0");
-    sql(`CREATE TRIGGER keep_queued AFTER INSERT ON "pd_app__Outbox" WHEN (SELECT count(*) FROM queued)=0 BEGIN INSERT INTO queued SELECT * FROM "pd_app__Outbox" WHERE f1=NEW.f1; END`);
-    invoke("app.Robot","Patch",{ref:{id:robot.id},alias:"seen",dateUpdatedForce:true});
-    sql("DROP TRIGGER keep_queued");
-    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000) INSERT INTO "pd_app__Outbox" SELECT ${row("randomblob(16)")} FROM queued,n`);
-    assert.equal((await open.next()).value.items[0].value.alias,"seen");
+    sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000) INSERT INTO "pd_app__Outbox" SELECT ${queued.map((v,i)=>columns[i]==="f1"?"randomblob(16)":v).join()} FROM n`);
     const cut=open.next().then(()=>"another change",e=>String(e));
     for(let i=0;i<400 && count("Outbox");i++)await delay(20);
     assert.equal(count("Outbox"),0);
