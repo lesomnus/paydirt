@@ -778,3 +778,149 @@ fn notification_requests_are_answered_and_refused_as_paydays() {
         }
     });
 }
+
+/// What an app's policy answers next, and how often it was asked.
+#[derive(Clone, Default)]
+struct Told {
+    asked: Arc<Mutex<usize>>,
+    refuses: Arc<Mutex<Option<paydirt_store::Fault>>>,
+}
+impl paydirt_store::notify::Policy for Told {
+    fn resolve(
+        &self,
+        _: &mut paydirt_store::notify::Rows<'_, '_>,
+        caller: &Frame,
+        _: &[u8],
+        _: &str,
+        _: &Value,
+    ) -> paydirt_store::Result<(Vec<u8>, paydirt_store::TopicGrants)> {
+        *self.asked.lock().unwrap() += 1;
+        match self.refuses.lock().unwrap().clone() {
+            Some(e) => Err(e),
+            None => Ok((caller.actor.clone().unwrap(), caller.topics.clone())),
+        }
+    }
+}
+/// payday's TestAPayloadIsOneTheAppDeclares and
+/// TestAbsentAndEmptyPayloadAreDifferentPublications (`notify/notify_test.go`):
+/// a payload is a message the schema says a notification may carry, named with
+/// `type.googleapis.com/` before it or bare, and anything else is refused
+/// before the policy or the store is asked. One with nothing in it is not the
+/// publication that carries none.
+#[test]
+fn a_payload_is_one_the_app_declares() {
+    backends(|f, url, _| {
+        let mut policies = f.policies.clone();
+        for (_, p) in policies.as_object_mut().unwrap() {
+            if p["entity"]["own"] == "OWN_HOLDER" {
+                p["application"]["notificationPayloads"] = json!(["app.Done"]);
+            }
+        }
+        let told = Told::default();
+        let mut db = f
+            .open(url, &policies, false)
+            .with_notification_policy(told.clone());
+        let t = provision(&mut db);
+        let who = notice_frame(t, paydirt::mint(2));
+        let add = |db: &mut Store, key: &str, payload: Option<&str>| {
+            let mut q = json!({"tenantId":STANDARD.encode(t),"topic":{"name":"jobs"},"kind":"job.completed","idempotencyKey":key});
+            if let Some(url) = payload {
+                q["payload"] = json!({"@type":url,"value":""});
+            }
+            super::walls::invoke(db, &who, call("Notification", "Add", q))
+        };
+        for (i, name) in ["type.googleapis.com/app.Person", "app.Done/", "", "app.Don"]
+            .into_iter()
+            .enumerate()
+        {
+            let e = add(&mut db, &format!("refused-{i}"), Some(name)).unwrap_err();
+            assert_eq!(e.code, "invalid_argument", "{name:?}: {e:?}");
+        }
+        assert_eq!(*told.asked.lock().unwrap(), 0, "the policy was asked");
+        assert_eq!(stored_count(f, "NotificationRecord", url), 0);
+        for (i, name) in ["type.googleapis.com/app.Done", "app.Done"]
+            .into_iter()
+            .enumerate()
+        {
+            add(&mut db, &format!("taken-{i}"), Some(name))
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+
+        add(&mut db, "one", None).unwrap();
+        let e = add(&mut db, "one", Some("type.googleapis.com/app.Done")).unwrap_err();
+        assert_eq!(e.code, "already_exists", "{e:?}");
+
+        // An app that declares none takes none.
+        for (_, p) in policies.as_object_mut().unwrap() {
+            if let Some(a) = p["application"].as_object_mut() {
+                a.remove("notificationPayloads");
+            }
+        }
+        let mut db = f
+            .open(url, &policies, false)
+            .with_notification_policy(told.clone());
+        let e = add(&mut db, "none", Some("type.googleapis.com/app.Done")).unwrap_err();
+        assert_eq!(e.code, "invalid_argument", "{e:?}");
+    });
+}
+
+/// payday's `Service.get` (`notify/service.go`): a notification the policy
+/// refuses its caller is answered as one that is not there, in the same words,
+/// and what else the policy fails with is said as it is.
+#[test]
+fn a_notification_the_policy_refuses_is_one_that_is_not_there() {
+    use paydirt_store::Fault;
+    backends(|f, url, _| {
+        let told = Told::default();
+        let mut db = f
+            .open(url, &f.policies, false)
+            .with_notification_policy(told.clone());
+        let t = provision(&mut db);
+        let who = notice_frame(t, paydirt::mint(2));
+        let made = super::walls::invoke(
+            &mut db,
+            &who,
+            call(
+                "Notification",
+                "Add",
+                json!({"tenantId":STANDARD.encode(t),"topic":{"name":"jobs"},"kind":"job.completed","idempotencyKey":"one"}),
+            ),
+        )
+        .unwrap();
+        let get = |db: &mut Store, id: Value| {
+            super::walls::invoke(
+                db,
+                &who,
+                call("Notification", "Get", json!({"ref":{"id":id}})),
+            )
+        };
+        assert_eq!(get(&mut db, made["id"].clone()).unwrap(), made);
+        let mut absent = who.tenant.clone();
+        absent[9] = made["id"]
+            .as_str()
+            .map(|v| STANDARD.decode(v).unwrap()[9])
+            .unwrap();
+        let none = get(&mut db, json!(STANDARD.encode(&absent))).unwrap_err();
+        assert_eq!(none.code, "not_found");
+        for refusal in [Fault::denied("not yours"), Fault::missing()] {
+            *told.refuses.lock().unwrap() = Some(refusal);
+            let e = get(&mut db, made["id"].clone()).unwrap_err();
+            assert_eq!((&e.code, &e.message), (&none.code, &none.message));
+        }
+        *told.refuses.lock().unwrap() = None;
+        // Nor is one on a topic they may not read, nor another tenant's.
+        let mut elsewhere = who.clone();
+        elsewhere.topics.read = vec!["n:other".into()];
+        let stranger = notice_frame(paydirt::mint(1), paydirt::mint(2));
+        for who in [&elsewhere, &stranger] {
+            let q = json!({"ref":{"id":made["id"]}});
+            let e = super::walls::invoke(&mut db, who, call("Notification", "Get", q)).unwrap_err();
+            assert_eq!((&e.code, &e.message), (&none.code, &none.message));
+        }
+        for failure in [Fault::unavailable("away"), Fault::internal("broken")] {
+            *told.refuses.lock().unwrap() = Some(failure.clone());
+            let e = get(&mut db, made["id"].clone()).unwrap_err();
+            assert_eq!(e.code, failure.code);
+        }
+    });
+}
