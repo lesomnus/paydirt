@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use paydirt::watch::{BACKLOG, BEHIND, Broker, Change, Event, Interest, Memory};
+use paydirt::watch::{BACKLOG, BACKLOG_BYTES, BEHIND, Broker, Change, Event, Interest, Memory};
 use std::time::Duration;
 fn event(service: &str, key: &str) -> Event {
     let m = format!("/{service}/Patch");
@@ -38,39 +38,109 @@ async fn replicas(reader: &dyn Broker, writer: &dyn Broker) {
         .unwrap();
     assert_eq!(*received, wanted);
 }
+/// One call that wrote `rows` rows, whose `method` tells it from another.
+fn call(method: &str, rows: usize) -> Event {
+    Event {
+        method: method.into(),
+        changes: vec![event("app.RobotService", "").changes.remove(0); rows],
+        ..Default::default()
+    }
+}
+/// The changes of the next event, which is due.
+async fn take(sub: &mut paydirt::watch::Subscription) -> Result<usize, String> {
+    tokio::time::timeout(Duration::from_secs(10), sub.next())
+        .await
+        .expect("the next event")
+        .expect("the subscription goes on")
+        .map(|e| e.changes.len())
+}
+/// payday's `watch.Backlog`: a subscriber that has read nothing keeps BACKLOG
+/// changes and its stream, however many events the broker makes of them; at
+/// one more it is cut off, told in payday's words (`watch.ErrBehind`) to ask
+/// again; and the others go on.
+async fn only_the_slow_are_cut(reader: &dyn Broker, writer: &dyn Broker) {
+    let mut fast = reader.subscribe(Interest::default()).await.unwrap();
+    let mut slow = reader.subscribe(Interest::default()).await.unwrap();
+    writer.publish(call("whole", BACKLOG)).await.unwrap();
+    let mut taken = 0;
+    while taken < BACKLOG {
+        taken += take(&mut fast).await.unwrap();
+    }
+    assert_eq!(taken, BACKLOG);
+    writer.publish(call("more", 1)).await.unwrap();
+    assert_eq!(take(&mut fast).await, Ok(1));
+    // The other end of a network hears it when it does.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(take(&mut slow).await, Err(BEHIND.into()));
+    assert!(slow.next().await.is_none());
+    writer.publish(call("after", 1)).await.unwrap();
+    assert_eq!(take(&mut fast).await, Ok(1));
+}
 #[tokio::test]
 async fn memory_drops_slow_subscribers_only() {
     let b = Memory::default();
     replicas(&b, &b).await;
-    // payday's watch.Backlog: a subscriber that has read nothing keeps BACKLOG
-    // events and its stream; one more and it is cut off, told in payday's
-    // words (`watch.ErrBehind`) to ask again.
+    only_the_slow_are_cut(&b, &b).await;
+}
+#[tokio::test]
+async fn a_backlog_is_counted_in_changes_and_bounded_in_bytes() {
+    // The events a call is published as are the broker's to decide.
+    for rows in [1, 64, 1024] {
+        let b = Memory::default();
+        let mut kept = b.subscribe(Interest::default()).await.unwrap();
+        let mut cut = b.subscribe(Interest::default()).await.unwrap();
+        for _ in 0..BACKLOG / rows {
+            b.publish(call("full", rows)).await.unwrap();
+        }
+        // What was taken makes room at once.
+        assert_eq!(take(&mut kept).await, Ok(rows));
+        b.publish(call("more", 1)).await.unwrap();
+        assert_eq!(take(&mut cut).await, Err(BEHIND.into()));
+        assert_eq!(take(&mut kept).await, Ok(rows));
+    }
+    // A few changes can hold as much as many. An envelope is base64.
+    let b = Memory::default();
+    let mut large = call("large", 1);
+    large.changes[0].resource = "A".repeat(BACKLOG_BYTES / 8 / 3 * 4);
     let mut kept = b.subscribe(Interest::default()).await.unwrap();
-    let mut slow = b.subscribe(Interest::default()).await.unwrap();
-    let mut fast = b.subscribe(Interest::default()).await.unwrap();
-    let event = event("app.RobotService", &uuid::Uuid::now_v7().to_string());
-    for _ in 0..BACKLOG {
-        b.publish(event.clone()).await.unwrap();
-        assert!(fast.next().await.unwrap().is_ok())
+    for _ in 0..8 {
+        b.publish(large.clone()).await.unwrap();
     }
-    for _ in 0..BACKLOG {
-        assert!(kept.next().await.unwrap().is_ok());
+    assert_eq!(take(&mut kept).await, Ok(1));
+    let mut cut = b.subscribe(Interest::default()).await.unwrap();
+    for _ in 0..9 {
+        b.publish(large.clone()).await.unwrap();
     }
-    // `kept` has caught up and is still subscribed: it is given the next one.
-    b.publish(event.clone()).await.unwrap();
-    assert!(fast.next().await.unwrap().is_ok());
-    assert!(kept.next().await.unwrap().is_ok());
-    // `slow` read nothing: BACKLOG + 1 behind, so cut off after what it kept.
-    for _ in 0..BACKLOG {
-        assert!(slow.next().await.unwrap().is_ok());
+    assert_eq!(take(&mut cut).await, Err(BEHIND.into()));
+}
+#[tokio::test]
+async fn what_waits_is_taken_in_order_and_one_who_kept_up_takes_a_call_of_any_size() {
+    let b = Memory::default();
+    let mut sub = b.subscribe(Interest::default()).await.unwrap();
+    for i in 0..BACKLOG {
+        b.publish(call(&i.to_string(), 1)).await.unwrap();
     }
-    let cut = slow.next().await.unwrap().unwrap_err();
-    assert_eq!(cut, BEHIND);
-    assert!(slow.next().await.is_none());
-    // The others go on.
-    b.publish(event.clone()).await.unwrap();
-    assert!(fast.next().await.unwrap().is_ok());
-    assert!(kept.next().await.unwrap().is_ok());
+    for i in 0..2 * BACKLOG {
+        let e = sub.next().await.unwrap().unwrap();
+        assert_eq!(e.method, i.to_string());
+        // One in, for one out: nobody is cut for an event it just took.
+        if i < BACKLOG {
+            b.publish(call(&(BACKLOG + i).to_string(), 1))
+                .await
+                .unwrap();
+        }
+    }
+    for _ in 0..3 {
+        b.publish(call("huge", 3 * BACKLOG)).await.unwrap();
+        assert_eq!(take(&mut sub).await, Ok(3 * BACKLOG));
+    }
+    // One that waits is woken, by an event and by the end of its broker.
+    let waiting = tokio::spawn(async move { (take(&mut sub).await, take(&mut sub).await) });
+    tokio::task::yield_now().await;
+    b.publish(call("woken", 1)).await.unwrap();
+    tokio::task::yield_now().await;
+    drop(b);
+    assert_eq!(waiting.await.unwrap(), (Ok(1), Err(BEHIND.into())));
 }
 #[cfg(feature = "watch-postgres")]
 #[tokio::test]
@@ -93,28 +163,8 @@ async fn pg_uses_independent_connections() {
             .unwrap(),
         big
     );
-    // A subscriber that read nothing while more than BACKLOG notifications
-    // came is cut off for falling behind, in payday's words, and not as a
-    // connection that was lost.
-    let mut slow = reader.subscribe(Interest::default()).await.unwrap();
-    let small = event("app.RobotService", &uuid::Uuid::now_v7().to_string());
-    for _ in 0..BACKLOG + 8 {
-        writer.publish(small.clone()).await.unwrap();
-    }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let mut kept = 0;
-    let cut = loop {
-        match tokio::time::timeout(Duration::from_secs(5), slow.next())
-            .await
-            .unwrap()
-            .unwrap()
-        {
-            Ok(_) => kept += 1,
-            Err(e) => break e,
-        }
-    };
-    assert_eq!(cut, BEHIND);
-    assert!(kept <= BACKLOG, "{kept}");
+    drop(sub);
+    only_the_slow_are_cut(&reader, &writer).await;
 }
 #[cfg(feature = "watch-nats")]
 #[tokio::test]
@@ -129,6 +179,7 @@ async fn nats_filters_at_the_server_and_isolates_namespaces() {
     let other = Nats::connect(&url, &format!("{ns}-other")).await.unwrap();
     let mut isolated = other.subscribe(Interest::default()).await.unwrap();
     replicas(&reader, &writer).await;
+    only_the_slow_are_cut(&reader, &writer).await;
     let mut sub = reader
         .subscribe(Interest {
             routes: vec!["public".into(), "shared".into()],
@@ -196,7 +247,8 @@ async fn nats_disconnect_ends_existing_stream_and_reconnects() {
         .await
         .unwrap()
         .unwrap();
-    assert!(last.is_err());
+    // The broker lost its place, which a subscriber is told as falling behind.
+    assert_eq!(last.unwrap_err(), BEHIND);
     tokio::time::timeout(Duration::from_secs(8), replicas(&reader, &writer))
         .await
         .unwrap();

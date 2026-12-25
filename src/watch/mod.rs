@@ -1,7 +1,6 @@
 //! A committed mutation names the resource to re-read. Consumers apply their
 //! own current access policy before sending anything to a client.
-use futures_channel::mpsc;
-use futures_util::{StreamExt, future::BoxFuture, stream::BoxStream};
+use futures_util::{future::BoxFuture, stream::BoxStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,7 +8,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+mod backlog;
 mod registry;
+pub use backlog::{BACKLOG, BACKLOG_BYTES, BEHIND, Feed, Waiting, Weight, backlog};
 pub use registry::{BrokerSettings, broker_names, register_broker, registered_broker};
 
 #[cfg(feature = "watch-nats")]
@@ -82,27 +83,20 @@ impl Interest {
     }
 }
 pub type Result<T> = std::result::Result<T, String>;
-/// What a subscription a broker cut off for falling behind ends with, in
-/// payday's words (`watch.ErrBehind`). A stream answers it ResourceExhausted:
-/// a client asks again and is given what matches now.
-pub const BEHIND: &str =
-    "this stream fell behind and was cut off; ask again and you will be given what is there now";
-/// How many events a subscriber may fall behind by before the memory broker
-/// cuts it off, as payday's `watch.Backlog`: its stream then ends with
-/// [`BEHIND`], and a client that asks again starts from what matches now.
-/// Generous, because falling behind costs a client its stream; bounded,
-/// because the one who pays for a slow subscriber is not the write path.
-pub const BACKLOG: usize = 64;
+/// Events, and one error as the last item of a subscription the broker ended,
+/// which is [`BEHIND`].
 pub type Subscription = BoxStream<'static, Result<Arc<Event>>>;
 pub trait Broker: Send + Sync {
     /// Successful return means the interest is installed, even before next() is called.
+    /// [`backlog`] is how a broker counts what waits for the subscriber as every
+    /// other one does.
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>>;
     fn publish(&self, event: Event) -> BoxFuture<'_, Result<()>>;
 }
 
 struct Reader {
     interest: Interest,
-    queue: mpsc::Sender<Arc<Event>>,
+    feed: Feed,
 }
 #[derive(Default)]
 struct Readers {
@@ -125,36 +119,23 @@ impl Drop for Registration {
 impl Broker for Memory {
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>> {
         Box::pin(async move {
-            // futures' channel holds its buffer and one more for each sender, and
-            // this one has one: BACKLOG in all.
-            let (tx, mut rx) = mpsc::channel(BACKLOG - 1);
+            let (feed, waiting) = backlog();
             let mut readers = self.0.lock().unwrap();
             let id = readers.next;
             readers.next += 1;
-            readers.entries.insert(
-                id,
-                Reader {
-                    interest,
-                    queue: tx,
-                },
-            );
-            let registration = Registration {
+            readers.entries.insert(id, Reader { interest, feed });
+            Ok(waiting.holding(Registration {
                 readers: Arc::downgrade(&self.0),
                 id,
-            };
-            Ok(async_stream::try_stream! {
-                let _registration=registration;
-                while let Some(event)=rx.next().await {yield event}
-                Err(BEHIND.to_string())?;
-            }
-            .boxed())
+            }))
         })
     }
     fn publish(&self, event: Event) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
             let event = Arc::new(event);
+            let weight = Weight::of(&event);
             self.0.lock().unwrap().entries.retain(|_, r| {
-                !r.interest.accepts(&event) || r.queue.try_send(event.clone()).is_ok()
+                !r.interest.accepts(&event) || r.feed.put_weighed(event.clone(), weight)
             });
             Ok(())
         })

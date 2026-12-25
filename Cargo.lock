@@ -2270,7 +2270,6 @@ dependencies = [
  "bytes",
  "connectrpc",
  "flob",
- "futures-channel",
  "futures-util",
  "hex",
  "http",

@@ -81,7 +81,7 @@ audit_filter_test.go	218	TestTheTrailListedByWhatALineSaysIsStillWalled	tracked	
 audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	tracked			199	
 audit_range_test.go	29	TestTheTrailIsListedByPeriod	tracked			199	
 audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	tracked			199	
-broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L169	-	
+broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L259	-	
 broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	tracked	connect/sqlite	web/generated-replicas.mjs#L132	209	the code or the reason moved at b5302d0; the fixture holds the one before
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L72	-	
 closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	tracked			202	
@@ -270,9 +270,9 @@ opensearch_test.go	403	TestOpenSearchAnswersNoRowItsReadWouldNot	verified	connec
 opensearch_test.go	462	TestOpenSearchLiteralModesAreTheSearchWithNoEngine	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L690	-	
 opensearch_test.go	512	TestOpenSearchPutsOffARowItCannotHold	verified	connect/sqlite+opensearch	tests/fleet/opensearch.rs#L739	-	
 outbox_test.go	76	TestABrokerIsNamedAndNotDefaulted	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	
-outbox_test.go	103	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqlite	runtime/tests/outbox.rs#L96	-	
-outbox_test.go	127	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L118	-	
-outbox_test.go	169	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L123	-	
+outbox_test.go	103	TestAnEventIsWrittenWithTheWriteItIsAbout	verified	store/sqlite	runtime/tests/outbox.rs#L106	-	
+outbox_test.go	127	TestAQueuedEventIsPublishedAfterwards	verified	store/sqlite	runtime/tests/outbox.rs#L126	-	
+outbox_test.go	169	TestPublishingComesBeforeDeleting	verified	store/sqlite	runtime/tests/outbox.rs#L131	-	
 outbox_test.go	193	TestTheQueueIsDrainedOldestFirst	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L68	-	
 outbox_test.go	225	TestNoOutboxMeansNoRows	verified	store/sqlite+postgres	runtime/tests/reference_cases/events.rs#L533	-	the Spin list pins Go wiring
 outbox_test.go	254	TestTheLoopIsFoundAndNotDeclared	verified	connect/sqlite	web/generated-replicas.mjs#L132	-	the Spinner list pins Go wiring; the drain loop running undeclared is held
@@ -676,11 +676,11 @@ via_test.go	42	TestARowThatNamesNoNextHopCanStillBeWritten	verified	store/sqlite
 via_test.go	74	TestTheWallStillHoldsForARowWithNoNextHop	verified	store/sqlite+postgres	runtime/tests/reference_cases/walls.rs#L56	-	
 wall_taken_test.go	31	TestAKeyTakenBehindTheWallIsToldTaken	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
 wall_taken_test.go	81	TestANameIsToldTakenInsideItsTenant	verified	store/sqlite+postgres	runtime/tests/reference_cases/named.rs#L586	-	
-watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	tracked			205	
-watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	tracked			205	
-watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	tracked			205	
-watch_backlog_test.go	222	TestTheDrainPublishesAtARate	tracked			205	
-watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	tracked			205	
+watch_backlog_test.go	103	TestAResourceStreamHearsWholeCatchUp	verified	connect/sqlite	tests/fleet/streams.rs#L159	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	126	TestAResourceStreamHearsAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L175	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does
+watch_backlog_test.go	152	TestAnEntityWatchSurvivesCatchUpAndAWholeCall	verified	connect/sqlite	tests/fleet/streams.rs#L195	-	the rows are in SQLite; the broker is memory, and NATS and PostgreSQL where the run has them, as the cli workflow does; 250 changes, the middle one of payday's three sizes
+watch_backlog_test.go	222	TestTheDrainPublishesAtARate	verified	store/sqlite	runtime/tests/outbox.rs#L172	-	
+watch_backlog_test.go	237	TestAQueueNoProcessDrainsIsSaidInTheLog	verified	store/sqlite	runtime/tests/outbox.rs#L219	-	the wait is a parameter and short here, where payday's test moves the clock; the generated server gives it outbox::LATE
 watch_ref_test.go	27	TestAWatchTakesARefAndNothingBeside	tracked			199	
 watch_ref_test.go	72	TestAWatchOfARefAloneWatches	tracked			199	
 watch_ref_test.go	94	TestAListTakesWhatAWatchRefuses	tracked			199	

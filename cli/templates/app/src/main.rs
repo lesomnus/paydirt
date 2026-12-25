@@ -9,6 +9,7 @@ use __APP_CRATE__::{
 };
 
 use paydirt::watch::{Broker, Memory, nats::Nats, postgres::Postgres};
+use paydirt_store::outbox;
 use serde::Deserialize;
 use std::{error::Error, fs, sync::Arc, time::Duration};
 
@@ -30,6 +31,9 @@ impl Watch {
             && (!self.outbox || self.drain_every_ms == Some(0) || self.broker == "none")
         {
             return Err("draining requires outbox, a broker and a positive interval".into());
+        }
+        if self.outbox && self.broker == "none" {
+            return Err("watch.outbox: true with watch.broker: none queues every change for a broker there is not. Name a broker, or take outbox out".into());
         }
         Ok(match self.broker.as_str() {
             "memory" => Some(Arc::new(Memory::default())),
@@ -406,6 +410,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })?;
     }
     if let (Some(ms), Some(broker)) = (config.watch.drain_every_ms.or(config.watch.outbox.then_some(1_000)), broker) {
+        let every = Duration::from_millis(ms);
+        // Every process looks at the queue, whichever drains it: that none
+        // does is seen nowhere else.
+        let queue = url.clone();
+        workers.add("paydirt.outbox.late", Placement::Everywhere, move |stop| {
+            let url = queue.clone();
+            async move {
+                let mut store =
+                    paydirt_store::Store::open(&url, MODEL, POLICIES).map_err(|e| e.to_string())?;
+                outbox::warn_late(&mut store, every, outbox::LATE, stop.cancelled()).await;
+                Ok(())
+            }
+        })?;
         let url = url.clone();
         workers.add("paydirt.outbox", Placement::Singleton, move |stop| {
             let url = url.clone();
@@ -413,14 +430,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             async move {
                 let mut store =
                     paydirt_store::Store::open(&url, MODEL, POLICIES).map_err(|e| e.to_string())?;
-                let mut tick = tokio::time::interval(Duration::from_millis(ms));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tokio::select! {_=stop.cancelled()=>return Ok(()),_=tick.tick()=>{}}
-                    if let Err(err) = store.drain(&*broker, paydirt_store::outbox::DRAIN_SIZE).await {
-                        eprintln!("outbox drain failed: {err}");
-                    }
-                }
+                outbox::spin(&mut store, &*broker, every, stop.cancelled()).await;
+                Ok(())
             }
         })?;
     }
