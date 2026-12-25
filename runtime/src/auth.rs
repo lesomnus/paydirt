@@ -8,10 +8,32 @@ use std::{
 };
 #[derive(Clone)]
 pub struct Sessions(Arc<Mutex<HashMap<String, Session>>>);
+/// Whom a sign-in found, as [Sessions::begin] keeps it.
+#[derive(Clone, Default)]
+pub struct Who {
+    /// What the app reads the caller of a call from: its own text, and never
+    /// told to the browser.
+    pub principal: String,
+    /// The name of the store a page keeps for this session, which its calls
+    /// say in `payday-identity`.
+    pub identity: String,
+    /// The actor and the tenant, as `GET /session` tells a page. Empty for a
+    /// session that names none.
+    pub id: String,
+    pub tenant: String,
+    /// Kept for the sign-out and for nothing else: an issuer's ID token.
+    pub held: String,
+    /// When what it was signed in with runs out, which ends the session where
+    /// that is before its lifetime does.
+    pub until: Option<DateTime<Utc>>,
+}
 #[derive(Clone)]
 pub struct Session {
     pub principal: String,
     pub identity: String,
+    pub id: String,
+    pub tenant: String,
+    pub held: String,
     expires: DateTime<Utc>,
 }
 impl Default for Sessions {
@@ -21,7 +43,16 @@ impl Default for Sessions {
 }
 impl Sessions {
     pub fn issue(&self, principal: String, identity: String, ttl: Duration) -> Result<String> {
-        if identity.is_empty() || principal.is_empty() || ttl.is_zero() {
+        let who = Who {
+            principal,
+            identity,
+            ..Default::default()
+        };
+        self.begin(who, ttl).map(|(key, _)| key)
+    }
+    /// A session for `who`: its key, and when it ends.
+    pub fn begin(&self, who: Who, ttl: Duration) -> Result<(String, DateTime<Utc>)> {
+        if who.identity.is_empty() || who.principal.is_empty() || ttl.is_zero() {
             return Err(Fault::invalid(
                 "principal, identity and session lifetime required",
             ));
@@ -33,6 +64,7 @@ impl Sessions {
                     .map_err(|_| Fault::invalid("invalid session lifetime"))?,
             )
             .ok_or_else(|| Fault::invalid("invalid session lifetime"))?;
+        let expires = who.until.map_or(expires, |t| t.min(expires));
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(|e| Fault::internal(e.to_string()))?;
         let key = hex::encode(secret);
@@ -41,15 +73,24 @@ impl Sessions {
         sessions.insert(
             key.clone(),
             Session {
-                principal,
-                identity,
+                principal: who.principal,
+                identity: who.identity,
+                id: who.id,
+                tenant: who.tenant,
+                held: who.held,
                 expires,
             },
         );
-        Ok(key)
+        Ok((key, expires))
     }
     pub fn revoke(&self, key: &str) {
-        self.0.lock().unwrap().remove(key);
+        self.take(key);
+    }
+    /// The session `key` names, ended: what a sign-out reads before it ends
+    /// what the session held. One that expired and is still kept is answered
+    /// too, since its sign-in at an issuer may outlive it.
+    pub fn take(&self, key: &str) -> Option<Session> {
+        self.0.lock().unwrap().remove(key)
     }
     /// [Sessions::open], refused as a [Fault].
     pub fn read<'a>(

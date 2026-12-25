@@ -517,4 +517,5 @@ impl Limiter {
 
 pub mod assets;
 pub mod authentication;
+pub mod sign_in;
 pub mod webcall;
