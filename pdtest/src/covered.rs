@@ -25,6 +25,12 @@
 //!   key, which asks it by the List as such a List does;
 //! - nothing written by a call refused, by the row counts ([Served::rows]).
 //!
+//! A write the schema refuses to every caller -- a verb `closed` names, and
+//! every write of a `global` entity that does not say `writes` -- asks nothing,
+//! so no walk makes it and no exception has to name it. The first walk calls
+//! each once and holds it to that: Unimplemented or PermissionDenied, with
+//! nothing asked of the engine and nothing written; and names them.
+//!
 //! The walks:
 //!
 //! - **refusing**, through [Coverage::engine]: the by-key calls and a Watch
@@ -52,7 +58,7 @@
 //! an open Watch's read-back of a row refused after it opened.
 use crate::relation::Engine;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use buffa_reflect::{DescriptorPool, Kind, MethodDescriptor};
+use buffa_reflect::{DescriptorPool, DynamicMessage, Kind, MethodDescriptor};
 use connectrpc::ConnectRpcService;
 use futures_util::future::BoxFuture;
 use paydirt_store::relation::{
@@ -235,6 +241,9 @@ struct Walker<'a> {
     rec: Arc<Recorded>,
     e: Option<Engine>,
     ops: Vec<Operation>,
+    /// The writes the schema refuses to every caller, each with the code it
+    /// is refused with.
+    shut: Vec<(Operation, &'static str)>,
     pool: &'a DescriptorPool,
     tenant_entity: Option<String>,
     errors: &'a Mutex<Vec<String>>,
@@ -282,12 +291,16 @@ pub async fn covered(c: Coverage<'_>) {
             rec,
             e,
             ops: vec![],
+            shut: vec![],
             pool: &pool,
             tenant_entity,
             errors: &errors,
             name,
         };
         w.classify(i == 0);
+        if i == 0 {
+            w.refused_to_all().await;
+        }
         match name {
             "refusing" => w.refusing(true).await,
             "refusing, with no Lister" => w.refusing(false).await,
@@ -339,6 +352,12 @@ impl Walker<'_> {
                     if decided {
                         unproven.push(format!("{full}: {}", except[full.as_str()]));
                     }
+                } else if let Some(code) = op
+                    .as_ref()
+                    .filter(|_| decided || !whole)
+                    .and_then(|op| shut(self.pool, op))
+                {
+                    self.shut.push((op.unwrap(), code));
                 } else if decided {
                     self.ops.push(op.unwrap());
                 } else if op.is_some() && whole {
@@ -374,6 +393,33 @@ impl Walker<'_> {
         }
         if self.ops.is_empty() {
             self.fail("no operation of an entity the relations decide is served, so the walk proved nothing".into());
+        }
+    }
+
+    /// Holds each write the schema closes to being refused, and before
+    /// anything is asked or written.
+    async fn refused_to_all(&self) {
+        for (op, code) in &self.shut {
+            let req = self.request(op, &[fresh(0), fresh(0)], None);
+            let before = (self.s.rows)();
+            self.reset();
+            let res = self.call(op, &req).await;
+            if res.code() != *code {
+                self.fail(format!(
+                    "{}: the schema closes it to callers, and it is answered {res:?}, and not {code}",
+                    op.full
+                ));
+            }
+            if !self.asked().is_empty() || before != (self.s.rows)() {
+                self.fail(format!(
+                    "{}: the schema closes it to callers, and the call asked or wrote something",
+                    op.full
+                ));
+            }
+        }
+        if !self.shut.is_empty() {
+            let names: Vec<_> = self.shut.iter().map(|(op, _)| op.full.as_str()).collect();
+            eprintln!("not walked -- refused to every caller by the schema: {names:?}");
         }
     }
 
@@ -906,6 +952,52 @@ fn generated(svc: &str, entity: &str, m: &MethodDescriptor) -> Option<Operation>
         entity: entity.to_owned(),
         verb: (*verb).to_owned(),
     })
+}
+
+/// The code `op` is refused with to every caller, when the schema says it is:
+/// `closed` names its verb, or it writes an entity that is `global` and does
+/// not say `writes`.
+fn shut(pool: &DescriptorPool, op: &Operation) -> Option<&'static str> {
+    let verb = match op.verb.as_str() {
+        "Add" | "AddMany" => "add",
+        "Patch" => "patch",
+        "Apply" => "apply",
+        "Erase" => "erase",
+        _ => return None,
+    };
+    let entity = declared(pool, &op.entity)?;
+    let sub = |m: &DynamicMessage, field: &str| {
+        m.has_field_by_name(field)
+            .then(|| m.get_field_by_name(field)?.as_message().cloned())?
+    };
+    if sub(&entity, "closed").is_some_and(|c| c.has_field_by_name(verb)) {
+        return Some("unimplemented");
+    }
+    sub(&entity, "global")
+        .is_some_and(|g| !g.has_field_by_name("writes"))
+        .then_some("permission_denied")
+}
+
+/// What `(payday.entity)` says of `entity`. The pool resolves no extension, so
+/// the option is read out of the fields its message's options do not know.
+fn declared(pool: &DescriptorPool, entity: &str) -> Option<DynamicMessage> {
+    use bytes::Buf;
+    /// `extend google.protobuf.MessageOptions { Entity entity = 46001; }`
+    const ENTITY: u32 = 46001;
+    let message = pool.get_message_by_name(entity)?;
+    let mut options =
+        DynamicMessage::new(pool.get_message_by_name("google.protobuf.MessageOptions")?);
+    options
+        .transcode_from(&*message.descriptor_proto().options)
+        .ok()?;
+    let mut wire = bytes::BytesMut::new();
+    let (_, set) = options.unknown_fields().find(|(n, _)| *n == ENTITY)?;
+    set.encode(ENTITY, &mut wire);
+    // Its tag, then its length: the message is what is left.
+    for _ in 0..2 {
+        while wire.get_u8() & 0x80 != 0 {}
+    }
+    DynamicMessage::decode(pool.get_message_by_name("payday.Entity")?, wire).ok()
 }
 
 /// Whether a reference of the entity `ops` are of can name a row by anything

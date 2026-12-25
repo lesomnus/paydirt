@@ -16,6 +16,7 @@ definition tenant {
 	permission add_cell = admin
 	permission add_robot = admin
 	permission add_holder = admin
+	permission add_stint = admin
 }
 
 definition cell {
@@ -80,4 +81,20 @@ definition setting {
 	permission read = keeper
 	permission patch = keeper
 	permission erase = keeper
+}
+
+definition fleet {
+	relation keeper: holder
+
+	permission read = keeper
+	permission patch = keeper
+	permission erase = keeper
+}
+
+definition stint {
+	relation tenant: tenant
+
+	permission read = tenant->read
+	permission patch = tenant->admin
+	permission erase = tenant->admin
 }

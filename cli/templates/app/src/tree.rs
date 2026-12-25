@@ -100,7 +100,7 @@ impl Tree {
                 qualified.clone()
             };
             for (rpc, m) in &p.methods {
-                if m["client_stream"] == true {
+                if m["client_stream"] == true || m.get("closed").is_some() {
                     continue;
                 }
                 let route = format!("{path}/{}", rpc.to_lowercase());

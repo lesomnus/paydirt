@@ -64,9 +64,12 @@ const TEMPLATE: &[(&str, &str)] = &[
         "src/access.rs",
         include_str!("../templates/app/src/access.rs"),
     ),
-    ("trail.json", "{}\n"),
+    ("trail.json", "{\"access\":true,\"reads\":true}\n"),
     ("src/past.rs", include_str!("../templates/app/src/past.rs")),
-    ("resources.json", "{\"entities\":[],\"previous\":false}\n"),
+    (
+        "resources.json",
+        "{\"entities\":[\"app.Holder\",\"app.Tenant\"],\"previous\":false}\n",
+    ),
     (
         "src/providers.rs",
         include_str!("../templates/app/src/providers.rs"),
