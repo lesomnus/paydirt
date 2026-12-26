@@ -2419,3 +2419,72 @@ async fn the_answer_is_the_same(opts: fn(&mut Config)) {
         "what was compared was mostly answers, not nothing against nothing"
     );
 }
+
+/// What the first contact is made again for: nothing said by any node. An
+/// account refused and a certificate nobody vouches for are answers.
+#[tokio::test]
+async fn an_answer_is_told_from_nothing_there() {
+    use crate::refusing::{Address, Does::*};
+    const NO: &str = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 12\r\n\r\nUnauthorized";
+    for (what, scheme, does, nothing) in [
+        ("refused", "http", vec![None], true),
+        ("reset", "http", vec![Some(Reset)], true),
+        ("closed", "http", vec![Some(HangUp)], true),
+        ("hung", "http", vec![Some(Hang)], true),
+        ("refused twice", "http", vec![None, None], true),
+        ("who", "http", vec![Some(Says("", NO))], false),
+        (
+            "refused, and who",
+            "http",
+            vec![None, Some(Says("", NO))],
+            false,
+        ),
+        ("no TLS", "https", vec![Some(Says("", NO))], false),
+        (
+            "no TLS, and refused",
+            "https",
+            vec![Some(Says("", NO)), None],
+            false,
+        ),
+    ] {
+        let nodes: Vec<_> = does
+            .into_iter()
+            .map(|v| v.map_or_else(Address::refusing, Address::that))
+            .collect();
+        let c = Config {
+            addrs: nodes
+                .iter()
+                .map(|v| format!("{scheme}://127.0.0.1:{}", v.port))
+                .collect(),
+            index: "app".into(),
+            timeout: Duration::from_secs(1),
+            ..Config::default()
+        };
+        let failed = OpenSearch::new(c).unwrap().contact().await.unwrap_err();
+        println!("{what}: {}", failed.said);
+        assert_eq!(failed.unreached, nothing, "{what}: {}", failed.said);
+    }
+}
+
+/// A cluster that comes up as the first refusal is said is opened.
+#[tokio::test]
+async fn a_cluster_that_comes_up_late_is_opened() {
+    use crate::refusing::{Address, Does, logged, when};
+    const NONE: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+    let at = Arc::new(Address::refusing());
+    let c = Config {
+        addrs: vec![format!("http://127.0.0.1:{}", at.port)],
+        index: "app".into(),
+        ..Config::default()
+    };
+    let port = format!("127.0.0.1:{} did not answer", at.port);
+    let up = at.clone();
+    when(&port, move || up.open(Does::Says("", NONE)));
+    OpenSearch::open(c).await.unwrap();
+    let said = logged(&port);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("level=WARN msg=\"search.engine: opensearch: cannot be reached; trying again\" attempt=1 wait=200ms err="),
+        "{said:?}"
+    );
+}

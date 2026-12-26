@@ -2,6 +2,8 @@
 use super::{
     Broker, Change, Event, Interest, Result, Subscription, backlog, route_key, service_of, wire,
 };
+use crate::reach::{Failed, reach, unreached};
+use async_nats::ConnectErrorKind;
 use futures_util::{StreamExt, future::BoxFuture, stream::SelectAll};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -24,10 +26,28 @@ fn tokens(values: &[String]) -> Vec<String> {
     result
 }
 impl Nats {
+    /// Connects as the server starts, and while nothing answers tries again for
+    /// a moment ([`crate::reach`]).
     pub async fn connect(url: &str, namespace: &str) -> Result<Self> {
+        const WHAT: &str = "watch.broker: nats";
         if namespace.is_empty() || url.is_empty() {
             return Err("NATS needs a URL and deployment namespace".into());
         }
+        let (client, generation) = reach(WHAT, || Self::dial(url))
+            .await
+            .map_err(|e| format!("{WHAT}: {}", e.said))?;
+        if client.server_info().max_payload < 1048 {
+            return Err("NATS max_payload below 1048 bytes".into());
+        }
+        Ok(Self {
+            client,
+            prefix: format!("payday.w1.{}", token(namespace)),
+            generation,
+        })
+    }
+    async fn dial(
+        url: &str,
+    ) -> std::result::Result<(async_nats::Client, tokio::sync::watch::Receiver<u64>), Failed> {
         let (changed, generation) = tokio::sync::watch::channel(0u64);
         let client = async_nats::ConnectOptions::new()
             .event_callback(move |event| {
@@ -41,17 +61,20 @@ impl Nats {
                     }
                 }
             })
-            .connect(url)
+            .connect(url);
+        // The client bounds the connection it makes, and not its wait for what
+        // the server says first.
+        let client = tokio::time::timeout(std::time::Duration::from_secs(5), client)
             .await
-            .map_err(|e| e.to_string())?;
-        if client.server_info().max_payload < 1048 {
-            return Err("NATS max_payload below 1048 bytes".into());
-        }
-        Ok(Self {
-            client,
-            prefix: format!("payday.w1.{}", token(namespace)),
-            generation,
-        })
+            .map_err(|_| Failed {
+                said: "the server said nothing for 5s".into(),
+                unreached: true,
+            })?
+            .map_err(|e| Failed {
+                said: e.to_string(),
+                unreached: silent(&e),
+            })?;
+        Ok((client, generation))
     }
     // async-nats flush completes when bytes reach the socket. A Watch has to
     // wait until the server actually installs its SUBs, including after a reconnect.
@@ -116,6 +139,16 @@ impl Nats {
             .map(|r| format!("{}.{service}.{key}.{r}", self.prefix))
             .collect()
     }
+}
+/// Whether nothing answered an attempt to connect. The client says a server
+/// that closed the connection without a word in words alone.
+fn silent(err: &async_nats::ConnectError) -> bool {
+    let closed = |e: &(dyn std::error::Error + 'static)| {
+        ["expected INFO, got nothing", "broken pipe"].contains(&e.to_string().as_str())
+    };
+    err.kind() == ConnectErrorKind::TimedOut
+        || unreached(err)
+        || std::error::Error::source(err).is_some_and(closed)
 }
 /// The event a message completes, if it does.
 fn read(parts: &mut wire::Receiver, data: &[u8]) -> Result<Option<Event>> {
@@ -220,5 +253,39 @@ impl Broker for Nats {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::refusing::{Address, Does::*};
+
+    #[tokio::test]
+    async fn an_answer_is_told_from_nothing_there() {
+        const INFO: &str = "INFO {\"server_id\":\"test\",\"max_payload\":1048576}\r\n";
+        for (what, scheme, does, nothing) in [
+            ("refused", "nats", None, true),
+            ("closed", "nats", Some(Close), true),
+            ("hung", "nats", Some(Hang), true),
+            ("closed after its INFO", "nats", Some(Says(INFO, "")), true),
+            (
+                "who",
+                "nats",
+                Some(Says(INFO, "-ERR 'Authorization Violation'\r\n")),
+                false,
+            ),
+            ("no NATS", "nats", Some(Says("HTTP/1.1 400\r\n", "")), false),
+            ("no TLS", "tls", Some(Says(INFO, "this is not TLS")), false),
+        ] {
+            let at = does.map_or_else(Address::refusing, Address::that);
+            let url = format!("{scheme}://127.0.0.1:{}", at.port);
+            let failed = match Nats::dial(&url).await {
+                Ok(_) => panic!("{what}: connected"),
+                Err(e) => e,
+            };
+            println!("{what}: {}", failed.said);
+            assert_eq!(failed.unreached, nothing, "{what}: {}", failed.said);
+        }
     }
 }

@@ -7,6 +7,8 @@ pub mod page;
 #[cfg(all(feature = "watch-postgres", not(target_arch = "wasm32")))]
 mod postgres;
 pub mod rbac;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reach;
 pub mod refusal;
 pub mod search;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +50,20 @@ pub fn domain_of(bytes: &[u8]) -> Option<u8> {
 pub fn has_domain(bytes: &[u8], domain: u8) -> bool {
     domain_of(bytes) == Some(domain)
 }
+
+// What `tests/refusing` calls this crate by.
+#[cfg(test)]
+extern crate self as paydirt;
+#[cfg(all(
+    test,
+    any(
+        feature = "watch-postgres",
+        feature = "watch-nats",
+        feature = "search-opensearch"
+    )
+))]
+#[path = "../tests/refusing/mod.rs"]
+mod refusing;
 
 #[cfg(test)]
 mod tests {

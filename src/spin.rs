@@ -204,7 +204,7 @@ async fn leased(name: &str, dsn: &str, retry: Duration, stop: Stop, work: Work) 
             return Ok(());
         }
         let connection = tokio::select! {_=stop.cancelled()=>return Ok(()),c=server.connect()=>c};
-        if let Some((client, driver)) = asking.heard(connection) {
+        if let Some((client, driver)) = asking.heard(connection.map_err(String::from)) {
             let mut driver = tokio::spawn(driver);
             let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&NAMESPACE, &key];
             let lock = tokio::select! {_=stop.cancelled()=>Ok(false),rs=client.query_one("SELECT pg_try_advisory_lock($1,$2)",params)=>rs.map(|r|r.get::<_,bool>(0)).map_err(|e|describe(&e))};
@@ -264,7 +264,8 @@ impl crate::search::Lease for Lease {
             let mut asking = Asking::new(name);
             let key = key(name);
             loop {
-                if let Some((client, driver)) = asking.heard(server.connect().await) {
+                let connection = server.connect().await.map_err(String::from);
+                if let Some((client, driver)) = asking.heard(connection) {
                     let driver = tokio::spawn(driver);
                     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&NAMESPACE, &key];
                     let lock = client

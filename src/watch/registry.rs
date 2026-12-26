@@ -18,6 +18,9 @@ static FACTORIES: LazyLock<RwLock<BTreeMap<String, Arc<Factory>>>> =
     LazyLock::new(|| RwLock::new(BTreeMap::new()));
 const BUILTINS: [&str; 4] = ["memory", "nats", "none", "postgres"];
 
+/// Names a broker of the app's own. `factory` is called once, as the server
+/// starts; one that connects then may wait for its server as Paydirt's do
+/// (`paydirt::reach::reach`).
 pub fn register_broker(
     name: &str,
     factory: impl Fn(BrokerSettings) -> BoxFuture<'static, Result<Option<Arc<dyn Broker>>>>

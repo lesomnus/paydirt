@@ -40,10 +40,6 @@ pub trait Wrap: Send + Sync {
     }
 }
 
-/// What an error says when no node answered: a cluster not reached, which
-/// [`super::OpenSearch::open`] asks again.
-pub(super) const UNREACHED: &str = "did not answer";
-
 /// Why a request failed: the cluster's refusal, whose text is the cluster's
 /// own and can hold what was asked -- which is why nothing here logs it -- or
 /// anything else.
@@ -56,6 +52,8 @@ pub(super) enum Fail {
         kind: String,
         reason: String,
     },
+    /// No node said anything, which [`super::OpenSearch::open`] asks again for.
+    Unreached(String),
     Other(String),
 }
 
@@ -89,7 +87,7 @@ impl fmt::Display for Fail {
             } => {
                 write!(f, "opensearch: {status} {kind}: {reason}")
             }
-            Self::Other(why) => f.write_str(why),
+            Self::Unreached(why) | Self::Other(why) => f.write_str(why),
         }
     }
 }
@@ -166,6 +164,15 @@ fn chain(e: &(dyn std::error::Error + 'static)) -> String {
         under = e.source();
     }
     out
+}
+
+/// Whether nothing answered a request: not a connection refused by its
+/// certificate, which reqwest says as it says one nothing took. An answer cut
+/// off before its status is hyper's, in words alone.
+fn unreached(e: &reqwest::Error) -> bool {
+    e.is_timeout()
+        || crate::reach::unreached(e)
+        || chain(e).ends_with("connection closed before message completed")
 }
 
 /// `u` with its password, if any, said as `xxxxx`.
@@ -278,6 +285,8 @@ impl Client {
         };
         let first = self.next.load(Ordering::Relaxed);
         let mut last = String::new();
+        // One node that was heard from, if only to be refused, is an answer.
+        let mut nothing = true;
         for i in 0..self.nodes.len() {
             let n = (first + i) % self.nodes.len();
             let node = &self.nodes[n];
@@ -296,14 +305,15 @@ impl Client {
                 None => true,
             };
             let res = if sends {
-                req.send().await.map_err(|e| chain(&e))
+                req.send().await.map_err(|e| (chain(&e), unreached(&e)))
             } else {
-                Err("the request was not sent".into())
+                Err(("the request was not sent".into(), true))
             };
             let res = match res {
                 Ok(res) => res,
-                Err(why) => {
-                    last = format!("opensearch {node} {UNREACHED}: {why}");
+                Err((why, unreached)) => {
+                    nothing &= unreached;
+                    last = format!("opensearch {node} did not answer: {why}");
                     self.next
                         .store((n + 1) % self.nodes.len(), Ordering::Relaxed);
                     continue;
@@ -322,7 +332,11 @@ impl Client {
             }
             return Ok(b.to_vec());
         }
-        Err(Fail::Other(last))
+        Err(if nothing {
+            Fail::Unreached(last)
+        } else {
+            Fail::Other(last)
+        })
     }
 
     /// A request with a JSON body, or none, answered with JSON: `null` for

@@ -22,6 +22,7 @@
 //! server's, though it be the root itself.
 //!
 //! The files are read for every connection, so that a renewed one is taken.
+use crate::reach::{self, Failed};
 use rustls::{
     ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
     client::{
@@ -39,6 +40,7 @@ use std::{
 use tokio_postgres::{
     Client, Config, Connection, Socket,
     config::{Host, SslMode},
+    error::SqlState,
     tls::MakeTlsConnect,
 };
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -187,7 +189,9 @@ impl Server {
     }
 
     /// A session, and what drives it, which the caller polls.
-    pub async fn connect(&self) -> Result<(Client, Connection<Socket, Stream>)> {
+    pub async fn connect(
+        &self,
+    ) -> std::result::Result<(Client, Connection<Socket, Stream>), Failed> {
         let tls = MakeRustlsConnect::new(self.tls()?);
         // tokio-postgres's own `prefer` goes on without TLS only if the server
         // has none; libpq's also if TLS, or the session within it, is refused.
@@ -204,19 +208,28 @@ impl Server {
             Mode::Require | Mode::VerifyCa | Mode::VerifyFull => &[(SslMode::Require, "")],
         };
         let mut failed = Vec::new();
+        // One attempt that was answered is an answer.
+        let mut nothing = true;
         for (mode, how) in attempts {
             let mut config = self.config.clone();
             config.ssl_mode(*mode);
             match config.connect(tls.clone()).await {
                 Ok(session) => return Ok(session),
-                Err(e) => failed.push((how, describe(&e))),
+                Err(e) => {
+                    nothing &= unreached(&e);
+                    failed.push((how, describe(&e)));
+                }
             }
         }
         if failed.iter().all(|(_, e)| *e == failed[0].1) {
-            return Err(failed.swap_remove(0).1);
+            failed.truncate(1);
+            failed[0].0 = &"";
         }
         let failed: Vec<_> = failed.iter().map(|(how, e)| format!("{how}{e}")).collect();
-        Err(failed.join("; "))
+        Err(Failed {
+            said: failed.join("; "),
+            unreached: nothing,
+        })
     }
 
     fn at_home(&self, name: &str) -> Option<PathBuf> {
@@ -325,6 +338,13 @@ fn certificates(name: &str, path: &Path) -> Result<Vec<CertificateDer<'static>>>
         return Err(format!("{name} {}: no certificate in it", path.display()));
     }
     Ok(certs)
+}
+
+/// Whether an attempt to connect was answered by nothing, or by a server that
+/// is starting or stopping (57P03). Of several addresses tokio-postgres says
+/// what the last one did, so an answer of one before it is not known here.
+fn unreached(err: &tokio_postgres::Error) -> bool {
+    err.is_closed() || err.code() == Some(&SqlState::CANNOT_CONNECT_NOW) || reach::unreached(err)
 }
 
 /// A tokio-postgres error with what caused it, which its own words leave out.
@@ -668,5 +688,60 @@ mod tests {
         )
         .and_then(|s| s.tls())
         .unwrap();
+    }
+
+    /// Which refusals of a connection are of nothing there, from what
+    /// tokio-postgres says at addresses that refuse, hang up or answer.
+    #[tokio::test]
+    async fn an_answer_is_told_from_nothing_there() {
+        use crate::refusing::{Address, Does::*};
+        let (starting, password) = (
+            Postgres("57P03", "the database system is starting up"),
+            Postgres("28P01", "password authentication failed"),
+        );
+        let database = Postgres("3D000", "database \"app\" does not exist");
+        for (what, params, does, nothing) in [
+            ("refused", "", None, true),
+            ("refused", "?sslmode=disable", None, true),
+            ("reset", "", Some(Reset), true),
+            ("reset", "?sslmode=disable", Some(Reset), true),
+            ("closed", "", Some(HangUp), true),
+            ("closed", "?sslmode=disable", Some(HangUp), true),
+            ("starting", "", Some(starting.clone()), true),
+            ("starting", "?sslmode=disable", Some(starting), true),
+            ("password", "", Some(password.clone()), false),
+            (
+                "password",
+                "?sslmode=disable",
+                Some(password.clone()),
+                false,
+            ),
+            ("database", "", Some(database), false),
+            ("no TLS", "?sslmode=require", Some(password), false),
+            ("not TLS", "?sslmode=require", Some(NoTls), false),
+        ] {
+            let at = does.map_or_else(Address::refusing, Address::that);
+            let dsn = format!("postgres://app@127.0.0.1:{}/app{params}", at.port);
+            let failed = match read(&dsn, &[]).unwrap().connect().await {
+                Ok(_) => panic!("{what}: connected"),
+                Err(e) => e,
+            };
+            println!("{what} {params}: {}", failed.said);
+            assert_eq!(
+                failed.unreached, nothing,
+                "{what} {params}: {}",
+                failed.said
+            );
+        }
+        let dir = std::env::temp_dir().join("paydirt-no-such-directory");
+        let dsn = format!("host={} user=app", dir.display());
+        let failed = read(&dsn, &[]).unwrap().connect().await.err().unwrap();
+        assert!(failed.unreached, "{}", failed.said);
+        // RFC 6761: no resolver knows a name in it. One that cannot be asked
+        // is nothing there.
+        let dsn = "postgres://app@db.invalid/app";
+        let failed = read(dsn, &[]).unwrap().connect().await.err().unwrap();
+        let unasked = failed.said.contains("Temporary failure");
+        assert_eq!(failed.unreached, unasked, "{}", failed.said);
     }
 }

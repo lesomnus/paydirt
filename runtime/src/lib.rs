@@ -410,11 +410,15 @@ pub struct Store {
     policies: Policies,
 }
 impl Store {
+    /// Opens the database `url` names, and brings it into shape. A PostgreSQL
+    /// this process has not reached yet and that does not answer is waited for
+    /// for up to ten seconds, on this thread, each attempt on the log
+    /// ([paydirt::reach]).
     pub fn open(url: &str, model_json: &str, policy_json: &str) -> Result<Self> {
         let model = Model::parse(model_json.as_bytes()).map_err(Fault::invalid)?;
         let policies: Policies =
             serde_json::from_str(policy_json).map_err(|e| Fault::invalid(e.to_string()))?;
-        let mut db = Connection::open(url)?;
+        let mut db = Connection::first(url)?;
         db.transaction(|tx| {
             migrate::install(tx, &model, &policies)?;
             if policies.values().any(|p| p.notification) {
