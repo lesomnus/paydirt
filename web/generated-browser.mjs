@@ -65,9 +65,9 @@ export const reset=()=>box.reset();
 // Two apps' servers on one page, each started as a page starts it, on what is built into it:
 // this app's, and it again as another app whose files are under a path of their own.
 export async function pair(){
-  const {start:open}=await import("@lesomnus/payday/sandbox");const {server,at}=await import("./descriptor.js");
+  const {start:open,withHeaders}=await import("@lesomnus/payday/sandbox");const {server,at}=await import("./sandbox-server.js");
   const admin={headers:{authorization:"Plain @acme/admin"}};
-  const boxes=[await open({...server,mode:"shared"}),await open({...at("/second/"),name:"second",mode:"shared"})];
+  const boxes=[await open({server,mode:"shared",env:{PAYDIRT_ALLOW_GENERAL_WRITES:"false"}}),await open({server:at("/second/"),name:"second",mode:"shared"})];
   const robots=boxes.map(b=>createClient(RobotService,b.transport));
   const count=()=>Promise.all(robots.map(async r=>(await r.list({},admin)).items.length));
   try{
@@ -75,14 +75,17 @@ export async function pair(){
     const row=await robots[0].add({tenant:{key:{case:"alias",value:"acme"}},alias:"only-here"},admin);
     const after=await count();
     const other=await code(async()=>(await robots[1].get({ref:key(row.id)},admin)).alias);
-    return {roles:boxes.map(b=>b.state.role),before,after,other};
+    // Its two doors: what the real server closes is refused on the app's, and open on dev's.
+    const patch=(client,opts)=>code(async()=>(await client.patch({ref:key(row.id),alias:"by-dev",dateUpdated:row.dateUpdated},opts),(await robots[0].get({ref:key(row.id)},admin)).alias));
+    const doors=[await patch(robots[0],admin),await patch(createClient(RobotService,withHeaders(boxes[0].dev,admin.headers)))];
+    return {roles:boxes.map(b=>b.state.role),before,after,other,doors};
   }finally{for(const b of boxes)b.close()}
 }
 export const close=()=>box.close();
 export async function opfs(){const names=[];for await(const [name] of (await navigator.storage.getDirectory()).entries())names.push(name);return names.sort()}
 // The page's files (payday's AssetClient, given box.assets): each request travels the
 // connection the calls take, to the handler the native server serves over HTTP.
-const filesOf=token=>new AssetClient({...box.assets,path:"/files/",headers:{authorization:"Bearer "+token}});
+const filesOf=token=>new AssetClient({...box.assets,headers:{authorization:"Bearer "+token}});
 const named=e=>"code:"+(String(e).match(/\\[(\\w+)\\]/)?.[1]??String(e));
 const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),v=>v.toString(16).padStart(2,"0")).join("");
 // size random bytes, uploaded as token and written on a new robot: the robot, and the bytes' SHA-256.
@@ -281,7 +284,7 @@ async function contract(browser,url,[tenant,other]){
   // The server a page starts with nothing to say: its own callers and first rows. And two on one page.
   {
     const ctx=await browser.newContext();const page=await open(ctx);
-    assert.deepEqual(await call(page,"pair"),{roles:["leader","leader"],before:[0,0],after:[1,0],other:"code:5"});
+    assert.deepEqual(await call(page,"pair"),{roles:["leader","leader"],before:[0,0],after:[1,0],other:"code:5",doors:["code:12","by-dev"]});
     await ctx.close();
   }
   console.log("shared: two servers of two names on one page, each with its own callers, rows and data");

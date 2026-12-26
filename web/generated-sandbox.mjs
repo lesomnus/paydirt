@@ -80,7 +80,7 @@ async function read(conn, file, { headers }) {
 
 // A descriptor is what `start({ server })` takes, and says where the files are.
 {
-  const { server, at } = await import(pathToFileURL(join(root, "descriptor.js")));
+  const { server, at } = await import(pathToFileURL(join(root, "sandbox-server.js")));
   assert.deepEqual(server, { name: process.env.SANDBOX_NAME, worker: "/server.js", url: "/pkg/app_bg.wasm" });
   assert.deepEqual(at("/second/"), { name: process.env.SANDBOX_NAME, worker: "/second/server.js", url: "/second/pkg/app_bg.wasm" });
   assert.equal(WebAssembly.Module.customSections(app, "paydirt.server").length, 1, "the main module says nothing of the server's other files");

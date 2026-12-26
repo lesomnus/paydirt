@@ -63,7 +63,7 @@ These are the contract's, and neither a page-side case nor a case of `cmd`.
 
 | Contract | Held by |
 | --- | --- |
-| Section 2, a descriptor a page in TypeScript takes for payday's `Server` | `scripts/test-sandbox.sh`, which compiles `scripts/fixtures/sandbox-page.ts` against the `.d.ts` files `sandbox init` writes |
+| Section 2, a page in TypeScript starts what `sandbox init` wrote, by the published page package's types | `scripts/test-sandbox.sh`, which compiles `scripts/fixtures/sandbox-page.ts` against those files and `@lesomnus/payday` from npm |
 | Section 3, one policy on both doors, asked before a method is said to be closed (`TestThePagesDoorsHaveOnePolicy`) | `web/generated-sandbox.mjs` |
 | Section 5, what an identifier, an alias and a slug may be written as (`internal/vectors/vectors.json`) | `runtime/tests/vectors.rs`: every vector but the one of a number no byte holds, which a `u8` cannot say |
 

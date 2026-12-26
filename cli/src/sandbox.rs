@@ -51,7 +51,7 @@ pub fn init(project: &Path) -> Result<()> {
     // What the app says of itself: who its server is on a page, and the package
     // its first rows are of.
     for (file, mark, own) in [
-        ("descriptor.js", "__APP_NAME__", name),
+        ("sandbox-server.js", "__APP_NAME__", name),
         (
             "database/src/first.rs",
             "__APP_PACKAGE__",
@@ -111,7 +111,7 @@ mod tests {
 
         // The server on the page is this app's by name, and its first rows are
         // of this app's package.
-        let server = fs::read_to_string(dir.join("descriptor.js")).unwrap();
+        let server = fs::read_to_string(dir.join("sandbox-server.js")).unwrap();
         assert!(server.contains("name: \"clinic-app\""), "{server}");
         let first = fs::read_to_string(dir.join("database/src/first.rs")).unwrap();
         for entity in ["\"clinic.Tenant\"", "\"clinic.Holder\""] {
@@ -143,7 +143,10 @@ mod tests {
             ] {
                 assert!(!text.contains(word), "{path} uses {word}");
             }
-            starts += text.matches("from \"@lesomnus/payday/sandbox\"").count();
+            // A declaration file imports its types and starts nothing.
+            if !path.ends_with(".d.ts") {
+                starts += text.matches("from \"@lesomnus/payday/sandbox\"").count();
+            }
         }
         assert_eq!(starts, 1, "one page file imports @lesomnus/payday/sandbox");
     }
