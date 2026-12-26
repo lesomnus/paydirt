@@ -1,6 +1,6 @@
 # payday's page-side suites
 
-Whether paydirt is compatible with payday is judged from a page's side: by payday's own TypeScript suites (`internal/apptest/ts`), unchanged, run against paydirt's servers. payday's [contract](https://github.com/lesomnus/payday/blob/main/docs/conformance.md) says so in its section 8, and its [CONFORMANCE.md](https://github.com/lesomnus/payday/blob/main/internal/apptest/ts/CONFORMANCE.md) says what the suites ask of a server.
+Whether paydirt is compatible with payday is judged from a page's side: by payday's own TypeScript suites (`internal/apptest/ts`), unchanged, run against paydirt's servers. payday's [contract](https://github.com/lesomnus/payday/blob/v0.2.0/docs/conformance.md) says so in its section 8, and its [CONFORMANCE.md](https://github.com/lesomnus/payday/blob/v0.2.0/internal/apptest/ts/CONFORMANCE.md) says what the suites ask of a server.
 
 `scripts/test-sdk.sh` runs them from the pinned payday checkout, and refuses one whose suites were changed. The `page-suites` job of `reference.yml` runs it on every pull request.
 
