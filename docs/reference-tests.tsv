@@ -81,7 +81,7 @@ audit_filter_test.go	218	TestTheTrailListedByWhatALineSaysIsStillWalled	verified
 audit_filter_test.go	240	TestTheTrailIsListedForAClientThatKnowsFiveFilters	verified	connect/sqlite	tests/fleet/range.rs#L331	-	
 audit_range_test.go	29	TestTheTrailIsListedByPeriod	verified	store/sqlite+postgres	runtime/tests/reference_cases/range.rs#L303	-	
 audit_range_test.go	109	TestTheTrailsFilterKeepsItsNumbers	verified	unit	scripts/test-payday-contracts.py#L54	-	
-broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L259	-	
+broker_test.go	33	TestABrokerCanBeRegistered	verified	unit	tests/watch.rs#L260	-	
 broker_test.go	80	TestNoBrokerIsARefusalAndNotASilence	verified	connect/sqlite	web/generated-replicas.mjs#L127	-	
 brokerpg_test.go	27	TestAWatchHearsAWriteOnTheOtherReplica	verified	connect/postgres-notify	web/generated-replicas.mjs#L67	-	
 closed_test.go	24	TestAWriteTheSchemaClosesIsTheAppsAlone	verified	connect/sqlite	tests/fleet/closed.rs#L168	-	
