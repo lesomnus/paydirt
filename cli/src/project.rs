@@ -79,7 +79,7 @@ const PAGE: &[(&str, &str, &str)] = &[
     // which `domains.ts` calls where the schema has a `formerly:`.
     ("@lesomnus/payday", "0.2.0", "0.2.0"),
     ("typescript", "5.9.3", "5.9.3"),
-    ("vite", "7.2.0", "8.3.6"),
+    ("vite", "7.2.0", "8.3.7"),
     ("@vitejs/plugin-react", "5.0.4", "5.0.4"),
 ];
 fn dep_value<'a>(item: &'a Item, key: &str) -> Option<&'a str> {
