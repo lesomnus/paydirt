@@ -13,7 +13,7 @@ repository = "https://github.com/lesomnus/paydirt"
 [features]
 # Over TLS with rustls on ring, beside the server's aws-lc-rs: it names its provider.
 watch-postgres = ["dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:rustls", "dep:rustls-native-certs", "dep:percent-encoding", "dep:tokio"]
-watch-nats = ["dep:async-nats", "dep:tokio"]
+watch-nats = ["dep:async-nats", "dep:rustls", "dep:rustls-native-certs", "dep:tokio"]
 search-index = ["dep:tokio"]
 search-opensearch = ["dep:reqwest", "dep:tokio"]
 # flob's S3 store, which an app hands in (`Database::with_assets`). Its TLS is

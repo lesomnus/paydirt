@@ -42,7 +42,7 @@ http-body-util = "0.1"
 drpc-rs = { git = "https://github.com/lesomnus/drpc-rs", rev = "4b8d42cbab7fe29d78eba73f9f7d2c6edd560e12" }
 connectrpc = {version="=0.8.2",default-features=false,features=["server","json","client"]}
 # The TLS test links flob's S3 store, which is rustls on ring, beside the
-# server's aws-lc-rs, as a generated app does.
-paydirt = {path="..",features=["watch-postgres","assets-s3"]}
+# server's aws-lc-rs, as a generated app does, and the NATS broker.
+paydirt = {path="..",features=["watch-postgres","watch-nats","assets-s3"]}
 # The issuer the sign-in tests go to, and the browser that goes there.
 paydirt-test = {path="../pdtest"}

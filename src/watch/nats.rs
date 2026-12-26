@@ -5,6 +5,7 @@ use super::{
 use crate::reach::{Failed, reach, unreached};
 use async_nats::ConnectErrorKind;
 use futures_util::{StreamExt, future::BoxFuture, stream::SelectAll};
+use rustls::{ClientConfig, RootCertStore};
 use std::sync::Arc;
 use uuid::Uuid;
 pub struct Nats {
@@ -33,7 +34,8 @@ impl Nats {
         if namespace.is_empty() || url.is_empty() {
             return Err("NATS needs a URL and deployment namespace".into());
         }
-        let (client, generation) = reach(WHAT, || Self::dial(url))
+        let tls = tls().map_err(|e| format!("{WHAT}: {e}"))?;
+        let (client, generation) = reach(WHAT, || Self::dial(url, tls.clone()))
             .await
             .map_err(|e| format!("{WHAT}: {}", e.said))?;
         if client.server_info().max_payload < 1048 {
@@ -47,6 +49,7 @@ impl Nats {
     }
     async fn dial(
         url: &str,
+        tls: ClientConfig,
     ) -> std::result::Result<(async_nats::Client, tokio::sync::watch::Receiver<u64>), Failed> {
         let (changed, generation) = tokio::sync::watch::channel(0u64);
         let client = async_nats::ConnectOptions::new()
@@ -61,6 +64,7 @@ impl Nats {
                     }
                 }
             })
+            .tls_client_config(tls)
             .connect(url);
         // The client bounds the connection it makes, and not its wait for what
         // the server says first.
@@ -139,6 +143,20 @@ impl Nats {
             .map(|r| format!("{}.{service}.{key}.{r}", self.prefix))
             .collect()
     }
+}
+/// How the client speaks TLS, when the URL or the server asks for it: with the
+/// system's roots, as it would by itself. The provider is named, since a server
+/// has aws-lc-rs beside ring and rustls, asked for the process's, would panic.
+fn tls() -> Result<ClientConfig> {
+    let mut roots = RootCertStore::empty();
+    // Without any, a server that speaks TLS is refused, and another is not.
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
 }
 /// Whether nothing answered an attempt to connect. The client says a server
 /// that closed the connection without a word in words alone.
@@ -263,11 +281,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_is_told_from_nothing_there() {
-        // The client asks rustls for the process's, of which some builds have two.
-        let _ = rustls::crypto::ring::default_provider().install_default();
         const INFO: &str = "INFO {\"server_id\":\"test\",\"max_payload\":1048576}\r\n";
         for (what, scheme, does, nothing) in [
             ("refused", "nats", None, true),
+            ("refused, over TLS", "tls", None, true),
             ("closed", "nats", Some(Close), true),
             ("hung", "nats", Some(Hang), true),
             ("closed after its INFO", "nats", Some(Says(INFO, "")), true),
@@ -282,7 +299,7 @@ mod tests {
         ] {
             let at = does.map_or_else(Address::refusing, Address::that);
             let url = format!("{scheme}://127.0.0.1:{}", at.port);
-            let failed = match Nats::dial(&url).await {
+            let failed = match Nats::dial(&url, tls().unwrap()).await {
                 Ok(_) => panic!("{what}: connected"),
                 Err(e) => e,
             };

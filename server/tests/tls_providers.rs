@@ -161,3 +161,30 @@ async fn the_servers_tls_and_an_s3_stores_are_one_process() {
     assert_eq!(res.status(), reqwest::StatusCode::METHOD_NOT_ALLOWED);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The NATS broker is a third client, which left alone asks rustls for the
+/// process's provider. It does once the server's INFO is read, whether the URL
+/// or the server asks for TLS: these say it and then speak none, which is a
+/// refusal.
+#[tokio::test]
+async fn a_nats_broker_over_tls_names_its_provider() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for (scheme, required) in [("tls", false), ("nats", true)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut c, _) = listener.accept().await.unwrap();
+            let info = format!(
+                "INFO {{\"server_id\":\"test\",\"max_payload\":1048576,\"tls_required\":{required}}}\r\n"
+            );
+            c.write_all(info.as_bytes()).await.unwrap();
+            c.read(&mut [0; 4096]).await.unwrap();
+            c.write_all(b"this is not TLS").await.unwrap();
+        });
+        let said = paydirt::watch::nats::Nats::connect(&format!("{scheme}://{addr}"), "test")
+            .await
+            .err()
+            .expect("no TLS was spoken");
+        assert!(said.contains("corrupt message"), "{scheme}: {said}");
+    }
+}
