@@ -231,7 +231,8 @@ prober needs a certificate as every caller does.
 
 On `SIGTERM` the server closes its listeners, answers what it is answering, and after 5
 seconds cuts what is left, an open Watch among it. Then it writes the access record that
-is waiting, for 2 seconds at most. With `drain_ms` it first goes on as it was for that
+is waiting, for 2 seconds at most; what the database does not take by then is lost, which
+the log says and the exit status does not. With `drain_ms` it first goes on as it was for that
 long with `/readyz` at 503, for a balancer that has to notice; whatever sends the signal
 has to wait `drain_ms` and 7 seconds before it kills.
 

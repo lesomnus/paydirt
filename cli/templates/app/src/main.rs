@@ -592,12 +592,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .run(lease, ready.stop(told, drain), move |stop| async move {
             let served=listener.serve(stop).await.map_err(|e| e.to_string());
             // What was read while the server stopped, written when nothing is
-            // answered any longer. A database that does not answer costs those
-            // rows, and not the exit.
-            tokio::time::timeout(Duration::from_secs(2), db.flush_access())
-                .await
-                .map_err(|_| "access: the record waiting to be written was lost as the server stopped: the database did not answer".to_owned())?
-                .map_err(|e|e.to_string())?;
+            // answered any longer. A database that does not take it costs those
+            // rows, which the log says, and not the exit.
+            let lost = match tokio::time::timeout(Duration::from_secs(2), db.flush_access()).await {
+                Ok(written) => written.err().map(|e| e.to_string()),
+                Err(_) => Some("the database did not answer for 2s".to_owned()),
+            };
+            if let Some(err) = lost {
+                paydirt::log::say(&format!(
+                    "level=ERROR msg=\"access: the record waiting to be written was lost as the server stopped\" err={err:?}"
+                ));
+            }
             served
         })
         .await
