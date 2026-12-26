@@ -977,7 +977,7 @@ impl Indexer {
         for (kind, ids) in by_type {
             for ids in ids.chunks(CHUNK) {
                 let read = self.now();
-                let rows = match self.rows.read(&kind, ids) {
+                let rows = match self.read(&kind, ids).await {
                     Ok(v) => v,
                     Err(e) => {
                         return (
@@ -1009,6 +1009,20 @@ impl Indexer {
             }
         }
         (removed, Ok(()))
+    }
+
+    /// [`Rows::read`], off the threads that answer calls: SQLite has it wait
+    /// on its thread for the write lock a call holds, and that call needs one
+    /// of theirs to end.
+    async fn read(&self, kind: &str, ids: &[Id]) -> Result<Vec<Row>, String> {
+        let (rows, kind, ids) = (self.rows.clone(), kind.to_owned(), ids.to_vec());
+        match tokio::task::spawn_blocking(move || rows.read(&kind, &ids)).await {
+            Ok(read) => read,
+            Err(e) => match e.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(e) => Err(e.to_string()),
+            },
+        }
     }
 
     async fn tenant(&self, v: &Stale) -> Result<(), String> {
