@@ -263,6 +263,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_is_told_from_nothing_there() {
+        // The client asks rustls for the process's, of which some builds have two.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         const INFO: &str = "INFO {\"server_id\":\"test\",\"max_payload\":1048576}\r\n";
         for (what, scheme, does, nothing) in [
             ("refused", "nats", None, true),
