@@ -333,9 +333,30 @@ pub(crate) fn describe(err: &tokio_postgres::Error) -> String {
     let mut cause = std::error::Error::source(err);
     while let Some(e) = cause {
         said = format!("{said}: {e}");
+        if stricter(e) {
+            said.push_str(STRICTER);
+        }
         cause = e.source();
     }
     said
+}
+
+/// What is said of a certificate that libpq may have taken.
+const STRICTER: &str = " (the store's connection, through libpq, is more lenient and may accept this certificate: the watch broker and the leases need a server certificate that is not itself a CA's and, for verify-full, has the host name in its subjectAltName; sign one with a CA of your own and name that CA in sslrootcert)";
+
+/// Whether `err` is rustls refusing a certificate by a rule libpq does not have.
+fn stricter(err: &(dyn std::error::Error + 'static)) -> bool {
+    use rustls::{CertificateError::*, Error::InvalidCertificate};
+    let within = err
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::get_ref)
+        .and_then(|e| e.downcast_ref::<rustls::Error>());
+    match within {
+        Some(InvalidCertificate(NotValidForName | NotValidForNameContext { .. })) => true,
+        // webpki's own error, which rustls has no name for.
+        Some(InvalidCertificate(Other(e))) => format!("{e:?}").contains("CaUsedAsEndEntity"),
+        _ => false,
+    }
 }
 
 /// The parameters of a connection string, and for a URL what is before them.

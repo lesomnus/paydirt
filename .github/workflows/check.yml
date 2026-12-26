@@ -39,6 +39,15 @@ jobs:
       - run: cargo test --locked -p paydirt --features watch-postgres,watch-nats,search-index --test watch --test spin
         env:
           NATS_URL: nats://127.0.0.1:4222
+      # The service above has no TLS. These servers run on the runner image's own
+      # PostgreSQL, and the script fails if the image has none.
+      - name: Hold the watch broker and the leases to the TLS their URL asks for
+        run: |
+          dir=$RUNNER_TEMP/postgres-tls
+          trap 'scripts/postgres-tls.sh stop "$dir"' EXIT
+          scripts/postgres-tls.sh start "$dir"
+          PAYDIRT_TEST_POSTGRES_TLS=$dir cargo test --locked -p paydirt \
+            --features watch-postgres,watch-nats,search-index --test postgres_tls
       - run: cargo test --locked -p paydirt-store --features sqlite,postgres,workers
       - run: cargo fmt --all --check && cargo test --locked --workspace
       - name: Hold the SpiceDB adapter to what it asks and believes

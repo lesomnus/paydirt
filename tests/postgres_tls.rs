@@ -1,7 +1,7 @@
 //! The TLS of the watch broker and the leases, against the servers
 //! `scripts/postgres-tls.sh start DIR` makes. `PAYDIRT_TEST_POSTGRES_TLS`
 //! names that directory, its certificates and its port in it; without it
-//! nothing here runs. CI does not set it: its PostgreSQL service has no TLS.
+//! nothing here runs. The check workflow sets it.
 #![cfg(feature = "watch-postgres")]
 use futures_util::StreamExt;
 use paydirt::{
@@ -149,6 +149,49 @@ async fn a_url_means_to_the_broker_what_it_means_to_libpq() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Certificates libpq verifies and this does not are refused with the reason
+/// beside rustls's own words: the operator's store connects.
+#[tokio::test]
+async fn a_certificate_only_libpq_takes_is_refused_with_what_is_needed() {
+    let Some(on) = Servers::started() else {
+        return;
+    };
+    let at = |port: u16, params: &str| {
+        let params = params.replace("{}", &on.dir);
+        format!("postgres://postgres@localhost:{port}/postgres?{params}")
+    };
+    let (manuals, common_name) = (on.tls + 2, on.tls + 3);
+    let own = "sslrootcert={}/self-signed.crt";
+    let ca = "sslrootcert={}/ca.crt";
+    for (url, cause) in [
+        (
+            at(manuals, &format!("sslmode=verify-full&{own}")),
+            "CaUsedAsEndEntity",
+        ),
+        (
+            at(manuals, &format!("sslmode=verify-ca&{own}")),
+            "CaUsedAsEndEntity",
+        ),
+        (
+            at(common_name, &format!("sslmode=verify-full&{ca}")),
+            "not valid for name",
+        ),
+    ] {
+        let err = delivered(&url).await.unwrap_err();
+        println!("{err}");
+        for said in [cause, "libpq", "not itself a CA's", "subjectAltName"] {
+            assert!(err.contains(said), "{url}: {said:?} is not in {err}");
+        }
+    }
+    // Neither rule is `require`'s, and the name is not `verify-ca`'s.
+    assert_eq!(delivered(&at(manuals, "sslmode=require")).await, Ok(true));
+    let url = at(common_name, &format!("sslmode=verify-ca&{ca}"));
+    assert_eq!(delivered(&url).await, Ok(true));
+    // Another refusal has nothing to do with it.
+    let url = at(on.tls, "sslmode=verify-full&sslrootcert={}/other-ca.crt");
+    assert!(!delivered(&url).await.unwrap_err().contains("libpq"));
+}
+
 /// `system` is the system's roots, which `SSL_CERT_FILE` names as it does to
 /// OpenSSL; it is set in a process of its own.
 #[tokio::test]
@@ -230,6 +273,16 @@ async fn a_worker_lease_is_held_over_tls_or_says_why_not() {
     let said = heard("tls.refused");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("UnknownIssuer"), "{said:?}");
+    // The certificate PostgreSQL's manual makes first, with what is wrong with it.
+    let manuals = format!(
+        "postgres://postgres@localhost:{}/postgres?sslmode=verify-full&sslrootcert={}/self-signed.crt",
+        on.tls + 2,
+        on.dir
+    );
+    assert!(!ran(manuals, "tls.manuals", Duration::from_secs(1)).await);
+    let said = heard("tls.manuals");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("not itself a CA's"), "{said:?}");
 }
 
 #[cfg(feature = "search-index")]

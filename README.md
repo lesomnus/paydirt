@@ -285,9 +285,22 @@ honour and these do not is refused as the server starts, never ignored: revocati
 (`sslcrl`, `sslcrldir`), an encrypted key (`sslpassword`), `sslcertmode`, `sslsni=0`,
 `sslnegotiation=direct`, a minimum of TLS 1.3 or a maximum below it, `requirepeer`,
 `gssencmode=require` and `service`. They are stricter than libpq in three ways: a
-certificate file that is named must be there, a server is known by its certificate's
-subjectAltName and not its common name, and a self-signed server certificate that says it
-is a CA's, as `openssl req -x509` makes one by default, cannot be its own root.
+certificate file that is named must be there, a server's certificate must not itself be a
+CA's, and `verify-full` looks for the host name in its subjectAltName, not its common name.
+
+So the self-signed certificate PostgreSQL's manual makes first (`openssl req -new -x509 …
+-subj "/CN=db.example.com"`) does not work with `verify-ca` or `verify-full` here, though
+the store connects with it. Make a CA, sign the server's certificate with it, and name
+`ca.crt` in `sslrootcert`:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Our database CA" \
+  -keyout ca.key -out ca.crt
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=db.example.com" \
+  -CA ca.crt -CAkey ca.key -addext basicConstraints=critical,CA:FALSE \
+  -addext subjectAltName=DNS:db.example.com -keyout server.key -out server.crt
+```
+
 A lease that cannot be asked for is a line in the log as it begins and every minute after.
 
 Subscriptions are installed before the initial snapshot or notification Ready.
