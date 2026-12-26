@@ -128,3 +128,52 @@ async fn a_search_reindex_holds_the_lease_until_dropped() {
         .unwrap();
     assert!(Lease::Local.hold("paydirt.test.reindex").await.is_ok());
 }
+/// What a lease's URL asks for and cannot be had ends the server as it starts,
+/// rather than leave its singletons waiting; a server that is not there is
+/// waited for, and said once.
+#[tokio::test]
+async fn a_lease_that_cannot_be_asked_for_says_so() {
+    static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    paydirt::log::hear(|line| HEARD.lock().unwrap().push(line.into()));
+    let run = |params: &str| {
+        // Nothing listens on port 1.
+        let dsn = format!("postgres://app:hunter2@127.0.0.1:1/app?{params}");
+        let mut group = Workers::default();
+        group
+            .add("unheld", Placement::Singleton, |_| async {
+                Err("ran without its lease".into())
+            })
+            .unwrap();
+        let lease = Lease::Postgres {
+            dsn,
+            retry: Duration::from_millis(20),
+        };
+        group.run(
+            lease,
+            tokio::time::sleep(Duration::from_millis(500)),
+            |stop: Stop| async move {
+                stop.cancelled().await;
+                Ok(())
+            },
+        )
+    };
+    let err = run("sslcrl=/etc/revoked.pem").await.unwrap_err();
+    assert!(err.contains("unheld") && err.contains("sslcrl"), "{err}");
+    // The broker on such a URL is refused as well.
+    let broker = paydirt::watch::postgres::Postgres::open("postgres://db/app?sslcrl=/x");
+    assert!(broker.err().unwrap().contains("sslcrl"));
+    run("sslmode=disable").await.unwrap();
+    let said: Vec<_> = {
+        let lines = HEARD.lock().unwrap();
+        lines
+            .iter()
+            .filter(|l| l.contains("\"unheld\""))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("refused") && !said[0].contains("hunter2"),
+        "{said:?}"
+    );
+}

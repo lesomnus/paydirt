@@ -1,10 +1,14 @@
 //! PostgreSQL adapter for the Go payday_watch channel and wire envelope.
 use super::{Broker, Event, Interest, Result, Subscription, backlog, wire};
+use crate::postgres::{Server, describe};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::{BoxFuture, poll_fn};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-use tokio_postgres::{AsyncMessage, NoTls};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio_postgres::{AsyncMessage, Client};
 use uuid::Uuid;
 const CHUNK: usize = 4500;
 #[derive(Serialize, Deserialize)]
@@ -14,13 +18,45 @@ struct Fragment {
     n: usize,
     d: String,
 }
+/// How long a kept connection has to take a publication before it is given up
+/// for a new one: one whose other end is gone may never say so.
+const KEPT: Duration = Duration::from_secs(5);
+/// The broker on the database `url` names, over the TLS it asks for as libpq
+/// reads it; README.md says what is honoured and what is refused.
 pub struct Postgres {
-    url: String,
+    server: Result<Server>,
+    /// The connection the last publication was sent on.
+    idle: Mutex<Option<Client>>,
 }
 impl Postgres {
+    /// A URL that cannot be honoured is refused at every call.
     pub fn new(url: impl Into<String>) -> Self {
-        Self { url: url.into() }
+        Self {
+            server: Server::new(&url.into()),
+            idle: Mutex::default(),
+        }
     }
+    /// Refuses at once a URL that cannot be honoured, for a server to say as
+    /// it starts. Nothing is connected to yet.
+    pub fn open(url: impl Into<String>) -> Result<Self> {
+        Ok(Self {
+            server: Ok(Server::new(&url.into())?),
+            idle: Mutex::default(),
+        })
+    }
+    fn server(&self) -> Result<&Server> {
+        self.server.as_ref().map_err(Clone::clone)
+    }
+}
+/// Notifies of `packets` together.
+async fn send(client: &mut Client, packets: &[String]) -> Result<()> {
+    let tx = client.transaction().await.map_err(|e| describe(&e))?;
+    for packet in packets {
+        tx.execute("SELECT pg_notify('payday_watch',$1)", &[packet])
+            .await
+            .map_err(|e| describe(&e))?;
+    }
+    tx.commit().await.map_err(|e| describe(&e))
 }
 /// The event a notification completes, if it does.
 fn read(parts: &mut wire::Receiver, payload: &str) -> Result<Option<Event>> {
@@ -39,9 +75,7 @@ fn read(parts: &mut wire::Receiver, payload: &str) -> Result<Option<Event>> {
 impl Broker for Postgres {
     fn subscribe(&self, interest: Interest) -> BoxFuture<'_, Result<Subscription>> {
         Box::pin(async move {
-            let (client, mut connection) = tokio_postgres::connect(&self.url, NoTls)
-                .await
-                .map_err(|e| e.to_string())?;
+            let (client, mut connection) = self.server()?.connect().await?;
             let (feed, waiting) = backlog();
             // Read whether or not the subscriber takes: what waits is counted
             // in changes, which a notification does not say.
@@ -51,7 +85,7 @@ impl Broker for Postgres {
                     let message = tokio::select! {
                         m=poll_fn(|ctx| connection.poll_message(ctx))=>match m {
                             Some(Ok(m))=>m,
-                            Some(Err(e))=>break e.to_string(),
+                            Some(Err(e))=>break describe(&e),
                             None=>break "PostgreSQL watch connection interrupted".to_owned(),
                         },
                         _=wire::expiration(parts.deadline())=>break "incomplete PostgreSQL watch publication".to_owned(),
@@ -74,7 +108,7 @@ impl Broker for Postgres {
             client
                 .batch_execute("LISTEN payday_watch")
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| describe(&e))?;
             // The connection ends with its client.
             Ok(waiting.holding(client))
         })
@@ -85,11 +119,6 @@ impl Broker for Postgres {
                 return Ok(());
             }
             let data = wire::encode(&event)?;
-            let (mut client, connection) = tokio_postgres::connect(&self.url, NoTls)
-                .await
-                .map_err(|e| e.to_string())?;
-            tokio::spawn(connection);
-            let tx = client.transaction().await.map_err(|e| e.to_string())?;
             let id = Uuid::now_v7().to_string();
             let packets = if data.len() < 7900 {
                 vec![String::from_utf8(data).map_err(|e| e.to_string())?]
@@ -107,12 +136,23 @@ impl Broker for Postgres {
                     })
                     .collect::<Result<Vec<_>>>()?
             };
-            for packet in packets {
-                tx.execute("SELECT pg_notify('payday_watch',$1)", &[&packet])
-                    .await
-                    .map_err(|e| e.to_string())?;
+            // Taken while it is used: publications at once have one each, and
+            // one that is given up part way leaves none behind.
+            let kept = self.idle.lock().unwrap().take();
+            if let Some(mut client) = kept.filter(|c| !c.is_closed())
+                && let Ok(Ok(())) = tokio::time::timeout(KEPT, send(&mut client, &packets)).await
+            {
+                *self.idle.lock().unwrap() = Some(client);
+                return Ok(());
             }
-            tx.commit().await.map_err(|e| e.to_string())
+            // The server may have ended the kept one since. If it had already
+            // taken the publication, a subscriber hears it twice and reads the
+            // same rows again.
+            let (mut client, connection) = self.server()?.connect().await?;
+            tokio::spawn(connection);
+            send(&mut client, &packets).await?;
+            *self.idle.lock().unwrap() = Some(client);
+            Ok(())
         })
     }
 }

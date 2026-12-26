@@ -165,6 +165,7 @@ async fn pg_uses_independent_connections() {
     );
     drop(sub);
     only_the_slow_are_cut(&reader, &writer).await;
+    publishes_on_a_kept_connection(&url).await;
 }
 #[cfg(feature = "watch-nats")]
 #[tokio::test]
@@ -296,4 +297,50 @@ async fn registered_brokers_report_supported_names_and_refuse_an_empty_factory()
         .err()
         .unwrap();
     assert!(err.contains("built no broker") && err.contains("none"));
+}
+/// The broker publishes on one connection, and on another once the server has
+/// ended it. Not a test of its own: the one that calls it hears every event of
+/// the database.
+#[cfg(feature = "watch-postgres")]
+async fn publishes_on_a_kept_connection(url: &str) {
+    use paydirt::watch::postgres::Postgres;
+    let name = format!("publish-{}", uuid::Uuid::now_v7());
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let writer = Postgres::new(format!("{url}{sep}application_name={name}"));
+    let (admin, driver) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(driver);
+    let sessions = async |end: bool| -> Vec<i32> {
+        let sql = "SELECT pid, CASE WHEN $2 THEN pg_terminate_backend(pid) END \
+                   FROM pg_stat_activity WHERE application_name=$1";
+        let rows = admin.query(sql, &[&name, &end]).await.unwrap();
+        rows.iter().map(|r| r.get(0)).collect()
+    };
+    let mut sub = Postgres::new(url)
+        .subscribe(Interest {
+            service: format!("/{name}/"),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mut publish = async |key: &str| {
+        let sent = event(&name, key);
+        writer.publish(sent.clone()).await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(5), sub.next());
+        assert_eq!(*next.await.unwrap().unwrap().unwrap(), sent);
+    };
+    publish("a").await;
+    let first = sessions(false).await;
+    assert_eq!(first.len(), 1);
+    publish("b").await;
+    assert_eq!(sessions(false).await, first);
+    // Ended and published on at once, and once the broker may have heard.
+    sessions(true).await;
+    publish("c").await;
+    sessions(true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    publish("d").await;
+    let last = sessions(false).await;
+    assert!(last.len() == 1 && last != first, "{last:?}");
 }

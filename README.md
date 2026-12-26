@@ -275,6 +275,21 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | `{"broker":"nats","dsn":"nats://localhost:4222","namespace":"fleet"}` | Core NATS routes by deployment, service, key and notification audience. All replicas of a deployment use the same namespace. Broker credentials need publish and subscribe within that namespace, including its two-token sync subjects used to confirm a subscription before sending the initial snapshot. |
 | `{"broker":"none"}` | Live subscriptions are refused `Unimplemented`. |
 
+The `postgres` broker and `"worker_lease":"postgres"` connect beside the store and read
+TLS from the same URL as libpq does for it: `sslmode` (`disable`, `allow`, `prefer`,
+`require`, `verify-ca`, `verify-full`), `sslrootcert` (a PEM file, or `system`),
+`sslcert` and `sslkey`, their `PGSSL*` variables and libpq's default files in
+`~/.postgresql`. `verify-ca` and `verify-full` need roots: with no `sslrootcert` and no
+`~/.postgresql/root.crt` they are refused, as libpq refuses them. What the store would
+honour and these do not is refused as the server starts, never ignored: revocation lists
+(`sslcrl`, `sslcrldir`), an encrypted key (`sslpassword`), `sslcertmode`, `sslsni=0`,
+`sslnegotiation=direct`, a minimum of TLS 1.3 or a maximum below it, `requirepeer`,
+`gssencmode=require` and `service`. They are stricter than libpq in three ways: a
+certificate file that is named must be there, a server is known by its certificate's
+subjectAltName and not its common name, and a self-signed server certificate that says it
+is a CA's, as `openssl req -x509` makes one by default, cannot be its own root.
+A lease that cannot be asked for is a line in the log as it begins and every minute after.
+
 Subscriptions are installed before the initial snapshot or notification Ready.
 The server reads current authorized state after a signal. A subscriber may have
 4096 changes waiting (`paydirt::watch::BACKLOG`, payday's `watch.Backlog`), holding
