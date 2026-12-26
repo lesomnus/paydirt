@@ -301,7 +301,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=db.example.com" \
   -addext subjectAltName=DNS:db.example.com -keyout server.key -out server.crt
 ```
 
-A lease that cannot be asked for is a line in the log as it begins and every minute after.
+The broker connects once as the server starts, on its own `dsn` or the store's URL, and
+a server whose broker cannot be reached or whose certificate is refused does not start.
+A lease waits instead: one that cannot be asked for is a line in the log as it begins and
+every minute after.
 
 Subscriptions are installed before the initial snapshot or notification Ready.
 The server reads current authorized state after a signal. A subscriber may have

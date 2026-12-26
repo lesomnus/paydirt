@@ -159,9 +159,15 @@ async fn a_lease_that_cannot_be_asked_for_says_so() {
     };
     let err = run("sslcrl=/etc/revoked.pem").await.unwrap_err();
     assert!(err.contains("unheld") && err.contains("sslcrl"), "{err}");
-    // The broker on such a URL is refused as well.
-    let broker = paydirt::watch::postgres::Postgres::open("postgres://db/app?sslcrl=/x");
-    assert!(broker.err().unwrap().contains("sslcrl"));
+    // The broker is refused as it is opened, on such a URL and with no server.
+    use paydirt::watch::postgres::Postgres;
+    for (url, why) in [
+        ("postgres://db/app?sslcrl=/x", "sslcrl"),
+        ("postgres://app:hunter2@127.0.0.1:1/app", "refused"),
+    ] {
+        let err = Postgres::open(url).await.err().unwrap();
+        assert!(err.contains(why) && !err.contains("hunter2"), "{err}");
+    }
     run("sslmode=disable").await.unwrap();
     let said: Vec<_> = {
         let lines = HEARD.lock().unwrap();

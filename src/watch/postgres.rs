@@ -25,23 +25,34 @@ const KEPT: Duration = Duration::from_secs(5);
 /// reads it; README.md says what is honoured and what is refused.
 pub struct Postgres {
     server: Result<Server>,
-    /// The connection the last publication was sent on.
+    /// The connection the last publication was sent on, or [`Self::open`] made.
     idle: Mutex<Option<Client>>,
 }
 impl Postgres {
-    /// A URL that cannot be honoured is refused at every call.
+    /// Connects to nothing yet: a URL that cannot be honoured, or a server that
+    /// cannot be reached, is refused at every call.
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             server: Server::new(&url.into()),
             idle: Mutex::default(),
         }
     }
-    /// Refuses at once a URL that cannot be honoured, for a server to say as
-    /// it starts. Nothing is connected to yet.
-    pub fn open(url: impl Into<String>) -> Result<Self> {
+    /// Connects once, so that a server whose broker cannot be reached, or whose
+    /// certificate is refused, says so as it starts and does not start (payday's
+    /// `watchpg.New`). The connection is kept for the first publication.
+    pub async fn open(url: &str) -> Result<Self> {
+        let connect = async {
+            let server = Server::new(url)?;
+            let (client, connection) = server.connect().await?;
+            tokio::spawn(connection);
+            Ok((server, client))
+        };
+        let (server, client) = connect
+            .await
+            .map_err(|e: String| format!("watch.broker: postgres: {e}"))?;
         Ok(Self {
-            server: Ok(Server::new(&url.into())?),
-            idle: Mutex::default(),
+            server: Ok(server),
+            idle: Mutex::new(Some(client)),
         })
     }
     fn server(&self) -> Result<&Server> {

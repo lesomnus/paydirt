@@ -41,7 +41,7 @@ impl Watch {
                 url
             } else {
                 &self.dsn
-            })?)),
+            }).await?)),
             "nats" => Some(Arc::new(Nats::connect(&self.dsn, &self.namespace).await?)),
             "none" => None,
             "" => return Err("set watch.broker explicitly. A process-local memory broker cannot notify a second replica".into()),

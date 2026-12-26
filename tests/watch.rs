@@ -306,7 +306,9 @@ async fn publishes_on_a_kept_connection(url: &str) {
     use paydirt::watch::postgres::Postgres;
     let name = format!("publish-{}", uuid::Uuid::now_v7());
     let sep = if url.contains('?') { '&' } else { '?' };
-    let writer = Postgres::new(format!("{url}{sep}application_name={name}"));
+    let writer = Postgres::open(&format!("{url}{sep}application_name={name}"))
+        .await
+        .unwrap();
     let (admin, driver) = tokio_postgres::connect(url, tokio_postgres::NoTls)
         .await
         .unwrap();
@@ -330,9 +332,10 @@ async fn publishes_on_a_kept_connection(url: &str) {
         let next = tokio::time::timeout(Duration::from_secs(5), sub.next());
         assert_eq!(*next.await.unwrap().unwrap().unwrap(), sent);
     };
-    publish("a").await;
     let first = sessions(false).await;
     assert_eq!(first.len(), 1);
+    publish("a").await;
+    assert_eq!(sessions(false).await, first);
     publish("b").await;
     assert_eq!(sessions(false).await, first);
     // Ended and published on at once, and once the broker may have heard.
