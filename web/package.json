@@ -10,7 +10,7 @@
     "@connectrpc/connect": "2.3.0",
     "@connectrpc/connect-web": "2.3.0",
     "@lesomnus/grpc-dgram": "^0.1.4",
-    "@lesomnus/payday": "^0.1.12"
+    "@lesomnus/payday": "^0.2.0"
   },
   "devDependencies": {
     "@connectrpc/connect-node": "2.3.0",

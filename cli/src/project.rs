@@ -74,9 +74,10 @@ const PAGE: &[(&str, &str, &str)] = &[
     ("@bufbuild/protoc-gen-es", "2.12.1", "2.16.0"),
     ("@connectrpc/connect", "2.1.2", "2.3.0"),
     ("@connectrpc/connect-web", "2.1.2", "2.3.0"),
-    // The file route answers what the `AssetClient` of 0.1.12 asks (payday#447):
-    // an older one asks for an inbox and a claim this server does not serve.
-    ("@lesomnus/payday", "0.1.12", "0.1.12"),
+    // As payday's own floor at v0.2.0: an older one sends files to `/assets/`, where
+    // a server on its default serves them at `/files/`, and has no `pdid.formerly`,
+    // which `domains.ts` calls where the schema has a `formerly:`.
+    ("@lesomnus/payday", "0.2.0", "0.2.0"),
     ("typescript", "5.9.3", "5.9.3"),
     ("vite", "7.2.0", "8.3.6"),
     ("@vitejs/plugin-react", "5.0.4", "5.0.4"),
@@ -170,8 +171,8 @@ fn cargo(report: &mut Report, path: PathBuf, template: &str) -> Result<()> {
 const SANDBOX_PAGE: &[(&str, &str, &str)] = &[
     (
         "@lesomnus/payday",
-        "0.1.12",
-        "sandbox/sandbox.js starts the server with its mode, env and reset, and a page reaches its files with box.assets",
+        "0.2.0",
+        "sandbox/sandbox.js starts the server it is given with start({ server }), and an older one has no box.dev",
     ),
     (
         "@lesomnus/grpc-dgram",
@@ -576,14 +577,12 @@ mod tests {
         write("^0.1.2");
         let err = sandbox_floors(root.path()).unwrap_err().to_string();
         assert!(
-            err.starts_with(
-                "sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.1.12: "
-            ),
+            err.starts_with("sandbox/package.json asks for @lesomnus/payday ^0.1.2, below 0.2.0: "),
             "{err}"
         );
         assert!(err.ends_with("Run `paydirt upgrade`, then `npm install` in sandbox/"));
 
-        write("^0.1.12");
+        write("^0.2.0");
         let installed = dir.join("node_modules/@lesomnus/grpc-dgram/package.json");
         fs::write(&installed, r#"{"version":"0.1.3"}"#).unwrap();
         let err = sandbox_floors(root.path()).unwrap_err().to_string();
@@ -613,7 +612,7 @@ mod tests {
         let mut report = Report::default();
         page(&mut report, root.path().join("ts/package.json"), PAGE).unwrap();
         let ts: Value = serde_json::from_str(&report.edits[0].after).unwrap();
-        assert_eq!(ts["dependencies"]["@lesomnus/payday"], "^0.1.12");
+        assert_eq!(ts["dependencies"]["@lesomnus/payday"], "^0.2.0");
         assert_eq!(ts["dependencies"]["@lesomnus/grpc-dgram"], "0.1.0");
         let mut report = Report::default();
         page(
@@ -623,7 +622,7 @@ mod tests {
         )
         .unwrap();
         let after: Value = serde_json::from_str(&report.edits[0].after).unwrap();
-        assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.1.12");
+        assert_eq!(after["dependencies"]["@lesomnus/payday"], "^0.2.0");
         assert_eq!(after["dependencies"]["@lesomnus/grpc-dgram"], "0.1.4");
     }
 }

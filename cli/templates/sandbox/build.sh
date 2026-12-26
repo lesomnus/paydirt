@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the server's two modules into `public/pkg`. PAYDIRT_SANDBOX_OUT names
 # another directory for all the server's files: a page that starts this app's
-# server beside its own serves them under a path of their own (`descriptor.js`).
+# server beside its own serves them under a path of their own (`sandbox-server.js`).
 set -euo pipefail
 out=$(realpath -m "${PAYDIRT_SANDBOX_OUT:-$(dirname "$0")/public}")
 cd "$(dirname "$0")/.."

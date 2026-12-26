@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lesomnus/payday
-          ref: 714a1431fa880b0eb5deaf9395aa050cdd7f89ac
+          ref: 52d27c1475bd5bb10a92dca1c13626319f4b43b0 # v0.2.0
           path: upstream-go
           sparse-checkout: |
             scripts

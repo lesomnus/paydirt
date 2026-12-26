@@ -1,6 +1,6 @@
 # payday's page-side suites
 
-Whether paydirt is compatible with payday is judged from a page's side: by payday's own TypeScript suites (`internal/apptest/ts`), unchanged, run against paydirt's servers. payday's [contract](https://github.com/lesomnus/payday/blob/main/docs/conformance.md) says so in its section 8, and its [CONFORMANCE.md](https://github.com/lesomnus/payday/blob/main/internal/apptest/ts/CONFORMANCE.md) says what the suites ask of a server.
+Whether paydirt is compatible with payday is judged from a page's side: by payday's own TypeScript suites (`internal/apptest/ts`), unchanged, run against paydirt's servers. payday's [contract](https://github.com/lesomnus/payday/blob/v0.2.0/docs/conformance.md) says so in its section 8, and its [CONFORMANCE.md](https://github.com/lesomnus/payday/blob/v0.2.0/internal/apptest/ts/CONFORMANCE.md) says what the suites ask of a server.
 
 `scripts/test-sdk.sh` runs them from the pinned payday checkout, and refuses one whose suites were changed. The `page-suites` job of `reference.yml` runs it on every pull request.
 
@@ -63,7 +63,7 @@ These are the contract's, and neither a page-side case nor a case of `cmd`.
 
 | Contract | Held by |
 | --- | --- |
-| Section 2, a descriptor a page in TypeScript takes for payday's `Server` | `scripts/test-sandbox.sh`, which compiles `scripts/fixtures/sandbox-page.ts` against the `.d.ts` files `sandbox init` writes |
+| Section 2, a page in TypeScript starts what `sandbox init` wrote, by the published page package's types | `scripts/test-sandbox.sh`, which compiles `scripts/fixtures/sandbox-page.ts` against those files and `@lesomnus/payday` from npm |
 | Section 3, one policy on both doors, asked before a method is said to be closed (`TestThePagesDoorsHaveOnePolicy`) | `web/generated-sandbox.mjs` |
 | Section 5, what an identifier, an alias and a slug may be written as (`internal/vectors/vectors.json`) | `runtime/tests/vectors.rs`: every vector but the one of a number no byte holds, which a `u8` cannot say |
 
