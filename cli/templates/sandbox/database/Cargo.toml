@@ -10,8 +10,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde={version="1",features=["derive"]}
-paydirt = {git="https://github.com/lesomnus/paydirt",rev="303bbe37b1a370fe2b81df822069ab5604a187b1"}
-paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="303bbe37b1a370fe2b81df822069ab5604a187b1",features=["sqlite"]}
+paydirt = {git="https://github.com/lesomnus/paydirt",rev="5fe9c47d76a42b2e06834facb8fb9666eab55a2e"}
+paydirt-store = {git="https://github.com/lesomnus/paydirt",rev="5fe9c47d76a42b2e06834facb8fb9666eab55a2e",features=["sqlite"]}
 diesel = {version="=2.3.14",default-features=false,features=["sqlite"]}
 sqlite-wasm-rs = {version="=0.6.3",features=["wasm-bindgen"]}
 sqlite-wasm-vfs = {version="0.3",features=["sahpool"]}
