@@ -37,6 +37,37 @@ async fn failure_stops_the_server_and_waits_for_clean_up() {
     assert_eq!(res.unwrap_err(), "failing: broken");
     assert_eq!(observed.load(Ordering::SeqCst), 1);
 }
+/// Workers that block their threads until the server has gone on, as a store
+/// does waiting for the write lock a call holds, leave the server a thread to
+/// go on with, however few the runtime has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn workers_that_block_their_threads_do_not_stop_the_server() {
+    let (server, served) = std::sync::mpsc::channel();
+    let served = Arc::new(std::sync::Mutex::new(served));
+    let mut tasks = Workers::default();
+    for name in ["first", "second"] {
+        let served = served.clone();
+        tasks
+            .add(name, Placement::Everywhere, move |_| {
+                let served = served.clone();
+                async move {
+                    let said = served.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    said.map_err(|_| "the server did not go on".into())
+                }
+            })
+            .unwrap();
+    }
+    tasks
+        .run(Lease::Local, std::future::pending(), |_| async move {
+            for _ in 0..2 {
+                tokio::task::yield_now().await;
+                server.send(()).unwrap();
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
 #[tokio::test]
 async fn postgres_singleton_hands_off_its_dedicated_session() {
     let Ok(url) = std::env::var("DATABASE_URL") else {
