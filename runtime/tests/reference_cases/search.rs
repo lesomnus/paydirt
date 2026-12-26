@@ -2326,3 +2326,41 @@ fn index_two_writes_in_one_microsecond_are_two_versions() {
         );
     });
 }
+
+/// A call that wrote rows of two types reads the second back once the engine
+/// has the first, and another call may hold the write lock by then. The read
+/// waits off the threads that answer calls, so on a runtime of one thread the
+/// other call still ends, and both rows are indexed.
+#[test]
+fn index_what_a_call_wrote_beside_a_call_that_holds_the_store() {
+    backends(|f, url, _| {
+        let mut k = kept(f, url);
+        let robot = id(&k.robot("arm-01")["id"]);
+        let thing = id(&k.ungated("Thing", "Add", json!({"alias":"bolt"}))["id"]);
+        let q = &k.source;
+        let lines = q.due(q.now().unwrap() + MINUTE, 10).unwrap();
+        assert_eq!(lines.len(), 2);
+        k.e.on_write().delay(Duration::from_millis(100));
+        let request = "request".to_owned();
+        let begin = Packet::Begin {
+            id: request.clone(),
+            frame: frame(k.tenant, k.actor, &[k.tenant], ""),
+        };
+        let finish = Packet::Finish {
+            id: request,
+            commit: true,
+        };
+        let fresh = search::Fresh::new(k.x.clone());
+        let db = &mut k.db;
+        run(async {
+            tokio::join!(fresh.after("/app.RobotService/Add", &lines), async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                db.handle(begin).unwrap();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                db.handle(finish).unwrap();
+            })
+        });
+        assert!(k.e.doc("robot", robot).is_some(), "the first");
+        assert!(k.e.doc("thing", thing).is_some(), "the second");
+    });
+}
