@@ -91,6 +91,7 @@ mod tests;
 mod write;
 
 use super::engine::{Engine, Error, Options, register_engine};
+use crate::reach::{Failed, reach};
 use client::{Client, Fail};
 pub use client::{Sent, Wrap};
 use serde_json::{Map, Value, json};
@@ -119,6 +120,9 @@ pub fn register() -> Result<(), String> {
         })
     })
 }
+
+/// What is said of a call that was out of time.
+const LATE: &str = "opensearch: the cluster did not answer within the call's deadline";
 
 /// Where a line of the adapter's log goes.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
@@ -401,21 +405,26 @@ impl OpenSearch {
     /// [`Self::new`], and the first contact: the cluster is asked for this
     /// deployment's indexes, so that an address, a password or a CA that is
     /// wrong stops the process as it starts rather than at its first search.
-    /// What could not be reached is asked again for up to ten seconds; what
-    /// was refused is not.
+    /// While no node answers it is asked again for a moment
+    /// ([`crate::reach`]); what was refused is not.
     pub async fn open(c: Config) -> Result<Self, String> {
         let e = Self::new(c)?;
-        let until = Instant::now() + Duration::from_secs(10);
-        loop {
-            match e.ping().await {
-                Ok(()) => return Ok(e),
-                Err(Error::Failed(why))
-                    if Instant::now() < until && why.contains(client::UNREACHED) =>
-                {
-                    tokio::time::sleep(Duration::from_millis(500)).await
-                }
-                Err(err) => return Err(err.to_string()),
-            }
+        reach("search.engine: opensearch", || e.contact()).await?;
+        Ok(e)
+    }
+
+    /// [`Self::ping`], which says whether anything answered.
+    async fn contact(&self) -> Result<(), Failed> {
+        match tokio::time::timeout(self.c.timeout, self.list()).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(why)) => Err(Failed {
+                said: why.to_string(),
+                unreached: matches!(why, Fail::Unreached(_)),
+            }),
+            Err(_) => Err(Failed {
+                said: LATE.into(),
+                unreached: true,
+            }),
         }
     }
 
@@ -443,9 +452,7 @@ impl OpenSearch {
     ) -> Result<T, Error> {
         match tokio::time::timeout_at(until.into(), f(until)).await {
             Ok(v) => v.map_err(Error::from),
-            Err(_) => Err(Error::Failed(
-                "opensearch: the cluster did not answer within the call's deadline".into(),
-            )),
+            Err(_) => Err(Error::Failed(LATE.into())),
         }
     }
 

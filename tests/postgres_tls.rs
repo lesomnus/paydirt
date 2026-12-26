@@ -184,12 +184,16 @@ async fn a_certificate_only_libpq_takes_is_refused_with_what_is_needed() {
         }
     }
     // Which a server whose broker it is says as it starts.
+    listen();
     let url = at(manuals, &format!("sslmode=verify-full&{own}"));
     let err = Postgres::open(&url).await.err().unwrap();
     println!("{err}");
     for said in ["CaUsedAsEndEntity", "libpq", "not itself a CA's"] {
         assert!(err.contains(said), "{err}");
     }
+    // At once: a certificate is no better in a moment.
+    assert!(!err.contains("not reached in"), "{err}");
+    assert_eq!(heard("cannot be reached"), Vec::<String>::new());
     let url = at(on.tls, &format!("sslmode=verify-full&{ca}"));
     assert!(Postgres::open(&url).await.is_ok());
     // Neither rule is `require`'s, and the name is not `verify-ca`'s.

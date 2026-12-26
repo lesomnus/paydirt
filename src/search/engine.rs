@@ -433,7 +433,9 @@ static ENGINES: LazyLock<RwLock<BTreeMap<String, Arc<Factory>>>> =
     LazyLock::new(|| RwLock::new(BTreeMap::new()));
 
 /// Registers an engine a deployment names in `search.engine`, linked in like
-/// a database driver.
+/// a database driver. `build` is called once, as the server starts; one that
+/// connects then may wait for its engine as `opensearch` does
+/// (`paydirt::reach::reach`).
 pub fn register_engine(
     name: &str,
     build: impl Fn(Options) -> BoxFuture<'static, Result<Arc<dyn Engine>, String>>

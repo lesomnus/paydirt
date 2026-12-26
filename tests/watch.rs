@@ -347,3 +347,73 @@ async fn publishes_on_a_kept_connection(url: &str) {
     let last = sessions(false).await;
     assert!(last.len() == 1 && last != first, "{last:?}");
 }
+#[cfg(any(feature = "watch-postgres", feature = "watch-nats"))]
+#[path = "refusing/mod.rs"]
+mod refusing;
+/// A server whose broker is not reached at first waits for it, and one whose
+/// broker refuses it does not. The address refuses until the first refusal is
+/// said, as a network policy that is not in place yet does.
+#[cfg(any(feature = "watch-postgres", feature = "watch-nats"))]
+mod late {
+    use super::*;
+    use crate::refusing::{self, Address, Does, at, logged, when};
+    use std::sync::Arc;
+
+    fn address(what: &str, url: &str) -> (Arc<Address>, String) {
+        let late = Arc::new(Address::refusing());
+        let (url, upstream) = at(url, late.port);
+        let up = late.clone();
+        when(&format!("{what}: cannot be reached"), move || {
+            up.open(Does::Forward(upstream))
+        });
+        (late, url)
+    }
+    fn waited(what: &str) {
+        let said = logged(what);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with(&format!(
+            "level=WARN msg=\"{what}: cannot be reached; trying again\" attempt=1 wait=200ms err="
+        )));
+        assert!(said[0].contains("onnection refused"), "{said:?}");
+        assert!(said[1].starts_with(&format!(
+            "level=INFO msg=\"{what}: reached\" attempts=2 after="
+        )));
+    }
+
+    #[cfg(feature = "watch-postgres")]
+    #[tokio::test]
+    async fn postgres() {
+        use paydirt::watch::postgres::Postgres;
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            return;
+        };
+        const WHAT: &str = "watch.broker: postgres";
+        let (_late, through) = address(WHAT, &url);
+        let broker = Postgres::open(&through).await.unwrap();
+        waited(WHAT);
+        // Nothing is published: the tests beside this one hear the same channel.
+        assert!(broker.subscribe(Interest::default()).await.is_ok());
+
+        let base = url.split('?').next().unwrap().rsplit_once('/').unwrap().0;
+        let began = std::time::Instant::now();
+        let nowhere = Postgres::open(&format!("{base}/paydirt_nonesuch")).await;
+        let err = nowhere.err().unwrap();
+        assert!(err.contains("does not exist"), "{err}");
+        assert!(began.elapsed() < refusing::AT_ONCE);
+        assert_eq!(logged(WHAT).len(), 2);
+    }
+
+    #[cfg(feature = "watch-nats")]
+    #[tokio::test]
+    async fn nats() {
+        use paydirt::watch::nats::Nats;
+        let Ok(url) = std::env::var("NATS_URL") else {
+            return;
+        };
+        const WHAT: &str = "watch.broker: nats";
+        let (_late, through) = address(WHAT, &url);
+        let broker = Nats::connect(&through, "late").await.unwrap();
+        waited(WHAT);
+        replicas(&broker, &broker).await;
+    }
+}

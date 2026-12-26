@@ -45,6 +45,7 @@ if [[ -n "${PAYDIRT_GO_CHECKOUT:-}" || -n "${PDTEST_OPENSEARCH:-}" ]]; then
   "${opensearch[@]}" cargo test --quiet --manifest-path "$CELL_PROJECT/Cargo.toml" --features client,resource-cel --test opensearch
 fi
 node generated-replicas.mjs
+node generated-reach.mjs
 cargo test --manifest-path "$repo/Cargo.toml" -p paydirt-store --features sqlite,postgres --test notify_policy --test past_expiry
 
 node generated-trail-scan.mjs

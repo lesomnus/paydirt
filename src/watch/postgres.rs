@@ -1,6 +1,9 @@
 //! PostgreSQL adapter for the Go payday_watch channel and wire envelope.
 use super::{Broker, Event, Interest, Result, Subscription, backlog, wire};
-use crate::postgres::{Server, describe};
+use crate::{
+    postgres::{Server, describe},
+    reach::reach,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::future::{BoxFuture, poll_fn};
 use serde::{Deserialize, Serialize};
@@ -39,17 +42,17 @@ impl Postgres {
     }
     /// Connects once, so that a server whose broker cannot be reached, or whose
     /// certificate is refused, says so as it starts and does not start (payday's
-    /// `watchpg.New`). The connection is kept for the first publication.
+    /// `watchpg.New`). While nothing answers it is tried again for a moment
+    /// ([`crate::reach`]). The connection is kept for the first publication.
     pub async fn open(url: &str) -> Result<Self> {
+        const WHAT: &str = "watch.broker: postgres";
         let connect = async {
             let server = Server::new(url)?;
-            let (client, connection) = server.connect().await?;
+            let (client, connection) = reach(WHAT, || server.connect()).await?;
             tokio::spawn(connection);
             Ok((server, client))
         };
-        let (server, client) = connect
-            .await
-            .map_err(|e: String| format!("watch.broker: postgres: {e}"))?;
+        let (server, client) = connect.await.map_err(|e: String| format!("{WHAT}: {e}"))?;
         Ok(Self {
             server: Ok(server),
             idle: Mutex::new(Some(client)),

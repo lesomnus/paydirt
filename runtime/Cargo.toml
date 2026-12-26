@@ -61,4 +61,4 @@ http = { version = "1", optional = true }
 paydirt = { path = "..", features = ["search-index"] }
 tempfile = "3"
 futures-util = "0.3"
-tokio = { version="1", features=["macros","rt","rt-multi-thread","time"] }
+tokio = { version="1", features=["macros","rt","rt-multi-thread","time","net","io-util"] }

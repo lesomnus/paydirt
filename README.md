@@ -110,6 +110,19 @@ where the files are kept, and makes their tables if that is the database. Nothin
 run it: a server migrates as it opens its store, and never refuses one for not being
 migrated. Several may start together: they migrate one after another.
 
+A PostgreSQL that does not answer yet is waited for, by `migrate`, by the server and by
+every command that opens the store: a new pod's first connections are refused until its
+network policy is in place, and a database may still be starting. The first contact is
+tried again after 200 ms, then twice as long each time up to 2 s, and for the last time
+10 s after the first. Each attempt is a line in the log (`db: cannot be reached; trying
+again`) with what it was told; after the last, the process stops with it. Only silence is
+waited on: a connection refused, reset, closed without a word or timed out, a name server
+that could not be asked, a server that says it is starting or stopping. A wrong password,
+a database that does not exist, a certificate or an unknown name stops the process at
+once. The wait is not configurable, and is for the first contact only: a database lost
+later is said by the call that finds out. The `postgres` and `nats` watch brokers and the
+`opensearch` search engine are waited for in the same way as the server starts.
+
 An index the schema does not declare stays as it is and stops nothing: one a DBA adds is
 theirs. A unique constraint, a column or a table that is not the schema's still does.
 
@@ -302,7 +315,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=db.example.com" \
 ```
 
 The broker connects once as the server starts, on its own `dsn` or the store's URL, and
-a server whose broker cannot be reached or whose certificate is refused does not start.
+a server whose certificate is refused does not start, nor does one whose broker is still
+not reached after the ten seconds the store is given too ([Updating a stored
+schema](#updating-a-stored-schema)).
 A lease waits instead: one that cannot be asked for is a line in the log as it begins and
 every minute after.
 
