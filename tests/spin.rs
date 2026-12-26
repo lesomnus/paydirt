@@ -37,6 +37,37 @@ async fn failure_stops_the_server_and_waits_for_clean_up() {
     assert_eq!(res.unwrap_err(), "failing: broken");
     assert_eq!(observed.load(Ordering::SeqCst), 1);
 }
+/// Workers that block their threads until the server has gone on, as a store
+/// does waiting for the write lock a call holds, leave the server a thread to
+/// go on with, however few the runtime has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn workers_that_block_their_threads_do_not_stop_the_server() {
+    let (server, served) = std::sync::mpsc::channel();
+    let served = Arc::new(std::sync::Mutex::new(served));
+    let mut tasks = Workers::default();
+    for name in ["first", "second"] {
+        let served = served.clone();
+        tasks
+            .add(name, Placement::Everywhere, move |_| {
+                let served = served.clone();
+                async move {
+                    let said = served.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    said.map_err(|_| "the server did not go on".into())
+                }
+            })
+            .unwrap();
+    }
+    tasks
+        .run(Lease::Local, std::future::pending(), |_| async move {
+            for _ in 0..2 {
+                tokio::task::yield_now().await;
+                server.send(()).unwrap();
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
 #[tokio::test]
 async fn postgres_singleton_hands_off_its_dedicated_session() {
     let Ok(url) = std::env::var("DATABASE_URL") else {
@@ -127,4 +158,59 @@ async fn a_search_reindex_holds_the_lease_until_dropped() {
         .expect("never held once released")
         .unwrap();
     assert!(Lease::Local.hold("paydirt.test.reindex").await.is_ok());
+}
+/// What a lease's URL asks for and cannot be had ends the server as it starts,
+/// rather than leave its singletons waiting; a server that is not there is
+/// waited for, and said once.
+#[tokio::test]
+async fn a_lease_that_cannot_be_asked_for_says_so() {
+    static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    paydirt::log::hear(|line| HEARD.lock().unwrap().push(line.into()));
+    let run = |params: &str| {
+        // Nothing listens on port 1.
+        let dsn = format!("postgres://app:hunter2@127.0.0.1:1/app?{params}");
+        let mut group = Workers::default();
+        group
+            .add("unheld", Placement::Singleton, |_| async {
+                Err("ran without its lease".into())
+            })
+            .unwrap();
+        let lease = Lease::Postgres {
+            dsn,
+            retry: Duration::from_millis(20),
+        };
+        group.run(
+            lease,
+            tokio::time::sleep(Duration::from_millis(500)),
+            |stop: Stop| async move {
+                stop.cancelled().await;
+                Ok(())
+            },
+        )
+    };
+    let err = run("sslcrl=/etc/revoked.pem").await.unwrap_err();
+    assert!(err.contains("unheld") && err.contains("sslcrl"), "{err}");
+    // The broker is refused as it is opened, on such a URL and with no server.
+    use paydirt::watch::postgres::Postgres;
+    for (url, why) in [
+        ("postgres://db/app?sslcrl=/x", "sslcrl"),
+        ("postgres://app:hunter2@127.0.0.1:1/app", "refused"),
+    ] {
+        let err = Postgres::open(url).await.err().unwrap();
+        assert!(err.contains(why) && !err.contains("hunter2"), "{err}");
+    }
+    run("sslmode=disable").await.unwrap();
+    let said: Vec<_> = {
+        let lines = HEARD.lock().unwrap();
+        lines
+            .iter()
+            .filter(|l| l.contains("\"unheld\""))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("refused") && !said[0].contains("hunter2"),
+        "{said:?}"
+    );
 }

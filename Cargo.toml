@@ -11,7 +11,8 @@ description = "Rust runtime for Payday applications"
 repository = "https://github.com/lesomnus/paydirt"
 
 [features]
-watch-postgres = ["dep:tokio-postgres", "dep:tokio"]
+# Over TLS with rustls on ring, beside the server's aws-lc-rs: it names its provider.
+watch-postgres = ["dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:rustls", "dep:rustls-native-certs", "dep:percent-encoding", "dep:tokio"]
 watch-nats = ["dep:async-nats", "dep:tokio"]
 search-index = ["dep:tokio"]
 search-opensearch = ["dep:reqwest", "dep:tokio"]
@@ -55,6 +56,10 @@ bytes = "1"
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 serde_yaml="0.9"
 tokio-postgres = { version = "0.7", optional = true }
+tokio-postgres-rustls = { version = "0.14", optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = { version = "0.8", optional = true }
+percent-encoding = { version = "2", optional = true }
 async-nats = { version = "0.46", optional = true }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time", "macros"] }
 reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls"] }
@@ -75,7 +80,7 @@ codegen-units = 1
 strip = "debuginfo"
 
 [dev-dependencies]
-tokio = {version="1",features=["macros","rt","time","net","io-util"]}
+tokio = {version="1",features=["macros","rt","rt-multi-thread","time","net","io-util"]}
 # The S3 tests' client for the URLs a bucket signed, over HTTP. Its reqwest is
 # flob's, with no TLS provider of its own: the test names ring, flob's.
 reqwest = { version = "0.13", default-features = false }

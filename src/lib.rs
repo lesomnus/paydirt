@@ -4,6 +4,8 @@ pub mod asset;
 pub mod environment;
 pub mod log;
 pub mod page;
+#[cfg(all(feature = "watch-postgres", not(target_arch = "wasm32")))]
+mod postgres;
 pub mod rbac;
 pub mod refusal;
 pub mod search;

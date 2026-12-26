@@ -1,6 +1,12 @@
 //! Cooperative server background workers and PostgreSQL session leases.
+use crate::postgres::{Server, describe};
 use futures_util::future::BoxFuture;
-use std::{collections::BTreeMap, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{sync::watch, task::JoinSet};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -19,7 +25,11 @@ impl Stop {
 #[derive(Clone)]
 pub enum Lease {
     Local,
-    Postgres { dsn: String, retry: Duration },
+    /// `dsn` is honoured as the watch broker's is ([`crate::watch::postgres`]).
+    Postgres {
+        dsn: String,
+        retry: Duration,
+    },
 }
 #[derive(Copy, Clone)]
 pub enum Placement {
@@ -50,6 +60,11 @@ impl Workers {
         Ok(())
     }
     /// Bind the listener before calling run. A fatal worker or server error stops siblings.
+    ///
+    /// Each worker is polled on a thread of its own, and never on one of the
+    /// runtime's: a worker's store is a blocking connection, and SQLite's waits
+    /// on its thread for the write lock a call holds. Workers waiting so on
+    /// every thread the runtime has would leave none to finish that call.
     pub async fn run<S, SF, StopF>(self, lease: Lease, shutdown: StopF, serve: S) -> Result<()>
     where
         S: FnOnce(Stop) -> SF + Send + 'static,
@@ -74,13 +89,16 @@ impl Workers {
         for (name, (placement, work)) in self.0 {
             let token = Stop(rx.clone());
             let lease = lease.clone();
-            tasks.spawn(async move {
-                let res = match (placement, lease) {
-                    (Placement::Singleton, Lease::Postgres { dsn, retry }) => {
-                        leased(&name, &dsn, retry, token, work).await
+            let runtime = tokio::runtime::Handle::current();
+            tasks.spawn_blocking(move || {
+                let res = runtime.block_on(async {
+                    match (placement, lease) {
+                        (Placement::Singleton, Lease::Postgres { dsn, retry }) => {
+                            leased(&name, &dsn, retry, token, work).await
+                        }
+                        _ => work(token).await,
                     }
-                    _ => work(token).await,
-                };
+                });
                 res.map(|_| false).map_err(|e| format!("{name}: {e}"))
             });
         }
@@ -120,18 +138,77 @@ fn key(name: &str) -> i32 {
     }) as i32
 }
 
+/// How long the log goes without another line while a lease cannot be asked for.
+const SAY: Duration = Duration::from_secs(60);
+/// Says that a lease cannot be asked for: as it begins, every [`SAY`] while it
+/// lasts, and as it ends.
+struct Asking<'a> {
+    name: &'a str,
+    /// Since when, and when it was last said.
+    failing: Option<(Instant, Instant)>,
+}
+impl<'a> Asking<'a> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            failing: None,
+        }
+    }
+    fn heard<T>(&mut self, result: Result<T>) -> Option<T> {
+        let err = match result {
+            Ok(v) => return Some(v),
+            Err(e) => e,
+        };
+        let (name, now) = (self.name, Instant::now());
+        match &mut self.failing {
+            None => {
+                self.failing = Some((now, now));
+                crate::log::say(&format!(
+                    "lease {name:?}: PostgreSQL cannot be asked for it, and what needs it does not run: {err}"
+                ));
+            }
+            Some((since, said)) if now - *said >= SAY => {
+                *said = now;
+                let lasted = (now - *since).as_secs();
+                crate::log::say(&format!(
+                    "lease {name:?}: PostgreSQL still cannot be asked for it after {lasted}s: {err}"
+                ));
+            }
+            Some(_) => {}
+        }
+        None
+    }
+    /// Whether the lease is held, if PostgreSQL said.
+    fn answered(&mut self, lock: Result<bool>) -> bool {
+        let Some(held) = self.heard(lock) else {
+            return false;
+        };
+        if let Some((since, _)) = self.failing.take() {
+            crate::log::say(&format!(
+                "lease {:?}: PostgreSQL is asked for it again after {}s",
+                self.name,
+                since.elapsed().as_secs()
+            ));
+        }
+        held
+    }
+}
+
 async fn leased(name: &str, dsn: &str, retry: Duration, stop: Stop, work: Work) -> Result<()> {
+    // What the URL asks for and cannot be had ends the server as it starts.
+    let server = Server::new(dsn)?;
+    let mut asking = Asking::new(name);
     let key = key(name);
     loop {
         if stop.stopped() {
             return Ok(());
         }
-        let connection = tokio::select! {_=stop.cancelled()=>return Ok(()),c=tokio_postgres::connect(dsn,tokio_postgres::NoTls)=>c};
-        if let Ok((client, driver)) = connection {
+        let connection = tokio::select! {_=stop.cancelled()=>return Ok(()),c=server.connect()=>c};
+        if let Some((client, driver)) = asking.heard(connection) {
             let mut driver = tokio::spawn(driver);
             let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&NAMESPACE, &key];
-            let lock = tokio::select! {_=stop.cancelled()=>None,rs=client.query_one("SELECT pg_try_advisory_lock($1,$2)",params)=>rs.ok().map(|r|r.get::<_,bool>(0))};
-            if lock == Some(true) {
+            let lock = tokio::select! {_=stop.cancelled()=>Ok(false),rs=client.query_one("SELECT pg_try_advisory_lock($1,$2)",params)=>rs.map(|r|r.get::<_,bool>(0)).map_err(|e|describe(&e))};
+            if asking.answered(lock) {
                 let (end, rx) = watch::channel(false);
                 let job = work(Stop(rx));
                 tokio::pin!(job);
@@ -157,6 +234,11 @@ async fn leased(name: &str, dsn: &str, retry: Duration, stop: Stop, work: Work) 
                     driver.abort();
                     return result;
                 }
+                if !stop.stopped() {
+                    crate::log::say(&format!(
+                        "lease {name:?}: the connection it was held on is lost; the worker stops until it is held again"
+                    ));
+                }
                 job.await?;
             }
             // Closing this dedicated session releases its advisory lock.
@@ -178,17 +260,19 @@ impl crate::search::Lease for Lease {
             let Lease::Postgres { dsn, retry } = self else {
                 return Ok(Box::new(()) as crate::search::Held);
             };
+            let server = Server::new(dsn)?;
+            let mut asking = Asking::new(name);
             let key = key(name);
             loop {
-                if let Ok((client, driver)) =
-                    tokio_postgres::connect(dsn, tokio_postgres::NoTls).await
-                {
+                if let Some((client, driver)) = asking.heard(server.connect().await) {
                     let driver = tokio::spawn(driver);
                     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&NAMESPACE, &key];
-                    let held = client
+                    let lock = client
                         .query_one("SELECT pg_try_advisory_lock($1,$2)", params)
                         .await
-                        .is_ok_and(|r| r.get::<_, bool>(0));
+                        .map(|r| r.get::<_, bool>(0))
+                        .map_err(|e| describe(&e));
+                    let held = asking.answered(lock);
                     if held {
                         return Ok(Box::new(Session {
                             _client: client,
