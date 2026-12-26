@@ -5,7 +5,7 @@
 //! `serve_test.go`, `reflection_test.go` and `stop_test.go`.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use fleet::transport::{MODEL, POLICIES};
-use paydirt_store::{Call, Scope, Store};
+use paydirt_store::{Call, Packet, Scope, Store};
 use paydirt_test::oidc::{Browser, Client, Issuer};
 use serde_json::{Value, json};
 use std::{
@@ -321,6 +321,36 @@ fn a_call_being_answered_at_the_stop_is_answered_and_recorded() {
         assert_eq!(read[0]["result"], "ok");
         assert_eq!(read[0]["subjects"], json!([id]));
     }
+}
+
+/// payday's `Stop.record`: the reads that wait to be put on the record as the
+/// server stops are lost where the database does not take them in time. The log
+/// says so, and the stop is no failure.
+#[test]
+fn a_record_that_cannot_be_written_is_said_and_does_not_fail_the_stop() {
+    let mut v = served_as(json!({}), |_| json!({}), |c| {
+        c.env("PAYDIRT_PRINCIPALS", json!({"mine": TENANT}).to_string()).stderr(Stdio::piped());
+    });
+    let id = robot(&v);
+    let url = v.dir.path().join("app.sqlite3");
+    let mut other = Store::open(url.to_str().unwrap(), MODEL, POLICIES).unwrap();
+    // The workers open the database once the server answers, and one that finds
+    // it locked for as long as it waits does fail it.
+    std::thread::sleep(Duration::from_secs(1));
+    let (status, row) = call(&v.main, Some("mine"), "/app.RobotService/Get", json!({"ref": {"id": id}}));
+    assert_eq!(status, 200, "{row}");
+    // The write lock, taken before the second a read waits to be written for is
+    // over, and held for longer than the server waits.
+    let frame = serde_json::from_value(json!({
+        "tenant": paydirt::parse_id(TENANT).unwrap(), "actor": paydirt_test::id(2, 1), "action": "/jobs/hold",
+    }))
+    .unwrap();
+    other.handle(Packet::Begin { id: "hold".into(), frame }).unwrap();
+    v.stop();
+    v.ended();
+    let mut said = String::new();
+    v.child.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+    assert!(said.contains("access: the record waiting to be written was lost as the server stopped"), "{said}");
 }
 
 /// Opens a Watch of the robot `id` at `at`, stops the server once the row it

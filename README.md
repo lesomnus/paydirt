@@ -231,7 +231,8 @@ prober needs a certificate as every caller does.
 
 On `SIGTERM` the server closes its listeners, answers what it is answering, and after 5
 seconds cuts what is left, an open Watch among it. Then it writes the access record that
-is waiting, for 2 seconds at most. With `drain_ms` it first goes on as it was for that
+is waiting, for 2 seconds at most; what the database does not take by then is lost, which
+the log says and the exit status does not. With `drain_ms` it first goes on as it was for that
 long with `/readyz` at 503, for a balancer that has to notice; whatever sends the signal
 has to wait `drain_ms` and 7 seconds before it kills.
 
@@ -285,7 +286,7 @@ successful transaction in the SQLite Worker returns change metadata to that brok
 | --- | --- |
 | `{"broker":"memory"}` | Subscribers and writers share one server process. |
 | `{"broker":"postgres"}` | Replicas share a PostgreSQL database. A subscriber listens on `payday_watch`. Set `dsn` to select a different broker database. |
-| `{"broker":"nats","dsn":"nats://localhost:4222","namespace":"fleet"}` | Core NATS routes by deployment, service, key and notification audience. All replicas of a deployment use the same namespace. Broker credentials need publish and subscribe within that namespace, including its two-token sync subjects used to confirm a subscription before sending the initial snapshot. |
+| `{"broker":"nats","dsn":"nats://localhost:4222","namespace":"fleet"}` | Core NATS routes by deployment, service, key and notification audience. All replicas of a deployment use the same namespace. Broker credentials need publish and subscribe within that namespace, including its two-token sync subjects used to confirm a subscription before sending the initial snapshot. With `tls://`, or a server that requires TLS, its certificate is verified with the system's roots. |
 | `{"broker":"none"}` | Live subscriptions are refused `Unimplemented`. |
 
 The `postgres` broker and `"worker_lease":"postgres"` connect beside the store and read
