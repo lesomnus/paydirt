@@ -75,7 +75,7 @@ codegen-units = 1
 strip = "debuginfo"
 
 [dev-dependencies]
-tokio = {version="1",features=["macros","rt","time","net","io-util"]}
+tokio = {version="1",features=["macros","rt","rt-multi-thread","time","net","io-util"]}
 # The S3 tests' client for the URLs a bucket signed, over HTTP. Its reqwest is
 # flob's, with no TLS provider of its own: the test names ring, flob's.
 reqwest = { version = "0.13", default-features = false }

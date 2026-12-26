@@ -244,3 +244,48 @@ async fn a_queue_no_process_drains_is_said_in_the_log() {
     warn_late(&mut store, Duration::ZERO, late, stop()).await;
     assert_eq!(said(), 1);
 }
+/// A server's workers open its database as it takes its first calls, and
+/// SQLite has them wait on their threads for the write lock a call holds. The
+/// call is finished all the same, on a runtime of one thread, and none of them
+/// ends the server with `database is locked`.
+#[cfg(feature = "workers")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn workers_wait_for_a_call_that_holds_the_write_lock() {
+    use paydirt::spin::{Lease, Placement, Workers};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("db").to_str().unwrap().to_owned();
+    let open = |path: &str| {
+        Store::open(
+            path,
+            include_str!("../../generated/storage/model.json"),
+            include_str!("../../generated/storage/policies.json"),
+        )
+    };
+    let mut calls = open(&path).unwrap();
+    let id = "request".to_owned();
+    let frame = Frame::nobody("/app.CellService/List".into(), None);
+    let begin = Packet::Begin {
+        id: id.clone(),
+        frame,
+    };
+    calls.handle(begin).unwrap();
+    let mut workers = Workers::default();
+    for name in ["drain", "late"] {
+        let path = path.clone();
+        workers
+            .add(name, Placement::Everywhere, move |_| {
+                let path = path.clone();
+                async move { open(&path).map(|_| ()).map_err(|e| e.to_string()) }
+            })
+            .unwrap();
+    }
+    workers
+        .run(Lease::Local, std::future::pending(), |_| async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let finish = Packet::Finish { id, commit: true };
+            calls.handle(finish).map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

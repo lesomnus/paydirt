@@ -50,6 +50,11 @@ impl Workers {
         Ok(())
     }
     /// Bind the listener before calling run. A fatal worker or server error stops siblings.
+    ///
+    /// Each worker is polled on a thread of its own, and never on one of the
+    /// runtime's: a worker's store is a blocking connection, and SQLite's waits
+    /// on its thread for the write lock a call holds. Workers waiting so on
+    /// every thread the runtime has would leave none to finish that call.
     pub async fn run<S, SF, StopF>(self, lease: Lease, shutdown: StopF, serve: S) -> Result<()>
     where
         S: FnOnce(Stop) -> SF + Send + 'static,
@@ -74,13 +79,16 @@ impl Workers {
         for (name, (placement, work)) in self.0 {
             let token = Stop(rx.clone());
             let lease = lease.clone();
-            tasks.spawn(async move {
-                let res = match (placement, lease) {
-                    (Placement::Singleton, Lease::Postgres { dsn, retry }) => {
-                        leased(&name, &dsn, retry, token, work).await
+            let runtime = tokio::runtime::Handle::current();
+            tasks.spawn_blocking(move || {
+                let res = runtime.block_on(async {
+                    match (placement, lease) {
+                        (Placement::Singleton, Lease::Postgres { dsn, retry }) => {
+                            leased(&name, &dsn, retry, token, work).await
+                        }
+                        _ => work(token).await,
                     }
-                    _ => work(token).await,
-                };
+                });
                 res.map(|_| false).map_err(|e| format!("{name}: {e}"))
             });
         }
